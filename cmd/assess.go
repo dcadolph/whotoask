@@ -21,9 +21,6 @@ import (
 	"github.com/dcadolph/whotoask/internal/secret"
 )
 
-// assessDeparturesListed caps how many people the departure file covers.
-const assessDeparturesListed = 10
-
 // assessMinPlaceWork is the least credited work a directory needs before it
 // is reported as a system.
 const assessMinPlaceWork = 30
@@ -51,8 +48,6 @@ type assessArgs struct {
 	GithubURL string
 	// GithubPages is how many hundreds of pull requests to read per repository.
 	GithubPages int
-	// Top is how many people the departure file covers.
-	Top int
 	// GitSinceDays is how far back to read git history.
 	GitSinceDays int
 	// MaxCommits is the commit cap per repository.
@@ -84,7 +79,8 @@ type assessment struct {
 	Regions []resolve.Region
 	// Ownership compares declared owners with the observed work.
 	Ownership resolve.OwnershipReport
-	// Departures are what the record shows resting on each key person.
+	// Departures are, for everyone who leads a subject, what the record shows
+	// resting on them, by name.
 	Departures []resolve.DepartureImpact
 	// Spans are the crossings between subjects only one person has made.
 	Spans []resolve.Span
@@ -129,7 +125,7 @@ The output directory holds the deliverable:
   ownership.json       where the owner on paper is not the one doing the work
   systems.json         each significant directory and who its work rests on
   checks.json          a git command per system, so any row can be checked
-  departures.json      what the record shows resting on each key person
+  departures.json      for everyone who leads a subject, what rests on them
   also-on-record.json  for each subject resting on one person, who else is on record
   ramp.json            what moving into a new area has cost in this history
   identity.json        which records were judged one person, and which were not
@@ -177,7 +173,6 @@ func (a *assessArgs) register(cmd *cobra.Command) {
 			"format, so reviewing it and passing it back is the fix for a split "+
 			"identity.")
 	f.StringVar(&a.OutDir, "out", "", "Output directory (default whotoask-assessment-<date>).")
-	f.IntVar(&a.Top, "top", assessDeparturesListed, "People to cover in the departure file.")
 	f.IntVar(&a.GitSinceDays, "git-since-days", 730,
 		"How far back to read git history. Two years, because an assessment is about "+
 			"what the company knows, not what it did this quarter.")
@@ -334,7 +329,7 @@ func scoreAssessment(src assessSources, a *assessArgs, log io.Writer) *assessmen
 		Regions:  resolve.Regions(ix, 0),
 	}
 	res.Ownership = resolve.Ownership(ix)
-	res.Departures = assessDepartures(ix, res.Findings, res.Regions, a.Top)
+	res.Departures = assessDepartures(ix, res.Findings, res.Regions)
 	res.Spans = resolve.SoleSpans(ix, 0)
 	assessPlaces(res, src, a, log)
 	res.Split = resolve.SplitNames(ix)
@@ -415,17 +410,20 @@ func renderAssessment(ix *index.Index, res *assessment, outDir string, now time.
 	return del, nil
 }
 
-// assessDepartures reports, for the people who lead the most subjects, what
-// the record shows resting on them. It is a present finding about coverage
+// assessDepartures reports, for everyone who leads a subject or is the only
+// active person on record for one, what the record shows resting on them. It is a present finding about coverage
 // rather than a prediction: a measured holdout showed this model does not
 // forecast who will be active later, and the wording throughout says what is
 // in the record rather than what will happen.
 //
+// People are listed by name and none are left out. Choosing a few by how much
+// rests on them is a ranking however the few are then printed, and a cap
+// needs an order to cut from: the only ones on hand are a count, which ranks,
+// or the alphabet, which is arbitrary.
+//
 // The scored subjects and the joined regions are passed in because both are
 // walks of the whole graph and every person's view is cut from the same two.
-func assessDepartures(
-	ix *index.Index, findings []resolve.TopicRisk, regions []resolve.Region, top int,
-) []resolve.DepartureImpact {
+func assessDepartures(ix *index.Index, findings []resolve.TopicRisk, regions []resolve.Region) []resolve.DepartureImpact {
 	seen := make(map[string]bool)
 	var out []resolve.DepartureImpact
 	for _, tr := range findings {
@@ -441,17 +439,11 @@ func assessDepartures(
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		if len(out[i].Sole) != len(out[j].Sole) {
-			return len(out[i].Sole) > len(out[j].Sole)
-		}
-		if len(out[i].Top) != len(out[j].Top) {
-			return len(out[i].Top) > len(out[j].Top)
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
 		}
 		return out[i].Person < out[j].Person
 	})
-	if top > 0 && len(out) > top {
-		out = out[:top]
-	}
 	return out
 }
 
@@ -647,9 +639,9 @@ var assessFileNotes = map[string]string{
 	"systems.json": "Each significant directory of the code base and the\n" +
 		"                     people its observed work rests on, breadth-discounted so\n" +
 		"                     wide-ranging committers are not listed above owners.",
-	"departures.json": "For each of the most load-bearing people, the subjects\n" +
-		"                     the record shows resting on them: sole means nobody else\n" +
-		"                     appears in the record for it at all.",
+	"departures.json": "Everyone who leads a subject on record, by name, with the\n" +
+		"                     subjects the record shows resting on them: sole means\n" +
+		"                     nobody else active appears in the record for it.",
 	"crossings.json": "Pairs of subjects only one person has ever worked\n" +
 		"                     across. Both may have many people on record. The link\n" +
 		"                     between them has one.",

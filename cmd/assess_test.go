@@ -324,8 +324,8 @@ func TestAssessSummaryNumbersReconcile(t *testing.T) {
 	for _, d := range departures {
 		listed += len(d.Sole)
 	}
-	if listed > c.Sole {
-		t.Errorf("departures.json lists %d sole subjects but only %d subjects have "+
+	if listed != c.Sole {
+		t.Errorf("departures.json lists %d sole subjects but %d subjects have "+
 			"one active person in the record", listed, c.Sole)
 	}
 }

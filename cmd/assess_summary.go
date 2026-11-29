@@ -143,26 +143,22 @@ func writeSummaryScope(b *strings.Builder, ix *index.Index, res *assessment, c a
 	b.WriteString(assessLimits(res.Split))
 }
 
-// writeSummaryDepartures lists the people who are the whole record of
-// something, and points to the file that lists, subject by subject, who else
-// is on record.
+// writeSummaryDepartures lists, by name, the people who are the whole record
+// of something, and points to the file that lists, subject by subject, who
+// else is on record. People who only lead subjects others are also on record
+// for stay in departures.json: the heading says one person is the whole record.
 func writeSummaryDepartures(b *strings.Builder, departures []resolve.DepartureImpact, cover []resolve.SubjectCover) {
-	if len(departures) > 0 {
+	sole := soleDepartures(departures)
+	if len(sole) > 0 {
 		b.WriteString("\n## Where one person is the whole record\n\n")
-		for i, d := range departures {
+		for i, d := range sole {
 			if i == summaryListed {
-				fmt.Fprintf(b, "- and %d more in departures.json\n", len(departures)-i)
+				fmt.Fprintf(b, "- and %d more in departures.json\n", len(sole)-i)
 				break
 			}
-			line := fmt.Sprintf("- %s: ", d.Name)
-			switch {
-			case len(d.Sole) > 0 && len(d.Top) > 0:
-				line += fmt.Sprintf("only active person on record for %s, and the lead on record for %s",
-					listSome(d.Sole), listSome(d.Top))
-			case len(d.Sole) > 0:
-				line += "only active person on record for " + listSome(d.Sole)
-			default:
-				line += "the lead on record for " + listSome(d.Top)
+			line := fmt.Sprintf("- %s: only active person on record for %s", d.Name, listSome(d.Sole))
+			if len(d.Top) > 0 {
+				line += ", and the lead on record for " + listSome(d.Top)
 			}
 			b.WriteString(line + "\n")
 		}
@@ -406,13 +402,14 @@ func assessQuestions(
 				"What is the working arrangement, and which of the two should a buyer rely on?",
 			strings.Join(d.Declared, ", "), d.Topic, d.Actual))
 	}
-	for i, d := range departures {
-		if i == 3 || len(d.Sole) == 0 {
+	for i, d := range soleDepartures(departures) {
+		if i == 3 {
 			break
 		}
 		out = append(out, fmt.Sprintf(
-			"%s is the only person with recorded work in %s. Is that reflected in "+
-				"retention planning, and where would a successor start?",
+			"%s is the only active person on record for %s. Is that known to "+
+				"management, and does anyone else work on it outside what this "+
+				"record shows?",
 			d.Name, listSome(d.Sole)))
 	}
 	for i, s := range spans {
@@ -422,6 +419,18 @@ func assessQuestions(
 		out = append(out, fmt.Sprintf(
 			"%s is the only person who has worked across %s together. Who else "+
 				"understands how they fit?", s.Person, strings.Join(s.Topics, " and ")))
+	}
+	return out
+}
+
+// soleDepartures keeps, in their given order, the people who are the only
+// active person on record for at least one subject.
+func soleDepartures(departures []resolve.DepartureImpact) []resolve.DepartureImpact {
+	var out []resolve.DepartureImpact
+	for _, d := range departures {
+		if len(d.Sole) > 0 {
+			out = append(out, d)
+		}
 	}
 	return out
 }

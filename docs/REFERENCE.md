@@ -462,7 +462,6 @@ tokens and no network.
 | `--org-csv`        |                        | Org chart CSV.                                  |
 | `--codeowners`     |                        | CODEOWNERS file or a repo root holding one.     |
 | `--out`            | `whotoask-assessment-<date>` | Output directory.                           |
-| `--top`            | `10`                   | People covered in the departure file.           |
 | `--git-since-days` | `730`                  | How far back to read git history.               |
 
 Pointing it at a GitHub repository with `--github-repo` reads who reviewed
@@ -476,7 +475,9 @@ the network.
 The index is built fresh in memory and never saved, so an assessment never
 mixes with your own index. The output directory holds `summary.md` (the
 executive summary), `report.html` (the knowledge-risk brief), `findings.json`,
-`ownership.json`, `departures.json`, `crossings.json`, `joined-work.json`,
+`ownership.json`, `departures.json` (everyone who leads a subject on record,
+by name, with what rests on them; nobody is ranked or cut by a count),
+`crossings.json`, `joined-work.json`,
 `identity.json` (which records were judged to be one person and why, and which
 same-named records were left apart), `also-on-record.json` (for each subject
 resting mainly on one person, everyone else the record shows on it, by name;
