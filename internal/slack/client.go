@@ -374,9 +374,6 @@ func (c *Client) Channels(ctx context.Context, types string) ([]Channel, error) 
 	}
 }
 
-// History returns up to limit messages from channelID newer than oldest, a
-// Slack timestamp string ("" means no lower bound). It stops at limit messages
-// or when Slack reports no more pages.
 // JoinChannel adds the bot to a public channel so its history can be read
 // without a manual invite. It needs the channels:join scope. Joining a channel
 // the bot is already in is a no-op. It cannot join a private channel; Slack
@@ -386,6 +383,9 @@ func (c *Client) JoinChannel(ctx context.Context, channelID string) error {
 	return c.do(ctx, "conversations.join", url.Values{"channel": {channelID}}, &resp)
 }
 
+// History returns up to limit messages from channelID newer than oldest, a
+// Slack timestamp string ("" means no lower bound). It stops at limit messages
+// or when Slack reports no more pages.
 func (c *Client) History(ctx context.Context, channelID, oldest string, limit int) ([]Message, error) {
 	var all []Message
 	cursor := ""
