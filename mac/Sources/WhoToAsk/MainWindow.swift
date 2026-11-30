@@ -60,13 +60,17 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         }
     }
 
-    // groups is the sidebar's layout: the two items with no group title, then each group.
+    // built is the sections whose pages exist. A row appears in the unit that builds its page.
+    static let built: Set<SidebarItem> = [.search, .people]
+
+    // groups is the sidebar's layout: the items with no group title, then each group, holding
+    // only the sections that are built and leaving out a group with none.
     static let groups: [(String?, [SidebarItem])] = [
         (nil, [.search, .home]),
         ("Record", [.subjects, .areas, .channels, .teams, .people]),
         ("Yours", [.pages, .myRecord, .history]),
         ("This Mac", [.sources]),
-    ]
+    ].map { ($0.0, $0.1.filter(built.contains)) }.filter { !$0.1.isEmpty }
 }
 
 extension Token {
@@ -74,46 +78,65 @@ extension Token {
     var swiftUI: Color { Color(nsColor: color) }
 }
 
-// MainWindowView is the main window: the sidebar, the list pane, and the page.
+// MainWindowView is the main window: the sidebar, the list pane, and the page. Search has no
+// list pane, so the window shows two columns there and three elsewhere.
 struct MainWindowView: View {
     // settings loads the people the list pane shows.
     @ObservedObject var settings: SettingsModel
+    // owl is the owl's search, which knows whether the sample company is loaded.
+    @ObservedObject var owl: SearchModel
     // person reads the person the page shows and what rests on them.
     @StateObject private var person: SearchModel
+    // search asks the questions the Search page shows.
+    @StateObject private var search: SearchModel
     // open is the section the window shows.
-    @State private var open: SidebarItem = .people
+    @State private var open: SidebarItem = .search
     // selected is the list pane row the page shows.
     @State private var selected = 0
 
-    // init reads people through the core settings holds.
-    init(settings: SettingsModel) {
+    // init reads people and answers through the core settings holds.
+    init(settings: SettingsModel, owl: SearchModel) {
         self.settings = settings
+        self.owl = owl
         _person = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
+        _search = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
     }
 
-    // body lays out the three columns over the color the sidebar's glass takes its tone from.
+    // body lays out the columns over the color the sidebar's glass takes its tone from.
     var body: some View {
-        NavigationSplitView {
-            SidebarView(open: $open)
-                .navigationSplitViewColumnWidth(200)
-        } content: {
-            ListPane(rows: people.map(\.name), selected: $selected)
-                .navigationSplitViewColumnWidth(216)
-        } detail: {
-            Group {
-                if let detail = person.detail {
-                    PersonPage(person: detail, risk: person.risk, model: person)
-                } else {
-                    CheckPage(title: settings.peopleError ?? "People")
+        Group {
+            if open == .search {
+                NavigationSplitView {
+                    sidebar
+                } detail: {
+                    SearchPage(model: search, openPerson: openPerson).toolbar { WindowToolbar() }
+                }
+            } else {
+                NavigationSplitView {
+                    sidebar
+                } content: {
+                    ListPane(rows: people.map(\.name), selected: $selected)
+                        .navigationSplitViewColumnWidth(216)
+                } detail: {
+                    Group {
+                        if let detail = person.detail {
+                            PersonPage(person: detail, risk: person.risk, model: person)
+                        } else {
+                            CheckPage(title: settings.peopleError ?? "People")
+                        }
+                    }
+                    .toolbar { WindowToolbar() }
                 }
             }
-            .toolbar { WindowToolbar() }
         }
         .navigationTitle(open.title)
         .containerBackground(Palette.behindSidebar.swiftUI, for: .window)
         .frame(minWidth: 920, minHeight: 666)
         .task {
             person.use(settings.core)
+            search.use(settings.core)
+            search.sample = owl.sample
+            search.empty = owl.empty
             await settings.loadPeople()
             Probe.note("people", "\(settings.people.count) loaded")
             await show(selected)
@@ -122,6 +145,11 @@ struct MainWindowView: View {
         .background(CheckWindowReader())
         .onAppear { DockPresence.windowOpened() }
         .onDisappear { DockPresence.windowClosed() }
+    }
+
+    // sidebar is the sidebar column at its fixed width.
+    private var sidebar: some View {
+        SidebarView(open: $open).navigationSplitViewColumnWidth(200)
     }
 
     // people is everyone in the index, by name.
@@ -133,6 +161,14 @@ struct MainWindowView: View {
     private func show(_ row: Int) async {
         guard people.indices.contains(row) else { return }
         await person.select(people[row].id)
+    }
+
+    // openPerson opens People on the person with id.
+    private func openPerson(_ id: String) {
+        open = .people
+        if let row = people.firstIndex(where: { $0.id == id }) {
+            selected = row
+        }
     }
 }
 
