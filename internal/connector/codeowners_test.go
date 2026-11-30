@@ -22,7 +22,7 @@ func TestParseCodeOwners(t *testing.T) {
 		"*.tf                 @kim\n" +
 		"/internal/infra/     @kim\n"
 
-	recs, err := parseCodeOwners(context.Background(), strings.NewReader(in))
+	recs, _, err := parseCodeOwners(context.Background(), strings.NewReader(in))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestParseCodeOwnersInlineComments(t *testing.T) {
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
 			t.Parallel()
-			recs, err := parseCodeOwners(context.Background(), strings.NewReader(test.In))
+			recs, _, err := parseCodeOwners(context.Background(), strings.NewReader(test.In))
 			if err != nil {
 				t.Fatalf("parse: %v", err)
 			}
@@ -108,7 +108,7 @@ func TestParseCodeOwnersSkipsSections(t *testing.T) {
 		"*.go @jane\n" +
 		"[Docs] @docs-team\n"
 
-	recs, err := parseCodeOwners(context.Background(), strings.NewReader(in))
+	recs, _, err := parseCodeOwners(context.Background(), strings.NewReader(in))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}

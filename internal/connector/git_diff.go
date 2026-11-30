@@ -357,9 +357,12 @@ func (t *tally) creditCommit(job commitJob, paths []string, path string, now tim
 		t.creditPlaces(job, dirPrefixes(paths))
 	}
 	// Which of this commit's subjects name something of their own, so the
-	// words of one compound name are not read as subjects meeting.
+	// words of one compound name are not read as subjects meeting, and which
+	// folders state each subject, so an area named as a folder can take in
+	// the subjects of the folders beneath it.
 	for _, p := range paths {
 		t.ties.standing(segmentNames(p))
+		t.ties.noteFolders(fileFolder(p))
 	}
 	noteTogether(t, subs.byPath, subs.deepest, job.Email, path)
 	// The commit subject carries the domain vocabulary the filenames often

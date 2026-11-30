@@ -66,7 +66,7 @@ func TestGitHistoryFetch(t *testing.T) {
 	}
 
 	byEmail := make(map[string]Record)
-	for _, r := range recs {
+	for _, r := range authorsOf(recs) {
 		byEmail[r.Email] = r
 	}
 	if len(byEmail) != 2 {
@@ -172,6 +172,7 @@ func TestGitHistoryMailmap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
+	recs = authorsOf(recs)
 	if len(recs) != 1 {
 		t.Fatalf("records = %d (%+v), want 1 merged author", len(recs), recs)
 	}

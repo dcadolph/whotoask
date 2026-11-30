@@ -63,6 +63,10 @@ type Record struct {
 	// who hold it: two areas changed in the same commit are related whoever
 	// made the commit.
 	Links []TopicLink
+	// Folders are the repository-relative directories whose own whole name
+	// stated this record's subject, on a KindTopic record. An area named as a
+	// folder reads them to take in the subjects of the folders beneath it.
+	Folders []string `json:",omitempty"`
 	// Members lists person references active in a KindChannel record.
 	Members []string
 	// Link opens the record's subject in its source tool: the web URL of a
@@ -115,7 +119,8 @@ const (
 	// KindChannel describes a channel, a place to ask.
 	KindChannel
 	// KindTopic describes a subject rather than a person: what else it is
-	// worked on alongside. Name is the subject and Links are its ties.
+	// worked on alongside and which folders state it. Name is the subject,
+	// Links are its ties, and Folders are its directories.
 	KindTopic
 )
 

@@ -66,7 +66,8 @@ func NewCodeOwners(path string) *CodeOwners {
 	return &CodeOwners{Path: path}
 }
 
-// Fetch finds and parses the CODEOWNERS file, returning one record per owner.
+// Fetch finds and parses the CODEOWNERS file, returning one record per owner
+// and one subject record per subject the owned folders state.
 func (c *CodeOwners) Fetch(ctx context.Context) ([]Record, error) {
 	path, err := findCodeOwners(c.Path)
 	if err != nil {
@@ -77,7 +78,37 @@ func (c *CodeOwners) Fetch(ctx context.Context) ([]Record, error) {
 		return nil, fmt.Errorf("codeowners: open: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	return parseCodeOwners(ctx, f)
+	owners, owned, err := parseCodeOwners(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	return append(owners, folderRecords(owned)...), nil
+}
+
+// folderRecords returns one subject record per subject the folders of the
+// owned patterns state, so an area named as a folder takes in a subject
+// CODEOWNERS states beneath it the same way it takes in one git does.
+func folderRecords(patterns []string) []Record {
+	ties := newTogether()
+	for _, p := range patterns {
+		ties.noteFolders(patternFolder(p))
+	}
+	return ties.records("codeowners")
+}
+
+// patternFolder returns the folder a CODEOWNERS pattern names: the pattern
+// itself for a directory, the folder above for a single file, and the whole
+// folders ahead of the first glob for a pattern that has one, since a glob
+// names no one folder.
+func patternFolder(p string) string {
+	p = strings.TrimPrefix(p, "/")
+	if i := strings.IndexAny(p, "*?["); i >= 0 {
+		return fileFolder(p[:i])
+	}
+	if singleFilePattern(p) {
+		return fileFolder(p)
+	}
+	return strings.TrimSuffix(p, "/")
 }
 
 // findCodeOwners returns path when it is a file, or searches the standard
@@ -100,15 +131,16 @@ func findCodeOwners(path string) (string, error) {
 }
 
 // parseCodeOwners reads CODEOWNERS lines and returns one record per owner, in
-// first-seen order.
-func parseCodeOwners(ctx context.Context, r io.Reader) ([]Record, error) {
+// first-seen order, and every pattern with an owner, in first-seen order.
+func parseCodeOwners(ctx context.Context, r io.Reader) (owners []Record, owned []string, err error) {
 	patterns := make(map[string][]string)
 	var order []string
+	seen := make(map[string]bool)
 
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		line := strings.TrimSpace(stripOwnersComment(sc.Text()))
 		if line == "" {
@@ -126,17 +158,21 @@ func parseCodeOwners(ctx context.Context, r io.Reader) ([]Record, error) {
 				order = append(order, owner)
 			}
 			patterns[owner] = append(patterns[owner], fields[0])
+			if !seen[fields[0]] {
+				seen[fields[0]] = true
+				owned = append(owned, fields[0])
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("codeowners: scan: %w", err)
+		return nil, nil, fmt.Errorf("codeowners: scan: %w", err)
 	}
 
-	records := make([]Record, 0, len(order))
+	owners = make([]Record, 0, len(order))
 	for _, owner := range order {
-		records = append(records, ownerRecord(owner, patterns[owner]))
+		owners = append(owners, ownerRecord(owner, patterns[owner]))
 	}
-	return records, nil
+	return owners, owned, nil
 }
 
 // isSectionHeader reports whether a first field opens a CODEOWNERS section, such

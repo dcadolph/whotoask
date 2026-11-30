@@ -99,6 +99,12 @@ so it needs to know who you are, from `--me`, `WHOTOASK_ME`, or your git email:
 
     whotoask recall "certificate renewal"
 
+To see how one part of the code is covered, name it as a folder. Every subject in that folder
+and the folders beneath it is listed under how many people with an open account are on record
+for it: nobody, one, two, or three or more.
+
+    whotoask risk --area services/payments
+
 `whotoask connect` walks through the rest of your tools one at a time. It explains each source,
 reads the token without echoing it, checks it, and runs the first index. Each source also has a
 copy-paste recipe in [docs/CONNECT.md](docs/CONNECT.md).

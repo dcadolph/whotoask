@@ -22,7 +22,7 @@ func TestParseCodeOwnersGrafana(t *testing.T) {
 		t.Fatalf("read fixture: %v", err)
 	}
 
-	recs, err := parseCodeOwners(context.Background(), strings.NewReader(string(raw)))
+	recs, _, err := parseCodeOwners(context.Background(), strings.NewReader(string(raw)))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestParseCodeOwnersGrafana(t *testing.T) {
 	}
 
 	// Determinism is a product claim: the same file reads the same twice.
-	again, err := parseCodeOwners(context.Background(), strings.NewReader(string(raw)))
+	again, _, err := parseCodeOwners(context.Background(), strings.NewReader(string(raw)))
 	if err != nil {
 		t.Fatalf("second parse: %v", err)
 	}

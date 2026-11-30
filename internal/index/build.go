@@ -331,6 +331,7 @@ func foldRecord(base, add connector.Record) connector.Record {
 	base.WeakTopics = append(base.WeakTopics, add.WeakTopics...)
 	base.Terms = append(base.Terms, add.Terms...)
 	base.Links = foldLinks(base.Links, add.Links)
+	base.Folders = model.MergeFolders(base.Folders, add.Folders...)
 	for _, m := range add.Members {
 		if !slices.Contains(base.Members, m) {
 			base.Members = append(base.Members, m)
@@ -773,13 +774,14 @@ func statesOwnership(source string) bool {
 	return source == "codeowners" || source == "org-csv"
 }
 
-// buildTopicLinks records which subjects a source saw worked on together. The
-// subject itself is not established by this: being changed alongside something
-// is not the same as somebody declaring it, so a subject that appears only here
-// stays unsalient until a person holds it.
+// buildTopicLinks records which subjects a source saw worked on together, and
+// which folders state each subject. The subject itself is not established by
+// this: being changed alongside something, or naming a folder, is not the same
+// as somebody holding it, so a subject that appears only here stays unsalient
+// until a person holds it.
 func (ix *Index) buildTopicLinks(rec connector.Record) {
 	tid := topicID(rec.Name)
-	if tid == "" || len(rec.Links) == 0 {
+	if tid == "" || (len(rec.Links) == 0 && len(rec.Folders) == 0) {
 		return
 	}
 	g := ix.Graph
@@ -787,6 +789,10 @@ func (ix *Index) buildTopicLinks(rec connector.Record) {
 	if topic == nil {
 		topic = &model.Topic{ID: tid, Name: strings.ToLower(rec.Name)}
 		g.Topics[tid] = topic
+	}
+	topic.Folders = model.MergeFolders(topic.Folders, rec.Folders...)
+	if len(rec.Links) == 0 {
+		return
 	}
 	if topic.Near == nil {
 		topic.Near = make(map[model.ID]model.Tie)

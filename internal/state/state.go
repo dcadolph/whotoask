@@ -60,6 +60,11 @@ type Watermark struct {
 	// FullAt is when the source was last read in full, so a run can tell when
 	// the next full read is due.
 	FullAt time.Time `json:"full_at,omitzero"`
+	// Shape is the shape of the records the read that wrote this watermark
+	// produced. A source that starts recording something new raises its
+	// shape, and a position saved under an older one is not resumed from,
+	// since an incremental read would record the new thing for new work only.
+	Shape int `json:"shape,omitempty"`
 }
 
 // Unit is where reading stopped in one unit of a source.

@@ -17,6 +17,11 @@ var coverageLabels = map[resolve.Heading]string{
 	resolve.HeadingMore: "Three or more active on record",
 }
 
+// noFolderRecord is the line an area prints over an index built before the
+// index recorded which folders state each subject.
+const noFolderRecord = "Subfolders are not in this index yet. " +
+	"A refresh of the git source takes them in."
+
 // RenderCoverage writes an area's subjects under the heading for how many
 // active people are on record for each. It names people alphabetically and
 // gives no shares, weights, or per-person counts, because the question it
@@ -29,6 +34,9 @@ func RenderCoverage(w io.Writer, a resolve.Area, s Style) {
 			line = fmt.Sprintf("No scored subject named %q, read from %q.", EscapeControls(key), EscapeControls(u))
 		}
 		fmt.Fprintln(w, s.Dim(line))
+	}
+	if a.NoFolderRecord {
+		fmt.Fprintln(w, s.Dim(noFolderRecord))
 	}
 	if len(a.Subjects) == 0 {
 		fmt.Fprintln(w, s.Bold("Coverage  "+names+": no scored subject in this area."))
@@ -49,7 +57,11 @@ func RenderCoverage(w io.Writer, a resolve.Area, s Style) {
 	last := resolve.Heading("")
 	for _, sub := range a.Subjects {
 		subject := EscapeControls(sub.Subject)
+		folder := EscapeControls(sub.Folder)
 		if sub.Heading == resolve.HeadingMore {
+			if folder != "" {
+				subject += s.Dim(" (in " + folder + ")")
+			}
 			more = append(more, subject)
 			continue
 		}
@@ -69,6 +81,13 @@ func RenderCoverage(w io.Writer, a resolve.Area, s Style) {
 			} else {
 				line += s.Dim("  also " + closed)
 			}
+		}
+		switch {
+		case folder == "":
+		case line == "":
+			line = s.Dim("in " + folder)
+		default:
+			line += s.Dim("  in " + folder)
 		}
 		fmt.Fprintf(w, "  %s  %s\n", pad(subject, subject, width), line)
 	}

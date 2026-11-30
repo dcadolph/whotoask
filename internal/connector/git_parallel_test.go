@@ -70,7 +70,12 @@ func TestWalkIsIndependentOfWorkerCount(t *testing.T) {
 		if strings.Contains(log.String(), "could not be read") {
 			t.Fatalf("fetch with %d workers skipped commits:\n%s", workers, log.String())
 		}
-		sort.Slice(recs, func(i, j int) bool { return recs[i].Email < recs[j].Email })
+		sort.Slice(recs, func(i, j int) bool {
+			if recs[i].Email != recs[j].Email {
+				return recs[i].Email < recs[j].Email
+			}
+			return recs[i].Name < recs[j].Name
+		})
 		for i := range recs {
 			sort.Strings(recs[i].Topics)
 			sort.Strings(recs[i].WeakTopics)
@@ -79,8 +84,8 @@ func TestWalkIsIndependentOfWorkerCount(t *testing.T) {
 	}
 
 	want := read(t, 1)
-	if len(want) != len(authors) {
-		t.Fatalf("read %d authors, want %d", len(want), len(authors))
+	if got := len(authorsOf(want)); got != len(authors) {
+		t.Fatalf("read %d authors, want %d", got, len(authors))
 	}
 	for _, workers := range []int{2, 3, 8, 16} {
 		t.Run(fmt.Sprintf("%d workers", workers), func(t *testing.T) {
@@ -135,6 +140,7 @@ func TestAuthorKeepsTheNameTheyUseMost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
+	recs = authorsOf(recs)
 	if len(recs) != 1 {
 		t.Fatalf("got %d records, want one author", len(recs))
 	}

@@ -34,7 +34,8 @@ before it hurts. Name a person to see the subjects they are the lead on record f
 
 --area names a system as subjects or folders, and files each of its subjects
 under how many people with an open account are on record for it: nobody, one,
-two, or three or more. A folder matches the subject of its last folder name.
+two, or three or more. A folder matches the subject of its last folder name and
+every subject stated by a folder beneath it.
 
 WhoToAsk describes the record, not the person. Its findings must not be used
 for performance reviews, layoffs, or any other employment decision.
@@ -56,7 +57,8 @@ Examples:
 					return fmt.Errorf("%w: --area lists every subject in the area, so it takes no person, "+
 						"--html, or --limit", ErrBadArgs)
 				}
-				area := resolve.Coverage(resolve.Risk(ix, 0), areas)
+				all := resolve.Risk(ix, 0)
+				area := resolve.Coverage(all, resolve.SubjectFolders(ix, all), areas)
 				return opts.render(cmd.OutOrStdout(), area, func(w io.Writer, s style) {
 					render.RenderCoverage(w, area, s)
 					renderNotFor(w, s)

@@ -122,10 +122,18 @@ func (x *Indexer) savePositions(source, scope string, incremental bool, src conn
 	return store.SaveState(st)
 }
 
+// gitShape is the shape of the records a git read produces. Shape 1 added the
+// folders that state each subject. Raise it whenever a git read starts
+// recording something an incremental read would only record for new commits.
+const gitShape = 1
+
 // gitMarks returns where a previous run stopped in each repository, so reading
 // resumes there. It is empty unless this is a merge, since a full read is meant
 // to start over, and empty on the first run, when there is nothing to resume
-// from.
+// from. It is empty too when any repository of the run was last read under an
+// older record shape, so the run reads the whole history once and records the
+// new shape for every commit rather than for new commits only. The run saves
+// its marks under the current shape, so the run after it resumes as usual.
 func (x *Indexer) gitMarks(merge bool, paths []string) map[string]string {
 	if !merge || !x.indexExists() {
 		return nil
@@ -136,9 +144,14 @@ func (x *Indexer) gitMarks(merge bool, paths []string) map[string]string {
 	}
 	out := make(map[string]string, len(paths))
 	for _, p := range paths {
-		if wm, ok := st.Get("git", "repo:"+p); ok && wm.Mark != "" {
-			out[p] = wm.Mark
+		wm, ok := st.Get("git", "repo:"+p)
+		if !ok || wm.Mark == "" {
+			continue
 		}
+		if wm.Shape < gitShape {
+			return nil
+		}
+		out[p] = wm.Mark
 	}
 	return out
 }
@@ -166,7 +179,7 @@ func (x *Indexer) saveGitMarks(marks map[string]string) error {
 	for path, mark := range marks {
 		st.Set(state.Watermark{
 			Source: "git", Scope: "repo:" + path, Mark: mark,
-			Complete: true, RanAt: x.now(),
+			Complete: true, RanAt: x.now(), Shape: gitShape,
 		})
 	}
 	return store.SaveState(st)

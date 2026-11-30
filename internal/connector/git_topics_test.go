@@ -36,6 +36,7 @@ func TestPathTopicsAreStated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
+	recs = authorsOf(recs)
 	if len(recs) != 1 {
 		t.Fatalf("got %d records, want one author", len(recs))
 	}

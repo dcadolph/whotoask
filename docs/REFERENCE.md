@@ -386,16 +386,26 @@ with `--limit` never shrinks them.
 
 `--area` shows coverage for one area of the work instead. Name the area as
 subjects or folders, repeating the flag to widen it. A folder matches the subject
-of its last folder name, so `services/payments` matches `payments`, which already
-carries the work in every folder beneath it. Each subject in the area goes under
-one heading by how many people on record for it still have an open account:
-nobody, one, two, or three or more. Under the first three, each row names those
-people alphabetically and counts anyone on record whose account is closed. The
-last heading lists subjects only. There are no shares or weights, and the four
-counts add up to the subjects listed. A name that matches no scored subject is
-said, and the rest still prints. Subjects named only by folders beneath a folder
-are not taken in yet, so name those folders too. In the JSON form every scored
-subject also carries `active` and `closed`, the counts the headings are read from.
+of its last folder name, so `services/payments` matches `payments`. It also takes
+in every subject stated by a folder beneath it, so `services/payments` takes in
+`refunds` when the history has a `services/payments/refunds` folder, and that row
+says which folder brought it in. A folder above the one named does not come in,
+and neither does a neighbor such as `services/ledger`. Folders come from git
+history and from the paths in a file read by the `codeowners` source, relative
+to the repository root. Each subject in the area goes under one heading by how
+many people on record for it still have an open account: nobody, one, two, or
+three or more. Under the first three, each row names those people
+alphabetically and counts anyone on record whose account is closed. The last
+heading lists subjects only. There are no shares or weights, and the four counts
+add up to the subjects listed. A name that matches no scored subject is said,
+and the rest still prints. An index built
+before version 4.2.0 holds no folder record, so subfolders are not taken in and
+the view says so in one line. The next refresh of the git source reads the whole
+history once to take them in, and the refreshes after it read only new commits.
+In the JSON form every scored subject also carries `active` and `closed`, the
+counts the headings are read from. A subject taken in through a subfolder
+carries `folder`, and `noFolderRecord` is true over an index with no folder
+record.
 
 It also reports one-person connections: subjects that only one person has ever
 done work across. Where those crossings join up, they are reported as the one

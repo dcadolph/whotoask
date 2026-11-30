@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/dcadolph/whotoask/internal/index"
+	"github.com/dcadolph/whotoask/internal/model"
 )
 
 // Heading names how many people with an open account are on record for a
@@ -61,6 +62,9 @@ type AreaSubject struct {
 	Active []AreaPerson `json:"active,omitempty"`
 	// Closed is how many people on record for it have a closed account.
 	Closed int `json:"closed,omitempty"`
+	// Folder is the folder at or under an area name that the subject was
+	// taken in through, empty when it matched an area name by its own name.
+	Folder string `json:"folder,omitempty"`
 }
 
 // AreaCounts is how many subjects in an area sit under each heading. The four
@@ -88,12 +92,17 @@ type Area struct {
 	// Subjects are the area's subjects, fewest active people first, then by
 	// name.
 	Subjects []AreaSubject `json:"subjects"`
+	// NoFolderRecord is set when the index was built before it recorded which
+	// folders state each subject, so folders match by their last name only
+	// and the subjects of the folders beneath them are not taken in.
+	NoFolderRecord bool `json:"noFolderRecord,omitempty"`
 }
 
-// AreaKey returns the subject name an area name matches. A folder path names
-// the subject of its last folder: every file under payments/ states payments,
-// so that subject already carries the work beneath it, and the folders above
-// it say where the code lives rather than what it is about.
+// AreaKey returns the subject name an area name matches by name. A folder path
+// names the subject of its last folder: every file under payments/ states
+// payments, and the folders above it say where the code lives rather than what
+// it is about. The subjects the folders beneath it state come in through the
+// folder record instead, in Coverage.
 func AreaKey(name string) string {
 	name = strings.Trim(strings.TrimSpace(name), "/")
 	if i := strings.LastIndex(name, "/"); i >= 0 {
@@ -105,25 +114,100 @@ func AreaKey(name string) string {
 	return index.CanonicalTopic(name)
 }
 
+// areaPath returns an area name as a repository-relative folder path, lower
+// case so a folder is matched however its name was typed.
+func areaPath(name string) string {
+	name = strings.TrimPrefix(strings.TrimSpace(name), "./")
+	return strings.ToLower(strings.Trim(name, "/"))
+}
+
+// folderUnder returns the shallowest of folders that is path or sits beneath
+// it, empty when none does or path is empty.
+func folderUnder(folders []string, path string) string {
+	if path == "" {
+		return ""
+	}
+	best := ""
+	for _, f := range folders {
+		low := strings.ToLower(f)
+		if low != path && !strings.HasPrefix(low, path+"/") {
+			continue
+		}
+		if best == "" || model.FolderBefore(f, best) {
+			best = f
+		}
+	}
+	return best
+}
+
+// SubjectFolders returns the folders recorded for each scored subject, keyed
+// by subject, taking in the folders of every name folded into it. It returns
+// nil when the index holds a source that reads folders and none of them was
+// recorded, which is an index built before folders were, so Coverage can say
+// a refresh takes in subfolders.
+func SubjectFolders(ix *index.Index, all []TopicRisk) map[string][]string {
+	recorded := false
+	for _, t := range ix.Graph.Topics {
+		if len(t.Folders) > 0 {
+			recorded = true
+			break
+		}
+	}
+	if !recorded {
+		names := ix.SourceNames()
+		if slices.Contains(names, "git") || slices.Contains(names, "codeowners") {
+			return nil
+		}
+	}
+	out := make(map[string][]string, len(all))
+	for _, t := range all {
+		var folders []string
+		for _, name := range append([]string{t.Topic}, t.Includes...) {
+			if topic := ix.Graph.Topics[model.ID(name)]; topic != nil {
+				folders = model.MergeFolders(folders, topic.Folders...)
+			}
+		}
+		if len(folders) > 0 {
+			out[t.Topic] = folders
+		}
+	}
+	return out
+}
+
 // Coverage gathers the scored subjects an area names and files each under its
-// heading. A subject matches a name by its own name or by any name folded into
-// it. Every subject is listed once however many names match it.
-func Coverage(all []TopicRisk, names []string) Area {
-	area := Area{Names: names, Subjects: []AreaSubject{}}
-	seen := make(map[string]bool)
+// heading. A subject matches a name three ways: by its own name or any name
+// folded into it, by the last folder of a folder path, and by any folder
+// recorded for it that is the named folder or sits beneath it. The last way
+// carries the folder it came in through, the shallowest when several match.
+// folders holds each subject's recorded folders, as SubjectFolders returns
+// them, and nil means the index has no folder record. Every subject is listed
+// once however many names match it.
+func Coverage(all []TopicRisk, folders map[string][]string, names []string) Area {
+	area := Area{Names: names, Subjects: []AreaSubject{}, NoFolderRecord: folders == nil}
+	at := make(map[string]int)
 	for _, name := range names {
-		key := AreaKey(name)
+		key, path := AreaKey(name), areaPath(name)
 		matched := false
 		for _, t := range all {
-			if key == "" || (t.Topic != key && !slices.Contains(t.Includes, key)) {
+			folder, ok := areaMatch(t, key, path, folders[t.Topic])
+			if !ok {
 				continue
 			}
 			matched = true
-			if seen[t.Topic] {
+			i, seen := at[t.Topic]
+			if !seen {
+				at[t.Topic] = len(area.Subjects)
+				s := areaSubject(t)
+				s.Folder = folder
+				area.Subjects = append(area.Subjects, s)
 				continue
 			}
-			seen[t.Topic] = true
-			area.Subjects = append(area.Subjects, areaSubject(t))
+			// A match by name outranks one through a folder, and a shallower
+			// folder outranks a deeper one.
+			prev := area.Subjects[i].Folder
+			if prev != "" && (folder == "" || model.FolderBefore(folder, prev)) {
+				area.Subjects[i].Folder = folder
+			}
 		}
 		if !matched {
 			area.Unmatched = append(area.Unmatched, name)
@@ -149,6 +233,19 @@ func Coverage(all []TopicRisk, names []string) Area {
 		}
 	}
 	return area
+}
+
+// areaMatch reports whether a scored subject is in the area one name names,
+// and the folder it came in through when it matched by folder rather than by
+// name.
+func areaMatch(t TopicRisk, key, path string, folders []string) (string, bool) {
+	if key != "" && (t.Topic == key || slices.Contains(t.Includes, key)) {
+		return "", true
+	}
+	if f := folderUnder(folders, path); f != "" {
+		return f, true
+	}
+	return "", false
 }
 
 // areaSubject files one scored subject under its heading with its active

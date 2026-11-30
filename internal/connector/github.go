@@ -468,7 +468,7 @@ func (g *GitHub) indexRepo(
 	var codeOwnerRecords []Record
 	if !incremental {
 		if content := g.codeOwners(ctx, owner, name); content != nil {
-			recs, err := parseCodeOwners(ctx, bytes.NewReader(content))
+			recs, _, err := parseCodeOwners(ctx, bytes.NewReader(content))
 			switch {
 			case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 				return nil, nil, Position{}, err

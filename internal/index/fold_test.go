@@ -62,7 +62,13 @@ func TestFoldRecordKeepsEverySliceField(t *testing.T) {
 			reflect.ValueOf(&add).Elem().Field(i).Set(fresh)
 
 			got := reflect.ValueOf(foldRecord(base, add)).Field(i).Interface()
-			if diff := cmp.Diff(want, got, cmpopts.EquateEmpty()); diff != "" {
+			opts := []cmp.Option{cmpopts.EquateEmpty()}
+			// Folders is a sorted set, so the fold keeps every entry in sorted
+			// order rather than held first.
+			if field.Name == "Folders" {
+				opts = append(opts, cmpopts.SortSlices(func(a, b string) bool { return a < b }))
+			}
+			if diff := cmp.Diff(want, got, opts...); diff != "" {
 				t.Errorf("%s after a fold (-want +got):\n%s", field.Name, diff)
 			}
 		})

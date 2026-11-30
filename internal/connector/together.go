@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -149,6 +150,10 @@ type togetherIndex struct {
 	// the company can be told from one that belongs to a corner.
 	places     map[string]map[string]bool
 	everywhere map[string]bool
+	// folders records, per subject, the directories whose own whole name
+	// stated it. It rides on the same accumulator so the workers of a walk
+	// combine it the way they combine ties.
+	folders map[string]map[string]bool
 }
 
 // newTogether returns an empty accumulator.
@@ -160,6 +165,7 @@ func newTogether() *togetherIndex {
 		standalone: make(map[string]bool),
 		places:     make(map[string]map[string]bool),
 		everywhere: make(map[string]bool),
+		folders:    make(map[string]map[string]bool),
 	}
 }
 
@@ -195,6 +201,43 @@ func (t *togetherIndex) standing(names []string) {
 			t.standalone[n] = true
 		}
 	}
+}
+
+// noteFolders records each directory along dir under the subjects its own whole
+// name states, the same test statedNames applies: services/payments/refunds
+// records services, services/payments, and services/payments/refunds, each
+// under its own name. The words inside a compound name record nothing, and a
+// hidden directory states no subject, so it records nothing either.
+func (t *togetherIndex) noteFolders(dir string) {
+	dir = strings.Trim(dir, "/")
+	if dir == "" {
+		return
+	}
+	parts := strings.Split(dir, "/")
+	for i, seg := range parts {
+		names := segmentNames(seg)
+		if len(names) == 0 {
+			continue
+		}
+		folder := strings.Join(parts[:i+1], "/")
+		for _, name := range names {
+			in := t.folders[name]
+			if in == nil {
+				in = make(map[string]bool)
+				t.folders[name] = in
+			}
+			in[folder] = true
+		}
+	}
+}
+
+// fileFolder returns the directory a changed file sits in, empty for a file at
+// the root, which sits in no folder.
+func fileFolder(p string) string {
+	if i := strings.LastIndex(p, "/"); i >= 0 {
+		return p[:i]
+	}
+	return ""
 }
 
 // pair records that one person worked across two subjects in one piece of work.
@@ -242,7 +285,43 @@ func (t *togetherIndex) note(subjects []string, who, where string) {
 
 // records renders the accumulated ties as one record per subject, naming what
 // it is worked on alongside and how many people have ever worked across the two.
+//
+// A subject with recorded folders gets a record even when it has no ties, so
+// the folders that state it reach the index.
 func (t *togetherIndex) records(source string) []Record {
+	links := t.links()
+	names := make(map[string]bool, len(links)+len(t.folders))
+	for name := range links {
+		names[name] = true
+	}
+	for name := range t.folders {
+		names[name] = true
+	}
+	out := make([]Record, 0, len(names))
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		rec := Record{Kind: KindTopic, Source: source, Name: name}
+		if ties := links[name]; len(ties) > 0 {
+			sort.Slice(ties, func(i, j int) bool {
+				if ties[i].Weight != ties[j].Weight {
+					return ties[i].Weight > ties[j].Weight
+				}
+				return ties[i].To < ties[j].To
+			})
+			if len(ties) > maxLinks {
+				ties = ties[:maxLinks]
+			}
+			rec.Links = ties
+		}
+		rec.Folders = model.MergeFolders(nil, slices.Collect(maps.Keys(t.folders[name]))...)
+		out = append(out, rec)
+	}
+	return out
+}
+
+// links works out each subject's ties from the pairings seen, dropping the
+// coincidental, the process labels, the scaffolding, and the kinds of work
+// that turn up everywhere. It is nil when no work was read.
+func (t *togetherIndex) links() map[string][]TopicLink {
 	if t.items == 0 {
 		return nil
 	}
@@ -306,25 +385,7 @@ func (t *togetherIndex) records(source string) []Record {
 		links[name] = kept
 	}
 	links = dropScaffolding(links)
-	links = t.dropSpread(links)
-
-	names := slices.Sorted(maps.Keys(links))
-
-	out := make([]Record, 0, len(names))
-	for _, name := range names {
-		ties := links[name]
-		sort.Slice(ties, func(i, j int) bool {
-			if ties[i].Weight != ties[j].Weight {
-				return ties[i].Weight > ties[j].Weight
-			}
-			return ties[i].To < ties[j].To
-		})
-		if len(ties) > maxLinks {
-			ties = ties[:maxLinks]
-		}
-		out = append(out, Record{Kind: KindTopic, Source: source, Name: name, Links: ties})
-	}
-	return out
+	return t.dropSpread(links)
 }
 
 // absorb folds another accumulator into this one, which is how the workers of a
@@ -355,6 +416,16 @@ func (t *togetherIndex) absorb(o *togetherIndex) {
 	}
 	for where := range o.everywhere {
 		t.everywhere[where] = true
+	}
+	for name, in := range o.folders {
+		into := t.folders[name]
+		if into == nil {
+			into = make(map[string]bool, len(in))
+			t.folders[name] = into
+		}
+		for folder := range in {
+			into[folder] = true
+		}
 	}
 	for p, by := range o.spanned {
 		into := t.spanned[p]

@@ -180,6 +180,60 @@ type Topic struct {
 	// are stated as plainly as any real subject and are worthless for telling
 	// people apart, which is the only thing a subject is for here.
 	Ubiquitous bool
+	// Folders are the repository-relative directories whose own whole name
+	// stated the subject, sorted and capped at MaxFolders with the shallowest
+	// kept. They are what lets an area named as a folder take in the subjects
+	// stated by the folders beneath it.
+	Folders []string `json:"Folders,omitempty"`
+}
+
+// MaxFolders is the most folders one subject records. A subject named by a
+// directory that repeats in every service, such as a handlers folder, would
+// otherwise carry one entry per service, and the shallowest are the ones an
+// area is most likely to be named by.
+const MaxFolders = 256
+
+// MergeFolders returns the union of have and add, sorted, without repeats or
+// empty entries, and cut to MaxFolders by keeping the shallowest. It returns
+// nil when nothing is left.
+func MergeFolders(have []string, add ...string) []string {
+	set := make(map[string]bool, len(have)+len(add))
+	for _, list := range [][]string{have, add} {
+		for _, f := range list {
+			if f != "" {
+				set[f] = true
+			}
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	out := slices.Collect(maps.Keys(set))
+	if len(out) > MaxFolders {
+		slices.SortFunc(out, func(a, b string) int {
+			if FolderBefore(a, b) {
+				return -1
+			}
+			if FolderBefore(b, a) {
+				return 1
+			}
+			return 0
+		})
+		out = out[:MaxFolders]
+	}
+	slices.Sort(out)
+	return out
+}
+
+// FolderBefore reports whether folder a sits fewer levels deep than b, or at
+// the same depth and sorts first. It is the order the cap keeps folders in and
+// the order a subject's folder for an area is picked by.
+func FolderBefore(a, b string) bool {
+	da, db := strings.Count(a, "/"), strings.Count(b, "/")
+	if da != db {
+		return da < db
+	}
+	return a < b
 }
 
 // Salient reports whether a topic is established enough to present as a subject

@@ -182,6 +182,10 @@ func TestReadCommandsOnDemo(t *testing.T) {
 		Args: []string{"risk", "--area", "billing", "--html", html}, Want: ErrBadArgs,
 	}, { // Test 19: An area takes no --limit.
 		Args: []string{"risk", "--area", "billing", "--limit", "3"}, Want: ErrBadArgs,
+	}, { // Test 20: A folder area takes in a subject stated only by a folder beneath it.
+		Args: []string{"risk", "--area", "internal", "--json"}, WantOut: `"folder":"internal/search"`,
+	}, { // Test 21: The same area in text names the folder it came in through.
+		Args: []string{"risk", "--area", "internal", "--human"}, WantOut: "in internal/search",
 	}})
 	if b, err := os.ReadFile(html); err != nil || !bytes.Contains(b, []byte("<html")) {
 		t.Errorf("risk --html wrote no HTML: %v", err)

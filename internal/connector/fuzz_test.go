@@ -14,7 +14,7 @@ func FuzzParseCodeOwners(f *testing.F) {
 	f.Add("# comment\n\npath/**  user@corp.com @two\n")
 	f.Add("\x00\xff\n@@@\n* \n")
 	f.Fuzz(func(t *testing.T, s string) {
-		recs, err := parseCodeOwners(context.Background(), strings.NewReader(s))
+		recs, _, err := parseCodeOwners(context.Background(), strings.NewReader(s))
 		if err != nil {
 			return
 		}

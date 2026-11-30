@@ -117,9 +117,9 @@ func TestAreaKey(t *testing.T) {
 	}
 }
 
-// TestCoverage checks an area gathers its subjects by name, folded name, and
-// folder, files them under headings, orders them, and counts them so the
-// counts add up to the subjects listed.
+// TestCoverage checks an area gathers its subjects by name, folded name,
+// folder, and subfolder, files them under headings, orders them, and counts
+// them so the counts add up to the subjects listed.
 func TestCoverage(t *testing.T) {
 	t.Parallel()
 	ann := RiskExpert{ID: "ann", Name: "Ann"}
@@ -130,41 +130,168 @@ func TestCoverage(t *testing.T) {
 		{Topic: "ledger", Active: 1, Closed: 1, Cover: []RiskExpert{bo}, Includes: []string{"ledgers"}},
 		{Topic: "billing", Active: 4},
 		{Topic: "search", Active: 1, Cover: []RiskExpert{ann}},
+		{Topic: "services", Active: 1, Cover: []RiskExpert{ann}},
+		{Topic: "webhooks", Active: 3},
+	}
+	folders := map[string][]string{
+		"payments": {"services/payments"},
+		"refunds":  {"services/payments/refunds"},
+		"ledger":   {"services/ledger"},
+		"services": {"services"},
+		"search":   {"lib/search.v2"},
+		"webhooks": {
+			"platform/webhooks", "services/payments/hooks/webhooks", "services/payments/webhooks",
+		},
+	}
+	refunds := AreaSubject{Subject: "refunds", Heading: HeadingNone, Closed: 2}
+	annActive := []AreaPerson{{ID: "ann", Name: "Ann"}}
+	ledger := AreaSubject{
+		Subject: "ledger", Heading: HeadingOne, Closed: 1, Active: []AreaPerson{{ID: "bo", Name: "Bo"}},
+	}
+	payments := AreaSubject{Subject: "payments", Heading: HeadingTwo, Active: []AreaPerson{
+		{ID: "ann", Name: "Ann"}, {ID: "bo", Name: "Bo"},
+	}}
+	services := AreaSubject{Subject: "services", Heading: HeadingOne, Active: annActive}
+	webhooks := AreaSubject{Subject: "webhooks", Heading: HeadingMore}
+	search := AreaSubject{Subject: "search", Heading: HeadingOne, Active: annActive}
+	in := func(s AreaSubject, folder string) AreaSubject {
+		s.Folder = folder
+		return s
 	}
 	tests := []struct {
 		WantResult Area
+		Folders    map[string][]string
 		In         []string
 	}{{ // Test 0: Subjects, a folded name, a folder, a repeat, and a miss.
-		In: []string{"billing", "ledgers", "services/payments", "refunds", "payments", "nosuch"},
+		In:      []string{"billing", "ledgers", "services/payments", "refunds", "payments", "nosuch"},
+		Folders: map[string][]string{},
 		WantResult: Area{
 			Names:     []string{"billing", "ledgers", "services/payments", "refunds", "payments", "nosuch"},
 			Unmatched: []string{"nosuch"},
 			Counts:    AreaCounts{None: 1, One: 1, Two: 1, More: 1},
 			Subjects: []AreaSubject{
-				{Subject: "refunds", Heading: HeadingNone, Closed: 2},
-				{Subject: "ledger", Heading: HeadingOne, Closed: 1, Active: []AreaPerson{{ID: "bo", Name: "Bo"}}},
-				{Subject: "payments", Heading: HeadingTwo, Active: []AreaPerson{
-					{ID: "ann", Name: "Ann"}, {ID: "bo", Name: "Bo"},
-				}},
-				{Subject: "billing", Heading: HeadingMore},
+				refunds, ledger, payments, {Subject: "billing", Heading: HeadingMore},
 			},
 		},
 	}, { // Test 1: Nothing matches.
-		In: []string{"nosuch"},
+		In:      []string{"nosuch"},
+		Folders: folders,
 		WantResult: Area{
 			Names: []string{"nosuch"}, Unmatched: []string{"nosuch"}, Subjects: []AreaSubject{},
+		},
+	}, { // Test 2: A folder takes in its subfolders and not its neighbors or the folder above.
+		In:      []string{"services/payments"},
+		Folders: folders,
+		WantResult: Area{
+			Names:  []string{"services/payments"},
+			Counts: AreaCounts{None: 1, Two: 1, More: 1},
+			Subjects: []AreaSubject{
+				in(refunds, "services/payments/refunds"), payments,
+				in(webhooks, "services/payments/webhooks"),
+			},
+		},
+	}, { // Test 3: An index with no folder record gives the last-folder answer and says so.
+		In: []string{"services/payments"},
+		WantResult: Area{
+			Names: []string{"services/payments"}, Counts: AreaCounts{Two: 1},
+			Subjects: []AreaSubject{payments}, NoFolderRecord: true,
+		},
+	}, { // Test 4: A top folder takes in everything beneath it, itself by name.
+		In:      []string{"services"},
+		Folders: folders,
+		WantResult: Area{
+			Names:  []string{"services"},
+			Counts: AreaCounts{None: 1, One: 2, Two: 1, More: 1},
+			Subjects: []AreaSubject{
+				in(refunds, "services/payments/refunds"), in(ledger, "services/ledger"), services,
+				in(payments, "services/payments"), in(webhooks, "services/payments/webhooks"),
+			},
+		},
+	}, { // Test 5: A match by name outranks a folder, and case and slashes do not matter.
+		In:      []string{"/Services/Payments/", "refunds"},
+		Folders: folders,
+		WantResult: Area{
+			Names:  []string{"/Services/Payments/", "refunds"},
+			Counts: AreaCounts{None: 1, Two: 1, More: 1},
+			Subjects: []AreaSubject{
+				refunds, payments, in(webhooks, "services/payments/webhooks"),
+			},
+		},
+	}, { // Test 6: A folder recorded for a subject under another name takes it in.
+		In:      []string{"lib/search.v2"},
+		Folders: folders,
+		WantResult: Area{
+			Names: []string{"lib/search.v2"}, Counts: AreaCounts{One: 1},
+			Subjects: []AreaSubject{in(search, "lib/search.v2")},
+		},
+	}, { // Test 7: A name that only starts like a folder takes nothing in.
+		In:      []string{"services/pay"},
+		Folders: folders,
+		WantResult: Area{
+			Names: []string{"services/pay"}, Unmatched: []string{"services/pay"}, Subjects: []AreaSubject{},
 		},
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
 			t.Parallel()
-			got := Coverage(all, test.In)
+			got := Coverage(all, test.Folders, test.In)
 			if diff := cmp.Diff(test.WantResult, got, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 			c := got.Counts
 			if sum := c.None + c.One + c.Two + c.More; sum != len(got.Subjects) {
 				t.Errorf("counts add to %d, subjects listed %d", sum, len(got.Subjects))
+			}
+		})
+	}
+}
+
+// TestSubjectFolders checks each scored subject gathers the folders of every
+// name folded into it, and that an index holding git with no folder record
+// reads as having none.
+func TestSubjectFolders(t *testing.T) {
+	t.Parallel()
+	topic := func(name string, folders ...string) connector.Record {
+		return connector.Record{Kind: connector.KindTopic, Source: "git", Name: name, Folders: folders}
+	}
+	held := func(name, topic string) connector.Record {
+		r := person(name, topic, model.AccountActive)
+		r.Source = "git"
+		return r
+	}
+	tests := []struct {
+		WantResult map[string][]string
+		Folded     map[string][]string
+		In         []connector.Record
+	}{{ // Test 0: A subject and a name folded into it bring their folders together.
+		In: []connector.Record{
+			held("ann", "refunds"), held("bo", "refund"),
+			topic("refunds", "services/payments/refunds"), topic("refund", "legacy/refund"),
+		},
+		Folded:     map[string][]string{"refunds": {"refund"}},
+		WantResult: map[string][]string{"refunds": {"legacy/refund", "services/payments/refunds"}},
+	}, { // Test 1: A git index with no folder record has none.
+		In:         []connector.Record{held("ann", "refunds")},
+		WantResult: nil,
+	}, { // Test 2: An index with no source that reads folders has an empty record.
+		In:         []connector.Record{person("ann", "refunds", model.AccountActive)},
+		WantResult: map[string][]string{},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			ix := index.New()
+			ix.Build(test.In)
+			var all []TopicRisk
+			for _, name := range []string{"refunds", "nosuch"} {
+				all = append(all, TopicRisk{Topic: name, Includes: test.Folded[name]})
+			}
+			got := SubjectFolders(ix, all)
+			if (got == nil) != (test.WantResult == nil) {
+				t.Fatalf("SubjectFolders nil = %v, want nil = %v", got == nil, test.WantResult == nil)
+			}
+			if diff := cmp.Diff(test.WantResult, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
