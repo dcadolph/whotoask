@@ -7,12 +7,14 @@ struct PersonView: View {
     let person: PersonDetail
     // model opens links, goes back, and says when a link would not open.
     @ObservedObject var model: SearchModel
+    // backTitle names where the back button goes.
+    var backTitle = "Results"
 
     // body lays out the name, role, manager, topics, channels, links, and what the record shows
     // resting on the person.
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { model.back() } label: { Label("Results", systemImage: "chevron.left") }
+            Button { model.back() } label: { Label(backTitle, systemImage: "chevron.left") }
                 .buttonStyle(.link)
             NameText(name: person.name, deactivated: person.isDeactivated).font(.title3.weight(.semibold))
             if !person.role.isEmpty {

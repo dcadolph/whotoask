@@ -712,6 +712,18 @@ func (c *Client) userByAccountID(ctx context.Context, id string) (*User, error) 
 	return &u, nil
 }
 
+// Whoami returns the user the credentials belong to, read from the
+// current-user endpoint. An anonymous connection holds no user, so it makes no
+// call and returns a zero User.
+func (c *Client) Whoami(ctx context.Context) (User, error) {
+	var u User
+	if c.auth == "" {
+		return u, nil
+	}
+	err := c.get(ctx, c.userPath, url.Values{}, &u)
+	return u, err
+}
+
 // Ping verifies the site is reachable and, when authenticated, that the
 // credentials work. Cloud checks the current user; an anonymous Server
 // connection checks a space listing, since the current-user endpoint needs

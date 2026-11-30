@@ -35,6 +35,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/recall"
 	"github.com/dcadolph/whotoask/internal/resolve"
+	"github.com/dcadolph/whotoask/internal/util"
 	"github.com/dcadolph/whotoask/internal/vault"
 )
 
@@ -470,6 +471,148 @@ func (h *Handle) Departure(person string) (out string, err error) {
 		DepartureImpact: imp,
 		AlsoOnRecord:    resolve.AlsoOnRecordFor(ix, imp.Person, imp.Top),
 	})
+}
+
+// selfView is the JSON shape MyRecord, ClaimSelf, and ForgetPerson return: which person in the
+// index is the user, and how that is known.
+type selfView struct {
+	// Person is the canonical id of the user's own record, empty when none is tied.
+	Person string `json:"person"`
+	// Name is the display name of the user's own record, empty when none is tied.
+	Name string `json:"name"`
+	// Via names the sources whose sign-ins tied the record, or holds "picked" for a record
+	// picked by hand. It is empty when none is tied.
+	Via []string `json:"via"`
+	// At is when the newest answer behind the tie was saved, RFC 3339, empty when none is tied.
+	At string `json:"at"`
+	// Conflict names the sources whose sign-ins name different people, so none is tied.
+	Conflict []string `json:"conflict"`
+	// CanPick reports whether the user may pick their record by hand: nothing ties one, no
+	// sign-ins disagree, no pick was made before, and the index is not the sample company.
+	CanPick bool `json:"canPick"`
+}
+
+// selfOf reads which person in l's index is the user.
+func (h *Handle) selfOf(l *loaded) (selfView, error) {
+	ix := l.eng.Index()
+	rec, err := h.store.LoadSelf()
+	if err != nil {
+		return selfView{}, fmt.Errorf("core: own record: %w", err)
+	}
+	loadedAt, err := h.store.LoadSample()
+	if err != nil {
+		return selfView{}, fmt.Errorf("core: %w", err)
+	}
+	tie := rec.Tie(ix)
+	v := selfView{Via: []string{}, Conflict: []string{}}
+	v.Conflict = append(v.Conflict, tie.Conflict...)
+	if tie.Person == "" {
+		v.CanPick = len(tie.Conflict) == 0 && rec.Picked == nil && loadedAt.IsZero()
+		return v, nil
+	}
+	v.Person = string(tie.Person)
+	v.Via = append(v.Via, tie.Via...)
+	v.At = tie.At.UTC().Format(time.RFC3339)
+	if p := ix.Graph.People[tie.Person]; p != nil {
+		v.Name = p.Name
+	}
+	return v, nil
+}
+
+// MyRecord reports which person in the index is the user: the record a GitHub, Jira, or
+// Confluence sign-in names, or the one picked by hand when none does, and how that is known.
+// Slack and PagerDuty are never asked. Two sign-ins naming two different people tie nothing and
+// say which. It is not named Self, since gomobile would bind that over NSObject's own self.
+func (h *Handle) MyRecord() (out string, err error) {
+	defer rescue("my record", &err)
+	l, err := h.built()
+	if err != nil {
+		return "", err
+	}
+	v, err := h.selfOf(l)
+	if err != nil {
+		return "", err
+	}
+	return toJSON(v)
+}
+
+// ClaimSelf records the person with canonical id as the user's own record, picked by hand at
+// nowUnix, the host's clock in seconds since the Unix epoch, and returns what MyRecord returns. It
+// is allowed once per data directory and only while no sign-in names anyone, and only a reset
+// takes it back. It refuses on the sample company, and for a team of record or anyone not in
+// the index.
+func (h *Handle) ClaimSelf(id string, nowUnix int64) (out string, err error) {
+	defer rescue("claim self", &err)
+	if _, err := h.built(); err != nil {
+		return "", err
+	}
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	unlock, err := util.LockFile(h.store.Dir().Index() + util.LockSuffix)
+	if err != nil {
+		return "", fmt.Errorf("core: own record: %w", err)
+	}
+	defer unlock()
+	l := h.current()
+	if err := h.store.ClaimSelf(l.eng.Index(), id, time.Unix(nowUnix, 0)); err != nil {
+		return "", fmt.Errorf("core: own record: %w", err)
+	}
+	v, err := h.selfOf(l)
+	if err != nil {
+		return "", err
+	}
+	return toJSON(v)
+}
+
+// ForgetPerson purges the person with canonical id from everything the data directory holds,
+// as `whotoask forget` does: the index, the conversations, the recorded facts, the change log,
+// the feedback votes, and the record tied to the user, and lists every identifier they were
+// known by so no later index brings them back. It returns what MyRecord returns afterward. It
+// refuses on the sample company, and for a team of record or anyone not in the index.
+func (h *Handle) ForgetPerson(id string) (out string, err error) {
+	defer rescue("forget person", &err)
+	if _, err := h.built(); err != nil {
+		return "", err
+	}
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	if err := h.refuseSample(); err != nil {
+		return "", err
+	}
+	unlock, err := util.LockFile(h.store.Dir().Index() + util.LockSuffix)
+	if err != nil {
+		return "", fmt.Errorf("core: forget: %w", err)
+	}
+	defer unlock()
+	// The purge reads the index and its sources from disk, not the loaded copy, so it saves
+	// exactly what a fold would have read and never a graph a question is reading.
+	ix, err := h.store.LoadIndex()
+	if err != nil {
+		return "", fmt.Errorf("core: forget: %w", err)
+	}
+	if err := h.store.LoadSources(ix); err != nil {
+		return "", fmt.Errorf("core: forget: %w", err)
+	}
+	key := model.ID(strings.TrimSpace(id))
+	p := ix.Graph.People[ix.CanonicalID(key)]
+	switch {
+	case p == nil:
+		return "", fmt.Errorf("core: unknown person: %s", id)
+	case p.ID.IsTeam():
+		return "", fmt.Errorf("core: %s is a team of record, not a person", cmp.Or(p.Name, string(p.ID)))
+	}
+	if _, err := h.store.ForgetPerson(ix, p, nil); err != nil {
+		return "", fmt.Errorf("core: forget: %w", err)
+	}
+	if err := h.reload(); err != nil {
+		return "", fmt.Errorf("core: forget saved, but the index would not load: "+
+			"open the data directory again: %w", err)
+	}
+	v, err := h.selfOf(h.current())
+	if err != nil {
+		return "", err
+	}
+	return toJSON(v)
 }
 
 // Recall finds past conversations about query that person took part in. person

@@ -311,18 +311,19 @@ func rewriteChanges(opts *options, w io.Writer, codec vault.Codec, already strin
 	return nil
 }
 
-// rewriteRecords re-persists the refresh config, the watermarks, and the exclusion
-// list under codec, each under the lock its own writes take. The first two name the
-// repositories, projects, and sites a person reads, and the list says who asked to be
-// left out, so an encrypt that skipped them would leave them in plaintext, and a
-// decrypt that skipped them would strand them sealed and fail the next index.
+// rewriteRecords re-persists the refresh config, the watermarks, the exclusion list,
+// and the record tied to the user under codec, each under the lock its own writes
+// take. The first two name the repositories, projects, and sites a person reads, the
+// list says who asked to be left out, and the last says who sits at this Mac, so an
+// encrypt that skipped them would leave them in plaintext, and a decrypt that skipped
+// them would strand them sealed and fail the next index.
 func rewriteRecords(opts *options, w io.Writer, codec vault.Codec, already string) error {
 	st, err := opts.store()
 	if err != nil {
 		return err
 	}
-	// The exclusion list is written under the index lock, since forget and every
-	// fold read and write it while holding that lock.
+	// The exclusion list and the own record are written under the index lock,
+	// since forget and every fold read and write them while holding that lock.
 	for _, rec := range []struct {
 		path    string
 		lock    string
@@ -331,6 +332,7 @@ func rewriteRecords(opts *options, w io.Writer, codec vault.Codec, already strin
 		{opts.dir().Refresh(), opts.dir().Refresh(), st.RewriteInvocations},
 		{opts.dir().State(), opts.dir().State(), st.RewriteState},
 		{opts.dir().Excluded(), opts.indexPath(), st.RewriteExclusions},
+		{opts.dir().Self(), opts.indexPath(), st.RewriteSelf},
 	} {
 		enc, err := isEncryptedOnDisk(rec.path)
 		if errors.Is(err, fs.ErrNotExist) {

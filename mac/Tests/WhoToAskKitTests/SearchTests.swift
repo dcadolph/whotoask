@@ -569,3 +569,63 @@ final class Once: @unchecked Sendable {
         return true
     }
 }
+
+// MyRecordTests drive the user's own record over the demo index through the real core, with no
+// token and no Keychain.
+@MainActor
+struct MyRecordTests {
+    // open opens the demo index in a fresh directory and returns the model and the directory.
+    private func open() throws -> (SearchModel, Core, URL) {
+        let dir = try demoDir()
+        let core = try Core.open(dir: dir, key: "", secrets: CoreMemorySecrets(MemorySecrets()))
+        return (SearchModel(core: core, delay: .milliseconds(1)) { _ in true }, core, dir)
+    }
+
+    // Test 0: With no sign-in, no record is tied and the user may pick theirs.
+    @Test func untiedOffersPick() async throws {
+        let (model, _, dir) = try open()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        await model.loadMe()
+        let me = try #require(model.me)
+        #expect(!me.isTied)
+        #expect(me.canPick)
+        #expect(me.line.hasPrefix("No GitHub, Jira, or Confluence sign-in names a record"))
+        await model.showMe()
+        #expect(model.detail == nil)
+    }
+
+    // Test 1: A hand pick ties the record once, opens its person page, and a second pick is
+    // refused with the first left in place.
+    @Test func pickTiesOnce() async throws {
+        let (model, _, dir) = try open()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        await model.loadMe()
+        await model.claimMe("angela@example.com")
+        let me = try #require(model.me)
+        #expect(me.isTied)
+        #expect(me.via == [MyRecord.picked])
+        #expect(!me.canPick)
+        #expect(me.line == "You picked this record by hand. Only Reset changes it.")
+        await model.showMe()
+        #expect(model.detail?.id == me.person)
+        model.back()
+        await model.claimMe("carol@example.com")
+        #expect(model.me == me)
+        #expect(model.message?.contains("already picked") == true)
+    }
+
+    // Test 2: Removing the tied record takes the person out of the index and unties it.
+    @Test func removeUnties() async throws {
+        let (model, core, dir) = try open()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        await model.claimMe("angela@example.com")
+        let id = try #require(model.me?.person)
+        await model.showMe()
+        #expect(await model.forgetMe())
+        #expect(model.detail == nil)
+        #expect(model.me?.isTied == false)
+        #expect(model.me?.canPick == true)
+        await #expect(throws: (any Error).self) { try await core.person(id) }
+        #expect(await model.forgetMe() == false)
+    }
+}

@@ -1,0 +1,10 @@
+{
+  "at": "2026-11-01T12:00:00Z",
+  "canPick": false,
+  "conflict": [],
+  "name": "Rosa Lead",
+  "person": "rosa@example.com",
+  "via": [
+    "picked"
+  ]
+}

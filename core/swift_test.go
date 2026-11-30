@@ -116,6 +116,10 @@ func TestSwiftFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open risk: %v", err)
 	}
+	mine, err := Open(newRiskDataDir(t), "")
+	if err != nil {
+		t.Fatalf("Open mine: %v", err)
+	}
 	calls := []struct {
 		Name string
 		Call func() (string, error)
@@ -127,6 +131,8 @@ func TestSwiftFixtures(t *testing.T) {
 		{"people_departed", func() (string, error) { return departed.People(0) }},
 		{"status_departed", func() (string, error) { return departed.Status(now.Unix()) }},
 		{"departure", func() (string, error) { return risky.Departure("rosa@example.com") }},
+		{"self", func() (string, error) { return mine.ClaimSelf("rosa@example.com", now.Unix()) }},
+		{"self_none", func() (string, error) { return departed.MyRecord() }},
 		{"search", func() (string, error) { return h.Search("angela", 3) }},
 		{"person", func() (string, error) { return h.Person("angela@example.com") }},
 		{"people", func() (string, error) { return h.People(3) }},

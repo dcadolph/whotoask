@@ -84,6 +84,23 @@ public final class Core: @unchecked Sendable {
         try await run { self.handle.departure(id, error: $0) }
     }
 
+    // myRecord says which person in the index is the user and how that is known.
+    public func myRecord() async throws -> MyRecord {
+        try await run { self.handle.myRecord($0) }
+    }
+
+    // claimSelf picks the person with id as the user's own record, once, while no sign-in names
+    // anyone.
+    public func claimSelf(_ id: String, now: Date = Date()) async throws -> MyRecord {
+        try await run(on: writes) { self.handle.claimSelf(id, nowUnix: Self.unix(now), error: $0) }
+    }
+
+    // forgetPerson purges the person with id from everything the data directory holds, as
+    // `whotoask forget` does, and keeps them out of every later index.
+    public func forgetPerson(_ id: String) async throws -> MyRecord {
+        try await run(on: writes) { self.handle.forgetPerson(id, error: $0) }
+    }
+
     // people lists everyone the index holds sorted by name, up to limit, every one when limit is
     // zero.
     public func people(limit: Int = 0) async throws -> PeopleList {

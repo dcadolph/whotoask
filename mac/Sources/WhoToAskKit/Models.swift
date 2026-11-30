@@ -433,6 +433,52 @@ public struct PersonRisk: Equatable, Sendable {
     }
 }
 
+// MyRecord says which person in the index is the user and how that is known: the record a
+// GitHub, Jira, or Confluence sign-in names, or the one picked by hand when none does. It is a
+// view of the user's own Mac and says nothing about anyone else's.
+public struct MyRecord: Codable, Equatable, Sendable {
+    // person is the canonical id of the user's own record, empty when none is tied.
+    public let person: String
+    // name is the display name of the user's own record, empty when none is tied.
+    public let name: String
+    // via names the sources whose sign-ins tied the record, or holds "picked" for a hand pick.
+    public let via: [String]?
+    // at is when the newest answer behind the tie was saved, RFC 3339, empty when none is tied.
+    public let at: String
+    // conflict names the sources whose sign-ins name different people, so none is tied.
+    public let conflict: [String]?
+    // canPick reports whether the user may pick their record by hand, once.
+    public let canPick: Bool
+
+    // picked is how via names a record picked by hand.
+    public static let picked = "picked"
+
+    // isTied reports whether a record is tied to the user.
+    public var isTied: Bool { !person.isEmpty }
+
+    // line says in one sentence how the tie was made, or why there is none.
+    public var line: String {
+        let via = via ?? []
+        if isTied {
+            if via.contains(Self.picked) {
+                return "You picked this record by hand. Only Reset changes it."
+            }
+            let names = Count.list(via.map(SourceLabel.of))
+            return via.count == 1 ? "Your \(names) sign-in names this record."
+                : "Your \(names) sign-ins name this record."
+        }
+        if let conflict, !conflict.isEmpty {
+            return "Your \(Count.list(conflict.map(SourceLabel.of))) sign-ins name different people, "
+                + "so no record is tied. Fix the token that names someone else."
+        }
+        if canPick {
+            return "No GitHub, Jira, or Confluence sign-in names a record in this index. "
+                + "You can pick yours once."
+        }
+        return "No record in this index is tied to you."
+    }
+}
+
 // ListedPerson is one person in the list of everyone the index holds.
 public struct ListedPerson: Codable, Hashable, Sendable, Identifiable {
     // id is the person's canonical id, which Person takes.

@@ -3,6 +3,7 @@ package jira
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 // TestSearch verifies issue fields decode, including the assignee email.
@@ -286,5 +289,59 @@ func TestNewServerBearerToken(t *testing.T) {
 	}
 	if gotAuth != "Bearer PAT123" {
 		t.Errorf("Authorization = %q, want Bearer PAT123", gotAuth)
+	}
+}
+
+// TestWhoami verifies the credentials' holder is read from the current-user
+// endpoint on Cloud and Server, and that an anonymous connection asks nothing.
+func TestWhoami(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Server    bool
+		Token     string
+		WantUser  User
+		WantPath  string
+		WantCalls int
+	}{{ // Test 0: Cloud reads the v3 current user.
+		Token: "tok", WantPath: "/rest/api/3/myself", WantCalls: 1,
+		WantUser: User{AccountID: "acct-1", DisplayName: "Jane Roe", EmailAddress: "jane@x.com"},
+	}, { // Test 1: Server reads the v2 current user.
+		Server: true, Token: "tok", WantPath: "/rest/api/2/myself", WantCalls: 1,
+		WantUser: User{AccountID: "acct-1", DisplayName: "Jane Roe", EmailAddress: "jane@x.com"},
+	}, { // Test 2: An anonymous Server connection holds no user and makes no call.
+		Server: true,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			var paths []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				paths = append(paths, r.URL.Path)
+				mu.Unlock()
+				io.WriteString(w, `{"accountId":"acct-1","displayName":"Jane Roe","emailAddress":"jane@x.com"}`)
+			}))
+			t.Cleanup(srv.Close)
+			c := New(srv.URL, "me@x.com", "tok")
+			if test.Server {
+				c = NewServer(srv.URL, test.Token)
+			}
+			got, err := c.Whoami(context.Background())
+			if err != nil {
+				t.Fatalf("Whoami: %v", err)
+			}
+			if diff := cmp.Diff(test.WantUser, got); diff != "" {
+				t.Errorf("user mismatch (-want +got):\n%s", diff)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if diff := cmp.Diff(test.WantCalls, len(paths)); diff != "" {
+				t.Fatalf("calls mismatch (-want +got):\n%s", diff)
+			}
+			if test.WantCalls > 0 && paths[0] != test.WantPath {
+				t.Errorf("path = %s, want %s", paths[0], test.WantPath)
+			}
+		})
 	}
 }

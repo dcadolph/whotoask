@@ -382,6 +382,18 @@ func (c *Client) UserLocation(ctx context.Context) *time.Location {
 	return c.loc
 }
 
+// Whoami returns the user the credentials belong to, read from the
+// current-user endpoint. An anonymous connection holds no user, so it makes no
+// call and returns a zero User.
+func (c *Client) Whoami(ctx context.Context) (User, error) {
+	var u User
+	if c.auth == "" {
+		return u, nil
+	}
+	err := c.get(ctx, c.userPath, url.Values{}, &u)
+	return u, err
+}
+
 // Ping verifies the site is reachable and, when authenticated, that the
 // credentials work. It uses the current-user endpoint for an authenticated
 // connection and the public server-info endpoint for an anonymous one. It

@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -1609,7 +1610,8 @@ func TestEveryExportedCallRescues(t *testing.T) {
 			t.Errorf("%s does not open with defer rescue", fn.Name.Name)
 		}
 	}
-	want := []string{"Open", "Ask", "Search", "People", "Person", "Departure", "Recall", "Status", "ChangesSince", "Index",
+	want := []string{"Open", "Ask", "Search", "People", "Person", "Departure", "MyRecord", "ClaimSelf",
+		"ForgetPerson", "Recall", "Status", "ChangesSince", "Index",
 		"Refresh", "ForgetScopes", "ImportSample", "Wipe"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("exported calls mismatch (-want +got):\n%s", diff)
@@ -2195,5 +2197,179 @@ func TestHandlePeopleSample(t *testing.T) {
 	}
 	if titled == 0 || teamed == 0 {
 		t.Errorf("sample lists %d with titles and %d with teams, want some of each", titled, teamed)
+	}
+}
+
+// selfJira serves a fake Jira Server site holding one issue, assigned to me@x.com and reported by
+// ann@x.com, whose current user is me@x.com, answering only the bearer token good.
+func selfJira(t *testing.T) string {
+	t.Helper()
+	fake := &fakeapi.Jira{ServerMode: true, Me: "me@x.com", Issues: []fakeapi.JiraIssue{{
+		Key: "PAY-1", Summary: "ledger retries", AssigneeEmail: "me@x.com", ReporterEmail: "ann@x.com",
+		ProjectKey: "PAY", ProjectName: "Payments", Updated: "2026-06-20T09:30:00.000+0000",
+	}}}
+	inner := fake.Server()
+	t.Cleanup(inner.Close)
+	target, err := url.Parse(inner.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer good" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// selfOfHandle decodes what MyRecord returns.
+func selfOfHandle(t *testing.T, h *Handle) selfView {
+	t.Helper()
+	raw, err := h.MyRecord()
+	if err != nil {
+		t.Fatalf("MyRecord: %v", err)
+	}
+	var v selfView
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		t.Fatalf("unmarshal %s: %v", raw, err)
+	}
+	return v
+}
+
+// TestHandleSelf verifies the record tied to the user through the handle: a Jira sign-in ties
+// its holder and refuses a hand pick, a hand pick ties a record once, forget on the tied person
+// clears it and takes them out of the index, a team or stranger is refused, and wipe takes the
+// record with everything else.
+func TestHandleSelf(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	untied := selfView{Via: []string{}, Conflict: []string{}, CanPick: true}
+	tests := []struct {
+		Jira        bool
+		Pick        string
+		Forget      string
+		WantPickErr error
+		WantForget  string
+		WantTie     selfView
+		WantAfter   selfView
+	}{{ // Test 0: A Jira sign-in ties its holder, and a hand pick is then refused.
+		Jira: true, Pick: "jira:ann", WantPickErr: engine.ErrSelfTied,
+		WantTie:   selfView{Person: "jira:me", Name: "me", Via: []string{"jira"}, At: now.Format(time.RFC3339), Conflict: []string{}},
+		WantAfter: selfView{Person: "jira:me", Name: "me", Via: []string{"jira"}, At: now.Format(time.RFC3339), Conflict: []string{}},
+	}, { // Test 1: Forgetting the person a sign-in tied clears the tie.
+		Jira: true, Forget: "jira:me",
+		WantTie:   selfView{Person: "jira:me", Name: "me", Via: []string{"jira"}, At: now.Format(time.RFC3339), Conflict: []string{}},
+		WantAfter: untied,
+	}, { // Test 2: A first hand pick ties the record, and forget on them clears it.
+		Pick: "jane@example.com", Forget: "jane@example.com",
+		WantAfter: untied,
+	}, { // Test 3: A team of record cannot be picked or forgotten here.
+		Pick: "codeowners:acme/pay", WantPickErr: engine.ErrBadArgs,
+		Forget: "codeowners:acme/pay", WantForget: "team of record", WantTie: untied, WantAfter: untied,
+	}, { // Test 4: Somebody not in the index cannot be forgotten.
+		Forget: "nobody@x.com", WantForget: "unknown person", WantTie: untied, WantAfter: untied,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			st := engine.NewStore(engine.Dir(dir), nil)
+			ix := index.New()
+			ix.Build([]connector.Record{
+				{Kind: connector.KindPerson, Source: "git", Name: "Jane Doe", Email: "jane@example.com",
+					Topics: []string{"billing"}},
+				{Kind: connector.KindPerson, Source: "codeowners", Weight: 1, Name: "@acme/pay",
+					PersonID: "codeowners:acme/pay", Topics: []string{"billing"}},
+			})
+			ix.Canonicalize()
+			if err := st.SaveIndex(ix); err != nil {
+				t.Fatalf("SaveIndex: %v", err)
+			}
+			h, err := Open(dir, "")
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			if test.Jira {
+				h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "good"})
+				flags := "--jira-server\n--jira-url=" + selfJira(t) + "\n--jira-project\nPAY"
+				if _, err := h.Index("jira", flags, now.Unix()); err != nil {
+					t.Fatalf("Index: %v", err)
+				}
+			}
+			if test.Pick != "" {
+				_, err := h.ClaimSelf(test.Pick, now.Unix())
+				if !errors.Is(err, test.WantPickErr) {
+					t.Fatalf("ClaimSelf error = %v, want %v", err, test.WantPickErr)
+				}
+			}
+			want := test.WantTie
+			if test.Pick != "" && test.WantPickErr == nil {
+				want = selfView{Person: test.Pick, Name: "Jane Doe", Via: []string{engine.SelfPicked},
+					At: now.Format(time.RFC3339), Conflict: []string{}}
+			}
+			if diff := cmp.Diff(want, selfOfHandle(t, h)); diff != "" {
+				t.Errorf("tie mismatch (-want +got):\n%s", diff)
+			}
+			if test.Forget != "" {
+				_, err := h.ForgetPerson(test.Forget)
+				switch {
+				case test.WantForget == "" && err != nil:
+					t.Fatalf("ForgetPerson: %v", err)
+				case test.WantForget != "" && (err == nil || !strings.Contains(err.Error(), test.WantForget)):
+					t.Fatalf("ForgetPerson error = %v, want one saying %q", err, test.WantForget)
+				}
+				if test.WantForget == "" {
+					if _, err := h.Person(test.Forget); err == nil {
+						t.Errorf("the forgotten person is still in the index")
+					}
+				}
+			}
+			if diff := cmp.Diff(test.WantAfter, selfOfHandle(t, h)); diff != "" {
+				t.Errorf("tie after mismatch (-want +got):\n%s", diff)
+			}
+			if _, err := Wipe(dir); err != nil {
+				t.Fatalf("Wipe: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "self.json")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("wipe left the own record behind: %v", err)
+			}
+		})
+	}
+}
+
+// TestHandleSelfSample verifies the sample company ties nobody, offers no pick, and refuses a
+// pick and a forget, as every other write into sample data is refused.
+func TestHandleSelfSample(t *testing.T) {
+	t.Parallel()
+	h, err := Open(newTestDataDir(t, nil), "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	sample := filepath.Join(t.TempDir(), "sample")
+	if err := os.MkdirAll(sample, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	copySample(t, h.store.Dir(), sample)
+	sampled, err := Open(filepath.Join(t.TempDir(), "sampled"), "")
+	if err != nil {
+		t.Fatalf("Open sampled: %v", err)
+	}
+	now := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC).Unix()
+	if _, err := sampled.ImportSample(sample, now); err != nil {
+		t.Fatalf("ImportSample: %v", err)
+	}
+	want := selfView{Via: []string{}, Conflict: []string{}}
+	if diff := cmp.Diff(want, selfOfHandle(t, sampled)); diff != "" {
+		t.Errorf("sample tie mismatch (-want +got):\n%s", diff)
+	}
+	if _, err := sampled.ClaimSelf("angela@example.com", now); !errors.Is(err, engine.ErrSample) {
+		t.Errorf("ClaimSelf on the sample = %v, want %v", err, engine.ErrSample)
+	}
+	if _, err := sampled.ForgetPerson("angela@example.com"); !errors.Is(err, engine.ErrSample) {
+		t.Errorf("ForgetPerson on the sample = %v, want %v", err, engine.ErrSample)
 	}
 }

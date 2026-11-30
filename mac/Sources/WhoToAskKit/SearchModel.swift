@@ -35,6 +35,9 @@ public final class SearchModel: ObservableObject {
     @Published public var empty = false
     // refreshFailure says which sources failed their last refresh, nil when none did.
     @Published public var refreshFailure: String?
+    // me says which record in the index is the user's own, nil until loadMe reads it or when it
+    // could not be read.
+    @Published public private(set) var me: MyRecord?
 
     // core answers the questions, nil when the data directory did not open.
     private var core: Core?
@@ -83,8 +86,54 @@ public final class SearchModel: ObservableObject {
         risk = nil
         selected = nil
         changes = []
+        me = nil
         answered = ""
         message = core == nil ? (openError ?? "The index is not open.") : nil
+    }
+
+    // loadMe reads which record in the index is the user's own, and says why when it cannot.
+    public func loadMe() async {
+        guard let core else { return }
+        do {
+            me = try await core.myRecord()
+        } catch {
+            me = nil
+            message = Self.describe(error)
+        }
+    }
+
+    // showMe shows the user's own record in place of the results, and does nothing when no
+    // record is tied.
+    public func showMe() async {
+        guard let me, me.isTied else { return }
+        await select(me.person)
+    }
+
+    // claimMe picks the person with id as the user's own record, once, and says why when the core
+    // refuses, such as when a sign-in already names a record.
+    public func claimMe(_ id: String, now: Date = Date()) async {
+        guard let core else { return }
+        do {
+            me = try await core.claimSelf(id, now: now)
+            message = nil
+        } catch {
+            message = Self.describe(error)
+        }
+    }
+
+    // forgetMe removes the user's own record from the index and everything kept beside it, keeps
+    // it out of every later index, goes back from the person page, and reports whether it did.
+    @discardableResult
+    public func forgetMe() async -> Bool {
+        guard let core, let me, me.isTied else { return false }
+        do {
+            self.me = try await core.forgetPerson(me.person)
+            back()
+            return true
+        } catch {
+            message = Self.describe(error)
+            return false
+        }
     }
 
     // lastLookKey is the UserDefaults key for when the menu last closed.

@@ -10,8 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/dcadolph/whotoask/internal/engine"
-	"github.com/dcadolph/whotoask/internal/fact"
-	"github.com/dcadolph/whotoask/internal/feedback"
 	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/util"
 )
@@ -34,9 +32,10 @@ Their records are removed from the index under every identity they were known
 by, references to them are stripped from channel membership and org relations,
 their retained conversation notes are deleted, conversations they were alone in
 are forgotten entirely, recorded facts naming any of their identities are
-removed, the change history stops naming them, and every feedback vote cast on
-them is deleted. A conversation with other participants keeps its pointer and
-loses its searchable words, since theirs cannot be separated out.
+removed, the change history stops naming them, every feedback vote cast on
+them is deleted, and if they were the record tied to you, that tie goes too.
+A conversation with other participants keeps its pointer and loses its
+searchable words, since theirs cannot be separated out.
 
 Every identifier they were known by goes on an exclusion list in the data
 directory, so re-indexing a source that still holds them leaves them out. The
@@ -130,8 +129,8 @@ func runForgetAllow(cmd *cobra.Command, opts *options, id string) error {
 }
 
 // runForgetPerson purges the one person query names from the index, the remembered
-// conversations, the recorded facts, the change log, and the feedback votes,
-// asking first unless yes is set. It lists every identifier the person was known
+// conversations, the recorded facts, the change log, the feedback votes, and the
+// record tied to the user, asking first unless yes is set. It lists every identifier the person was known
 // by on the exclusion list before the purge, so a purge that stops partway still
 // keeps them out of the next index, which finishes the job.
 func runForgetPerson(cmd *cobra.Command, opts *options, query string, yes bool) error {
@@ -179,47 +178,17 @@ func runForgetPerson(cmd *cobra.Command, opts *options, query string, yes bool) 
 		return nil
 	}
 
-	// Collect the identity set and the labels the change log may show before
-	// the purge rewrites the graph.
-	purgeIDs := append([]model.ID{person.ID}, person.Identities...)
-	labels := changeLabels(person, purgeIDs)
-
-	// The store is taken again so a passphrase entered to load the index
-	// seals the list under the same key.
-	if st, err = opts.store(); err != nil {
-		return err
-	}
-	if err := st.Exclude(ix.ForgetIDs(person)); err != nil {
-		return err
-	}
-	res := ix.Forget(person)
-	if err := opts.saveIndex(ix); err != nil {
-		return err
-	}
-
+	// The conversations load first, so a store sealed under a passphrase of
+	// its own can still be asked for, and the store is taken after it so a
+	// passphrase entered to load the index seals everything under that key.
 	store, err := opts.loadEpisodes(cmd)
 	if err != nil {
 		return err
 	}
-	// One pass over the whole identity set. Passing the identities one at
-	// a time let a later pass read an episode already edited by an earlier
-	// one as a one-person conversation, and drop a bystander with it.
-	dropped, edited := store.ForgetPerson(purgeIDs)
-	if err := opts.saveEpisodes(store); err != nil {
+	if st, err = opts.store(); err != nil {
 		return err
 	}
-
-	facts, err := forgetFacts(opts, purgeIDs)
-	if err != nil {
-		return err
-	}
-
-	changes, err := forgetChanges(opts, labels)
-	if err != nil {
-		return err
-	}
-
-	votes, err := forgetVotes(opts, purgeIDs)
+	rep, err := st.ForgetPerson(ix, person, store)
 	if err != nil {
 		return err
 	}
@@ -229,36 +198,11 @@ func runForgetPerson(cmd *cobra.Command, opts *options, query string, yes bool) 
 		"forgot one person and listed them so no later index brings them back: %d records removed, "+
 			"%d mentions stripped, %d conversations dropped, %d edited, %d facts removed, "+
 			"%d change entries edited, %d votes removed\n",
-		res.Records, res.Mentions, dropped, edited, facts, changes, votes)
+		rep.Records, rep.Mentions, rep.Dropped, rep.Edited, rep.Facts, rep.Changes, rep.Votes)
+	if rep.Self {
+		fmt.Fprintln(out, "they were the record tied to you, so no record is tied now")
+	}
 	return nil
-}
-
-// forgetVotes removes every feedback vote cast on one of the purged identities
-// and reports how many went. A vote stores the voted person's identifier, so a
-// purge that left it would keep them on disk. A blank identity is skipped,
-// since an empty filter matches every vote, and a missing file is left
-// missing, so a purge never creates one.
-func forgetVotes(opts *options, purgeIDs []model.ID) (int, error) {
-	if _, err := os.Stat(opts.feedbackPath()); errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
-	}
-	store, err := opts.loadFeedback()
-	if err != nil {
-		return 0, err
-	}
-	removed := 0
-	for _, id := range purgeIDs {
-		person := strings.TrimSpace(string(id))
-		if person == "" {
-			continue
-		}
-		n, err := store.Clear(feedback.Filter{Person: person})
-		removed += n
-		if err != nil {
-			return removed, err
-		}
-	}
-	return removed, nil
 }
 
 // forgetTarget returns the single person a purge names, refusing no match
@@ -297,66 +241,4 @@ func confirmForget(cmd *cobra.Command, label string, identities int) bool {
 		return false
 	}
 	return true
-}
-
-// forgetFacts removes every recorded fact naming one of the purged identities
-// and reports how many went. Facts survive re-indexing by design, so a purge
-// that left them would keep answering questions about the person forever.
-func forgetFacts(opts *options, purgeIDs []model.ID) (int, error) {
-	ids := make(map[string]bool, len(purgeIDs))
-	for _, id := range purgeIDs {
-		if s := strings.ToLower(strings.TrimSpace(string(id))); s != "" {
-			ids[s] = true
-		}
-	}
-	store, err := opts.loadFacts()
-	if err != nil {
-		return 0, err
-	}
-	return store.ForgetMatching(func(f fact.Fact) bool {
-		return factRefNames(f.Subject, ids) || factRefNames(f.Object, ids)
-	})
-}
-
-// changeLabels returns every label the change log can show for the person:
-// the name, the email in its stored and normalized forms, and each identity.
-func changeLabels(p *model.Person, ids []model.ID) []string {
-	labels := []string{p.Name, p.Email, util.NormalizeEmail(p.Email)}
-	for _, id := range ids {
-		labels = append(labels, string(id))
-	}
-	return labels
-}
-
-// forgetChanges strips the person's labels from the change log, so the history
-// of who joined and left stops naming them, and returns how many entries it
-// edited or dropped.
-func forgetChanges(opts *options, labels []string) (int, error) {
-	st, err := opts.store()
-	if err != nil {
-		return 0, err
-	}
-	entries, err := st.LoadChanges()
-	if err != nil {
-		return 0, err
-	}
-	kept, edited := engine.ForgetChangeLabels(entries, labels)
-	if edited == 0 {
-		return 0, nil
-	}
-	return edited, st.SaveChanges(kept)
-}
-
-// factRefNames reports whether a fact reference names one of the purged
-// identities. References are kind:name by convention, so both the whole
-// reference and the part after the kind are compared.
-func factRefNames(ref string, ids map[string]bool) bool {
-	ref = strings.ToLower(strings.TrimSpace(ref))
-	if ids[ref] {
-		return true
-	}
-	if i := strings.IndexByte(ref, ':'); i >= 0 && ids[ref[i+1:]] {
-		return true
-	}
-	return false
 }

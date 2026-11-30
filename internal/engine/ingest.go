@@ -284,6 +284,11 @@ func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 		return err
 	}
 	out.People, out.Channels = countRecords(ix, heldRecords(ix, req.Source, recs))
+	// A source whose sign-in names its holder is asked once per run, after the
+	// fold, so the answer resolves against the index the run just saved.
+	if self, ok := src.(connector.SelfSource); ok && ctx.Err() == nil {
+		x.tieSelf(ctx, req.Source, self, ix)
+	}
 	if err := x.saveProgress(&req, scope, canInc, incremental, gitAfter, src); err != nil {
 		return err
 	}

@@ -4,12 +4,17 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"sync"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/dcadolph/whotoask/internal/httputil"
 )
 
 // TestRepo verifies repository metadata decodes, including topics.
@@ -215,4 +220,51 @@ func TestNewEmptyTokenPanics(t *testing.T) {
 		}
 	}()
 	New("")
+}
+
+// TestWhoami verifies the token's holder is read from the authenticated-user
+// endpoint, and that a refused token returns the status.
+func TestWhoami(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Body        string
+		Status      int
+		WantAccount Account
+		WantStatus  int
+	}{{ // Test 0: The holder's login, name, and public email decode.
+		Body: `{"login":"Jane","name":"Jane Roe","email":"jane@x.com"}`, Status: http.StatusOK,
+		WantAccount: Account{Login: "Jane", Name: "Jane Roe", Email: "jane@x.com"},
+	}, { // Test 1: A holder with no public email has none.
+		Body: `{"login":"bob","email":null}`, Status: http.StatusOK, WantAccount: Account{Login: "bob"},
+	}, { // Test 2: A refused token returns the status.
+		Body: `{"message":"Bad credentials"}`, Status: http.StatusUnauthorized, WantStatus: http.StatusUnauthorized,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/user" || r.Header.Get("Authorization") != "Bearer ghp-test" {
+					http.NotFound(w, r)
+					return
+				}
+				w.WriteHeader(test.Status)
+				io.WriteString(w, test.Body)
+			}))
+			t.Cleanup(srv.Close)
+			got, err := New("ghp-test", WithBaseURL(srv.URL)).Whoami(context.Background())
+			var se *httputil.StatusError
+			gotStatus := 0
+			if errors.As(err, &se) {
+				gotStatus = se.Code
+			} else if err != nil {
+				t.Fatalf("Whoami: %v", err)
+			}
+			if diff := cmp.Diff(test.WantStatus, gotStatus); diff != "" {
+				t.Errorf("status mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(test.WantAccount, got); diff != "" {
+				t.Errorf("account mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
 }

@@ -394,3 +394,36 @@ struct DecodeTests {
         #expect(hits.map(\.role) == ["Deactivated, SRE", "Billing"])
     }
 }
+
+// MyRecordDecodeTests decode the own record answers and check the one line the People sheet shows.
+struct MyRecordDecodeTests {
+    // myRecord decodes a record picked by hand and one with nothing tied.
+    @Test func myRecord() throws {
+        let tied: MyRecord = try Core.decode(fixture("self"))
+        #expect(tied.isTied)
+        #expect(tied.person == "rosa@example.com")
+        #expect(tied.name == "Rosa Lead")
+        #expect(tied.via == [MyRecord.picked])
+        #expect(!tied.canPick)
+        let none: MyRecord = try Core.decode(fixture("self_none"))
+        #expect(!none.isTied)
+        #expect(none.canPick)
+        #expect(none.conflict?.isEmpty == true)
+    }
+
+    // line says how the tie was made, or why there is none, naming sources as people know them.
+    @Test(arguments: [
+        (MyRecord(person: "a", name: "A", via: ["github"], at: "", conflict: [], canPick: false),
+         "Your GitHub sign-in names this record."),
+        (MyRecord(person: "a", name: "A", via: ["github", "jira"], at: "", conflict: [], canPick: false),
+         "Your GitHub and Jira sign-ins name this record."),
+        (MyRecord(person: "", name: "", via: [], at: "", conflict: ["confluence", "github"], canPick: false),
+         "Your Confluence and GitHub sign-ins name different people, so no record is tied. "
+             + "Fix the token that names someone else."),
+        (MyRecord(person: "", name: "", via: [], at: "", conflict: [], canPick: false),
+         "No record in this index is tied to you."),
+    ])
+    func line(record: MyRecord, want: String) {
+        #expect(record.line == want)
+    }
+}

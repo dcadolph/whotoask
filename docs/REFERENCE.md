@@ -699,8 +699,9 @@ Their records are removed under every identity they were known by, the alias
 entries joining those identities are deleted, references to them are stripped
 from channel membership and org relations, their retained conversation notes
 are deleted, conversations where they were the only participant are
-forgotten, the change log stops naming them, and every feedback vote cast on
-them is deleted. A conversation with other participants keeps its pointer and
+forgotten, the change log stops naming them, every feedback vote cast on
+them is deleted, and if they were the record tied to you in `self.json`, that
+tie goes too. A conversation with other participants keeps its pointer and
 loses its searchable words. A vote cast on somebody else keeps its question and
 comment, which can name the person.
 
@@ -1103,3 +1104,4 @@ Everything lives under `--data-dir` (default `~/.whotoask`):
 | `index.state.json` | Where each source's last read stopped, for each scope and for each channel or repository within it, so a `--merge` fetches only what changed. Encrypted with the same key as the index. |
 | `refresh.json` | The flags each source and scope was last indexed with, when each last ran, and why its last try failed, so a refresh replays them. Encrypted with the same key as the index. |
 | `excluded.json` | The people `forget` removed, as HMAC-SHA256 hashes of each identifier under a random per-install salt, so every index leaves them out. Encrypted with the same key as the index. |
+| `self.json` | Which record in the index is yours: the person a GitHub, Jira, or Confluence token named on its last index run, and any record picked by hand in the app, with when. Encrypted with the same key as the index. |

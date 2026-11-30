@@ -39,6 +39,17 @@ alphabetical, with no share, weight, level, or count beside a name, and the use 
 both lists. A name that matches several people is refused as the command line refuses it, and a
 team of record is refused because it is not a person.
 
+The People sheet leads with My record, the one record in the index that is the user's own. The
+core's `MyRecord` call says which it is and how that is known. An index run of GitHub, Jira, or
+Confluence asks that source once, through the token already saved, whose token it is, and ties
+the record the answer names. Slack is never asked, and PagerDuty is not either, since its
+current-user call refuses the account-level key setup asks for. Two sources naming two different
+people tie nothing, and the row says which sources disagree. With no tie, the row offers a
+one-time pick from the list through `ClaimSelf`, and only Reset takes the pick back. The name
+opens the person page in the sheet, and Remove me from this index runs `ForgetPerson`, the same
+purge as `whotoask forget`, exclusion list included. It is a view of the user's own Mac and gives
+nobody else a view of anything.
+
 Settings holds the tokens, Jira and Confluence sites, and scopes for each source, and the
 git folder, org chart CSV, and CODEOWNERS file it reads. Tokens go to the app's Keychain
 under the same names the command line reads from the environment. Scopes and picked places

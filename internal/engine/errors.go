@@ -39,3 +39,11 @@ var ErrNothingRecorded = errors.New("nothing to refresh: index a source at least
 // earlier run read together. Replacing the earlier run's records would lose
 // the rest, and keeping them would count the shared part twice.
 var ErrScopeOverlap = errors.New("the run covers only part of an earlier run")
+
+// ErrSelfTied indicates a hand pick of the user's own record when a source's
+// sign-in already names someone in the index.
+var ErrSelfTied = errors.New("a sign-in already says which record is yours")
+
+// ErrSelfPicked indicates a second hand pick of the user's own record. Only a
+// reset of the data directory takes the first one back.
+var ErrSelfPicked = errors.New("your record was already picked: reset to pick again")

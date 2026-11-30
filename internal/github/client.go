@@ -207,7 +207,7 @@ type Account struct {
 // Repo returns a repository's metadata.
 func (c *Client) Repo(ctx context.Context, owner, repo string) (Repo, error) {
 	var r Repo
-	err := c.get(ctx, repoPath(owner, repo), nil, &r)
+	err := c.get(ctx, repoPath(owner, repo), &r)
 	return r, err
 }
 
@@ -280,7 +280,16 @@ func (c *Client) OrgRepos(ctx context.Context, org string) ([]Repo, error) {
 // Account returns a user's public profile.
 func (c *Client) Account(ctx context.Context, login string) (Account, error) {
 	var a Account
-	err := c.get(ctx, "/users/"+url.PathEscape(login), nil, &a)
+	err := c.get(ctx, "/users/"+url.PathEscape(login), &a)
+	return a, err
+}
+
+// Whoami returns the account the token belongs to, read from the
+// authenticated-user endpoint the ping uses. Email is set only when the
+// account shows one.
+func (c *Client) Whoami(ctx context.Context) (Account, error) {
+	var a Account
+	err := c.get(ctx, "/user", &a)
 	return a, err
 }
 
@@ -312,7 +321,7 @@ func (c *Client) FileContents(ctx context.Context, owner, repo, path string) ([]
 		Encoding string `json:"encoding"`
 	}
 	endpoint := repoPath(owner, repo, "contents") + "/" + escapeSegments(path)
-	if err := c.get(ctx, endpoint, nil, &resp); err != nil {
+	if err := c.get(ctx, endpoint, &resp); err != nil {
 		return nil, err
 	}
 	if resp.Encoding != "base64" {
@@ -344,13 +353,10 @@ func escapeSegments(p string) string {
 // scheduled refresh should not.
 const defaultMaxPages = 10
 
-// get performs a GET request and decodes the JSON body into out.
-func (c *Client) get(ctx context.Context, path string, query url.Values, out any) error {
-	endpoint := c.baseURL + path
-	if len(query) > 0 {
-		endpoint += "?" + query.Encode()
-	}
-	_, err := c.getURL(ctx, endpoint, path, out)
+// get performs a GET request on path, which carries any query it needs, and
+// decodes the JSON body into out.
+func (c *Client) get(ctx context.Context, path string, out any) error {
+	_, err := c.getURL(ctx, c.baseURL+path, path, out)
 	return err
 }
 

@@ -190,6 +190,11 @@ type Jira struct {
 	// Queries records the raw query string of every search request, so a test
 	// can assert what the client actually asked for.
 	Queries []string
+	// Me is the email of the user the credentials belong to. Set, the
+	// current-user endpoint names them as the site names an issue's users, so
+	// a Server site answers with the username alone. Empty keeps a fixed
+	// Cloud-shaped user that no issue names.
+	Me string
 }
 
 // Server starts the fake site. The caller closes it.
@@ -200,7 +205,15 @@ func (j *Jira) Server() *httptest.Server {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(base+"/myself", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]any{"accountId": "acct-me", "emailAddress": "me@x.com"})
+		switch {
+		case j.Me == "":
+			writeJSON(w, map[string]any{"accountId": "acct-me", "emailAddress": "me@x.com"})
+		case j.ServerMode:
+			name, _, _ := strings.Cut(j.Me, "@")
+			writeJSON(w, map[string]any{"name": name, "displayName": name})
+		default:
+			writeJSON(w, map[string]any{"accountId": "acct-" + j.Me, "emailAddress": j.Me})
+		}
 	})
 	mux.HandleFunc(base+"/serverInfo", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"version": "9.4.0", "deploymentType": "Server"})

@@ -30,6 +30,18 @@ guarantees in one place.
 - The words of a conversation are kept only when you pass `--archive` (see
   [the archive](#the-archive) below). Without it, WhoToAsk stores a pointer and
   nothing more.
+- Which record is yours lives at `~/.whotoask/self.json`, same permissions, sealed
+  with the same key as the index. Three sources tie your record, and only from the
+  token you already gave them: GitHub (`/user`), Jira (`/myself`), and Confluence
+  (`/user/current`). Each is asked once per index run of that source, after the
+  read, and the answer is matched against the index on your machine. Slack is
+  never asked who you are. PagerDuty is not asked either, because its current-user
+  call works only with a user-level key, and setup asks for an account-level one. A
+  token whose holder is not in the index ties nothing, and two tokens naming two
+  different people tie nothing and say so. When no token names you, the app lets
+  you pick your record by hand once, and only a reset changes the pick. The file
+  holds the person each source named and when, and nothing else. It is a view of
+  your own machine and gives nobody else a view of anything.
 - Credentials are read from the OS keychain, when `whotoask connect` saved them
   there, or from the environment, never from a flag, and nothing is logged. The
   keychain keeps a token out of your shell profile and history; an environment
@@ -73,9 +85,11 @@ key. It is off unless you ask for it:
 stores: their records under every identity they were known by, the alias
 entries joining those identities, their entries in channel member lists, their
 retained conversation notes, any conversation where they were the only
-participant, their name and email in the change history, and every feedback
-vote cast on them. A conversation with other participants keeps its pointer and
-loses its searchable words.
+participant, their name and email in the change history, every feedback vote
+cast on them, and the tie to them in `self.json` if they were your own record. A
+conversation with other participants keeps its pointer and loses its searchable
+words. The app's Remove me from this index button runs the same purge on your own
+record.
 
 Every identifier the person was known by also goes on an exclusion list,
 `excluded.json` in the data directory, so re-indexing a source that still holds
@@ -138,7 +152,8 @@ Three things to know:
 - The vault covers the index, its per-source sidecar, the conversations,
   `feedback.json` (your queries and votes), `facts.json`, `changes.json`, `refresh.json`
   (the flags each source was indexed with), `index.state.json` (per-source re-index
-  timestamps and scope names), and `excluded.json` (the hashed exclusion list).
+  timestamps and scope names), `excluded.json` (the hashed exclusion list), and
+  `self.json` (which record is yours).
   `sample.json` holds only the time a sample company was loaded, and `attest.key`
   holds only a signing seed, so both stay plain.
 

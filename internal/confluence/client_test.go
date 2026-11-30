@@ -399,3 +399,57 @@ func TestSearchCQLTimezoneFallback(t *testing.T) {
 		t.Errorf("cql = %q, want the unconverted watermark", cqls)
 	}
 }
+
+// TestWhoami verifies the credentials' holder is read from the current-user
+// endpoint on Cloud and Server, and that an anonymous connection asks nothing.
+func TestWhoami(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Server    bool
+		Token     string
+		WantUser  User
+		WantPath  string
+		WantCalls int
+	}{{ // Test 0: Cloud reads the current user under /wiki.
+		Token: "tok", WantPath: "/wiki/rest/api/user/current", WantCalls: 1,
+		WantUser: User{AccountID: "acct-1", DisplayName: "Jane Roe", Email: "jane@x.com"},
+	}, { // Test 1: Server reads the current user at the site root.
+		Server: true, Token: "tok", WantPath: "/rest/api/user/current", WantCalls: 1,
+		WantUser: User{AccountID: "acct-1", DisplayName: "Jane Roe", Email: "jane@x.com"},
+	}, { // Test 2: An anonymous Server connection holds no user and makes no call.
+		Server: true,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			var paths []string
+			calls := make(chan string, 4)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls <- r.URL.Path
+				io.WriteString(w, `{"accountId":"acct-1","displayName":"Jane Roe","email":"jane@x.com"}`)
+			}))
+			t.Cleanup(srv.Close)
+			c := New(srv.URL, "me@x.com", "tok")
+			if test.Server {
+				c = NewServer(srv.URL, test.Token)
+			}
+			got, err := c.Whoami(context.Background())
+			if err != nil {
+				t.Fatalf("Whoami: %v", err)
+			}
+			if diff := cmp.Diff(test.WantUser, got); diff != "" {
+				t.Errorf("user mismatch (-want +got):\n%s", diff)
+			}
+			close(calls)
+			for p := range calls {
+				paths = append(paths, p)
+			}
+			if diff := cmp.Diff(test.WantCalls, len(paths)); diff != "" {
+				t.Fatalf("calls mismatch (-want +got):\n%s", diff)
+			}
+			if test.WantCalls > 0 && paths[0] != test.WantPath {
+				t.Errorf("path = %s, want %s", paths[0], test.WantPath)
+			}
+		})
+	}
+}
