@@ -805,3 +805,248 @@ public struct WipeResult: Codable, Sendable {
     // removed are the files deleted.
     public let removed: [String]?
 }
+
+// Heading is how many people with an open account are on record for a subject. It counts people
+// and never judges any one of them.
+public enum Heading: String, Codable, Hashable, Sendable {
+    // nobody is a subject nobody with an open account is on record for.
+    case nobody = "none"
+    // one is a subject one person with an open account is on record for.
+    case one
+    // two is a subject two people with open accounts are on record for.
+    case two
+    // more is a subject three or more people with open accounts are on record for.
+    case more
+}
+
+// ListedSubject is one subject in the list of every subject the organization has.
+public struct ListedSubject: Codable, Hashable, Sendable, Identifiable {
+    // name is the subject, which Subject takes.
+    public let name: String
+    // heading is how many people with an open account are on record for it.
+    public let heading: Heading
+
+    // id is the name, which is unique in the list.
+    public var id: String { name }
+}
+
+// SubjectList is every subject the organization has, sorted by name.
+public struct SubjectList: Codable, Sendable {
+    // subjects are the subjects, sorted by name.
+    public let subjects: [ListedSubject]
+}
+
+// SubjectPerson is one person on record for a subject, with what the record shows for it.
+public struct SubjectPerson: Codable, Hashable, Sendable, Identifiable {
+    // id is the person's canonical id, which Person takes.
+    public let id: String
+    // name is the person's display name.
+    public let name: String
+    // deactivated is true when every account the index knows for the person is closed, absent
+    // otherwise.
+    public var deactivated: Bool? = nil
+    // reasons say which name of the subject the person holds and how.
+    public let reasons: [String]
+
+    // isDeactivated reports whether the person can no longer be reached.
+    public var isDeactivated: Bool { deactivated ?? false }
+}
+
+// SubjectChannel is one channel to ask in about a subject.
+public struct SubjectChannel: Codable, Hashable, Sendable, Identifiable {
+    // id is the channel's id, which Channel takes.
+    public let id: String
+    // name is the channel name without a leading symbol.
+    public let name: String
+    // topic is the channel's stated topic, empty when none.
+    public let topic: String
+    // url opens the channel in its source tool, empty when unknown.
+    public let url: String
+    // reasons say which name of the subject the channel's name or topic carries.
+    public let reasons: [String]
+}
+
+// DeclaredOwner is one owner a source of record names for a subject, with no word on whether they
+// do the work.
+public struct DeclaredOwner: Codable, Hashable, Sendable, Identifiable {
+    // id is the owner's canonical id.
+    public let id: String
+    // name is the owner's display name, or a CODEOWNERS handle for a group.
+    public let name: String
+    // group is true for a CODEOWNERS group, which is a team and not a person, absent otherwise.
+    public var group: Bool? = nil
+
+    // isGroup reports whether the owner is a CODEOWNERS group.
+    public var isGroup: Bool { group ?? false }
+}
+
+// SubjectFact is one recorded fact that names a subject.
+public struct SubjectFact: Codable, Hashable, Sendable {
+    // subject is what the fact is about.
+    public let subject: String
+    // relation is how the two ends relate, such as owned_by.
+    public let relation: String
+    // object is the other end of the relation.
+    public let object: String
+    // detail is a note explaining the fact, absent when none.
+    public var detail: String? = nil
+    // source names who asserted the fact, absent when not known.
+    public var source: String? = nil
+    // time is when the fact was recorded, RFC 3339, absent when either end names a person.
+    public var time: String? = nil
+}
+
+// SubjectAnswer is what the record holds about one subject. Nothing in it is ranked, scored, or
+// counted beside a name.
+public struct SubjectAnswer: Codable, Sendable {
+    // subject is the subject's name as the index holds it.
+    public let subject: String
+    // heading is how many people with an open account are on record for it.
+    public let heading: Heading
+    // people are everyone on record for it, open and closed, by name.
+    public let people: [SubjectPerson]
+    // channels are where to ask about it, by name.
+    public let channels: [SubjectChannel]
+    // declared are the owners a source of record names for it, by name.
+    public let declared: [DeclaredOwner]
+    // related are the subjects held by the same people or worked on together with it, by name.
+    public let related: [String]
+    // facts are the recorded facts that name it.
+    public let facts: [SubjectFact]
+}
+
+// ListedChannel is one channel: its topic, the subjects it carries, and its link. It names no
+// member and counts none.
+public struct ListedChannel: Codable, Hashable, Sendable, Identifiable {
+    // id is the channel's id, which Channel takes.
+    public let id: String
+    // name is the channel name without a leading symbol.
+    public let name: String
+    // topic is the channel's stated topic, empty when none.
+    public let topic: String
+    // url opens the channel in its source tool, empty when unknown.
+    public let url: String
+    // subjects are the subjects the channel's name or topic carries, by name.
+    public let subjects: [String]
+}
+
+// ChannelList is every channel the index holds, sorted by name.
+public struct ChannelList: Codable, Sendable {
+    // channels are the channels, sorted by name.
+    public let channels: [ListedChannel]
+}
+
+// ListedTeam is one team in the list of every team: a team of record or a CODEOWNERS group.
+public struct ListedTeam: Codable, Hashable, Sendable, Identifiable {
+    // id is the team's id, which Team takes.
+    public let id: String
+    // name is the team name, or the handle of a CODEOWNERS group.
+    public let name: String
+    // org is the name of the team's organization, empty when not known.
+    public let org: String
+    // group is true for a CODEOWNERS group, whose membership is not on record.
+    public let group: Bool
+}
+
+// TeamList is every team the index holds, sorted by name.
+public struct TeamList: Codable, Sendable {
+    // teams are the teams, sorted by name.
+    public let teams: [ListedTeam]
+}
+
+// TeamDeclared is one subject a CODEOWNERS group declares a team owns.
+public struct TeamDeclared: Codable, Hashable, Sendable {
+    // subject is what is declared owned.
+    public let subject: String
+    // by is the handle of the CODEOWNERS group whose line declares it.
+    public let by: String
+    // byId is that group's id.
+    public let byId: String
+}
+
+// TeamAnswer is what the record declares about one team: its members by name and what it is
+// declared to own. It holds no subjects, no heading, and no count.
+public struct TeamAnswer: Codable, Sendable {
+    // id is the team's id.
+    public let id: String
+    // name is the team name, or the handle of a CODEOWNERS group.
+    public let name: String
+    // org is the name of the team's organization, empty when not known.
+    public let org: String
+    // group is true for a CODEOWNERS group, whose membership is not on record.
+    public let group: Bool
+    // members are the people on the team, by name. A group has none on record.
+    public let members: [CoverPerson]
+    // declared are what a CODEOWNERS group declares the team owns, by subject.
+    public let declared: [TeamDeclared]
+}
+
+// AreaPerson is one active person on record for a subject in an area.
+public struct AreaPerson: Codable, Hashable, Sendable, Identifiable {
+    // id is the person's canonical id.
+    public let id: String
+    // name is the person's display name.
+    public let name: String
+}
+
+// AreaSubject is one subject in an area under its heading.
+public struct AreaSubject: Codable, Hashable, Sendable {
+    // subject is the subject's name as the index holds it.
+    public let subject: String
+    // heading is how many active people are on record for it.
+    public let heading: Heading
+    // active are the active people on record, by name, absent under more.
+    public var active: [AreaPerson]? = nil
+    // closed is how many people on record for it have a closed account, absent when none.
+    public var closed: Int? = nil
+    // folder is the folder the subject came in through, absent when it matched by name.
+    public var folder: String? = nil
+}
+
+// AreaCounts is how many subjects in an area sit under each heading.
+public struct AreaCounts: Codable, Hashable, Sendable {
+    // none counts subjects with nobody active on record.
+    public let none: Int
+    // one counts subjects with one active person on record.
+    public let one: Int
+    // two counts subjects with two active people on record.
+    public let two: Int
+    // more counts subjects with three or more active people on record.
+    public let more: Int
+}
+
+// CoverageAnswer is the coverage of one area, the answer `whotoask risk --area --json` prints.
+public struct CoverageAnswer: Codable, Sendable {
+    // names are the subjects and folders the area was asked for.
+    public let names: [String]
+    // unmatched are the names that matched no subject, absent when every name did.
+    public var unmatched: [String]? = nil
+    // counts are how many subjects sit under each heading.
+    public let counts: AreaCounts
+    // subjects are the area's subjects, fewest active people first, then by name.
+    public let subjects: [AreaSubject]
+    // noFolderRecord is true when the index predates its folder record, absent otherwise.
+    public var noFolderRecord: Bool? = nil
+}
+
+// AreaKind says whether an area choice is a subject or a folder.
+public enum AreaKind: String, Codable, Hashable, Sendable {
+    // subject is a scored subject.
+    case subject
+    // folder is a folder recorded for a subject.
+    case folder
+}
+
+// AreaChoice is one thing that can be picked as an area.
+public struct AreaChoice: Codable, Hashable, Sendable {
+    // name is the subject or folder as Coverage takes it.
+    public let name: String
+    // kind says whether name is a subject or a folder.
+    public let kind: AreaKind
+}
+
+// AreaChoiceList is everything that can be picked as an area, sorted by name.
+public struct AreaChoiceList: Codable, Sendable {
+    // choices are the subjects and folders, sorted by name.
+    public let choices: [AreaChoice]
+}

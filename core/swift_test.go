@@ -13,6 +13,7 @@ import (
 
 	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/engine"
+	"github.com/dcadolph/whotoask/internal/fact"
 	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/model"
 )
@@ -120,6 +121,22 @@ func TestSwiftFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open mine: %v", err)
 	}
+	declared, err := Open(newTeamOfRecordDataDir(t), "")
+	if err != nil {
+		t.Fatalf("Open declared: %v", err)
+	}
+	facts, err := h.store.LoadFacts()
+	if err != nil {
+		t.Fatalf("LoadFacts: %v", err)
+	}
+	for _, f := range []fact.Fact{
+		{Subject: "service:infra", Relation: "owned_by", Object: "person:carol@example.com", Time: now},
+		{Subject: "service:infra", Relation: "runs_on", Object: "service:main-cluster", Source: "catalog", Time: now},
+	} {
+		if err := facts.Add(f); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+	}
 	calls := []struct {
 		Name string
 		Call func() (string, error)
@@ -133,6 +150,15 @@ func TestSwiftFixtures(t *testing.T) {
 		{"departure", func() (string, error) { return risky.Departure("rosa@example.com") }},
 		{"self", func() (string, error) { return mine.ClaimSelf("rosa@example.com", now.Unix()) }},
 		{"self_none", func() (string, error) { return departed.MyRecord() }},
+		{"subjects", func() (string, error) { return h.Subjects() }},
+		{"subject", func() (string, error) { return h.Subject("infra") }},
+		{"channels", func() (string, error) { return h.Channels() }},
+		{"channel", func() (string, error) { return h.Channel("infra") }},
+		{"teams", func() (string, error) { return declared.Teams() }},
+		{"team", func() (string, error) { return declared.Team("vault") }},
+		{"team_group", func() (string, error) { return declared.Team("codeowners:acme/docs-crew") }},
+		{"coverage", func() (string, error) { return h.Coverage(`["billing","infra","nosuch"]`) }},
+		{"area_choices", func() (string, error) { return h.AreaChoices() }},
 		{"search", func() (string, error) { return h.Search("angela", 3) }},
 		{"person", func() (string, error) { return h.Person("angela@example.com") }},
 		{"people", func() (string, error) { return h.People(3) }},

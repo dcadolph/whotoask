@@ -153,7 +153,7 @@ func matchClass(declared, reach bool) int {
 func teamsOfRecord(ix *index.Index, query string, limit int) []model.Match {
 	teams := ix.SearchTeams(query, limit)
 	for i := range teams {
-		if tid := squadTeam(ix.Graph, teams[i].Person.ID); tid != "" {
+		if tid := SquadTeam(ix.Graph, teams[i].Person.ID); tid != "" {
 			teams[i].Team = ix.Graph.Teams[tid]
 		}
 	}

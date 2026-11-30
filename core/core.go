@@ -30,11 +30,13 @@ import (
 
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/episode"
+	"github.com/dcadolph/whotoask/internal/fact"
 	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/recall"
 	"github.com/dcadolph/whotoask/internal/resolve"
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 	"github.com/dcadolph/whotoask/internal/vault"
 )
@@ -471,6 +473,591 @@ func (h *Handle) Departure(person string) (out string, err error) {
 		DepartureImpact: imp,
 		AlsoOnRecord:    resolve.AlsoOnRecordFor(ix, imp.Person, imp.Top),
 	})
+}
+
+// subjectRow is one subject in the JSON Subjects returns.
+type subjectRow struct {
+	// Name is the subject, which Subject takes.
+	Name string `json:"name"`
+	// Heading is how many people with an open account are on record for it.
+	Heading resolve.Heading `json:"heading"`
+}
+
+// subjectsView is the JSON shape Subjects returns.
+type subjectsView struct {
+	// Subjects lists each subject in name order.
+	Subjects []subjectRow `json:"subjects"`
+}
+
+// Subjects lists the subjects the organization has, the names `whotoask directory topics` lists,
+// in name order, each under the heading for how many people with an open account are on record for
+// it. It names no lead and counts nobody. A listed name no one holds any weight in is under none.
+func (h *Handle) Subjects() (out string, err error) {
+	defer rescue("subjects", &err)
+	l, err := h.built()
+	if err != nil {
+		return "", err
+	}
+	ix := l.eng.Index()
+	heading := make(map[string]resolve.Heading)
+	for _, t := range resolve.Risk(ix, 0) {
+		heading[t.Topic] = resolve.HeadingOf(t)
+	}
+	v := subjectsView{Subjects: []subjectRow{}}
+	for _, t := range resolve.BuildDirectory(ix).Topics {
+		hd, ok := heading[t.Name]
+		if !ok {
+			hd = resolve.HeadingNone
+		}
+		v.Subjects = append(v.Subjects, subjectRow{Name: t.Name, Heading: hd})
+	}
+	slices.SortFunc(v.Subjects, func(a, b subjectRow) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.Name, b.Name))
+	})
+	return toJSON(v)
+}
+
+// subjectView is the JSON shape Subject returns: one subject as the record holds it.
+type subjectView struct {
+	// Subject is the subject's name as the index holds it.
+	Subject string `json:"subject"`
+	// Heading is how many people with an open account are on record for it.
+	Heading resolve.Heading `json:"heading"`
+	// People are everyone on record for it, active and closed, by name, each with why.
+	People []resolve.SubjectPerson `json:"people"`
+	// Channels are where to ask about it, by name, each with why.
+	Channels []placeRow `json:"channels"`
+	// Declared are the owners a source of record names for it, by name, with no word on whether
+	// they do the work.
+	Declared []declaredOwner `json:"declared"`
+	// Related are the subjects held by the same people or worked on together with it, by name.
+	Related []string `json:"related"`
+	// Facts are the recorded facts that name it.
+	Facts []factRow `json:"facts"`
+}
+
+// placeRow is one channel a subject answer says to ask in.
+type placeRow struct {
+	// ID is the channel's id, which Channel takes.
+	ID string `json:"id"`
+	// Name is the channel name without a leading symbol.
+	Name string `json:"name"`
+	// Topic is the channel's stated topic, empty when none.
+	Topic string `json:"topic"`
+	// URL opens the channel in its source tool, empty when unknown.
+	URL string `json:"url"`
+	// Reasons say which name of the subject the channel's name or topic carries.
+	Reasons []string `json:"reasons"`
+}
+
+// declaredOwner is one owner a source of record names for a subject.
+type declaredOwner struct {
+	// ID is the owner's canonical id.
+	ID string `json:"id"`
+	// Name is the owner's display name, or a CODEOWNERS handle for a group.
+	Name string `json:"name"`
+	// Group marks a CODEOWNERS group, which is a team and not a person.
+	Group bool `json:"group,omitempty"`
+}
+
+// factRow is one recorded fact in a subject answer.
+type factRow struct {
+	// Subject is what the fact is about.
+	Subject string `json:"subject"`
+	// Relation is how the two ends relate, such as owned_by.
+	Relation string `json:"relation"`
+	// Object is the other end of the relation.
+	Object string `json:"object"`
+	// Detail is a note explaining the fact, empty when none.
+	Detail string `json:"detail,omitempty"`
+	// Source names who asserted the fact, empty when not known.
+	Source string `json:"source,omitempty"`
+	// Time is when the fact was recorded, RFC 3339. It is absent when either end names a person,
+	// so no date stands beside a name.
+	Time string `json:"time,omitempty"`
+}
+
+// relatedShown is how many related subjects a subject answer looks at, the number
+// `whotoask related` shows by default.
+const relatedShown = 10
+
+// Subject returns what the record holds about one subject, named as `whotoask directory topics`
+// names it or by any name folded into it: everyone on record for it in name order with why, the
+// channels to ask in, the owners a source of record declares apart and with no verdict, related
+// subjects, recorded facts, and its heading. Nothing in it is ranked, scored, or counted beside a
+// name.
+func (h *Handle) Subject(name string) (out string, err error) {
+	defer rescue("subject", &err)
+	l, err := h.built()
+	if err != nil {
+		return "", err
+	}
+	key := index.CanonicalTopic(strings.TrimSpace(name))
+	if key == "" {
+		return "", errors.New("core: subject needs a name")
+	}
+	ix := l.eng.Index()
+	all := resolve.Risk(ix, 0)
+	alias := subjectAliases(all)
+	topic, ok := alias[key]
+	if !ok {
+		return "", fmt.Errorf("core: unknown subject: %s", name)
+	}
+	var t resolve.TopicRisk
+	for _, r := range all {
+		if r.Topic == topic {
+			t = r
+			break
+		}
+	}
+	facts, err := h.store.LoadFacts()
+	if err != nil {
+		return "", fmt.Errorf("core: subject: facts: %w", err)
+	}
+	v := subjectView{
+		Subject: t.Topic, Heading: resolve.HeadingOf(t), People: resolve.OnRecord(ix, t),
+		Channels: []placeRow{}, Declared: declaredFor(ix, t), Related: []string{},
+		Facts: factsFor(ix, t, facts.List(fact.Filter{})),
+	}
+	for _, ch := range sortedChannels(ix) {
+		if reasons := channelHits(newChannelTerms(ch), t); len(reasons) > 0 {
+			v.Channels = append(v.Channels, placeRow{
+				ID: string(ch.ID), Name: ch.Name, Topic: ch.Topic, URL: ch.URL, Reasons: reasons,
+			})
+		}
+	}
+	seen := map[string]bool{t.Topic: true}
+	for _, r := range resolve.Related(ix, t.Topic, relatedShown) {
+		if s, ok := alias[r.Topic]; ok && !seen[s] {
+			seen[s] = true
+			v.Related = append(v.Related, s)
+		}
+	}
+	slices.Sort(v.Related)
+	return toJSON(v)
+}
+
+// subjectAliases maps every name of every scored subject in all, its own and each folded into
+// it, to the subject.
+func subjectAliases(all []resolve.TopicRisk) map[string]string {
+	out := make(map[string]string)
+	for _, t := range all {
+		out[t.Topic] = t.Topic
+		for _, inc := range t.Includes {
+			if _, taken := out[inc]; !taken {
+				out[inc] = t.Topic
+			}
+		}
+	}
+	return out
+}
+
+// declaredFor returns everyone a source of record names as an owner of any name of t, people and
+// CODEOWNERS groups alike, in name order.
+func declaredFor(ix *index.Index, t resolve.TopicRisk) []declaredOwner {
+	names := append([]model.ID{model.ID(t.Topic)}, ids(t.Includes)...)
+	seen := make(map[model.ID]bool)
+	out := []declaredOwner{}
+	for id, p := range ix.Graph.People {
+		canon := ix.CanonicalID(id)
+		if seen[canon] || !slices.ContainsFunc(p.Owns, func(o model.ID) bool { return slices.Contains(names, o) }) {
+			continue
+		}
+		seen[canon] = true
+		out = append(out, declaredOwner{ID: string(canon), Name: cmp.Or(p.Name, string(canon)), Group: canon.IsTeam()})
+	}
+	slices.SortFunc(out, func(a, b declaredOwner) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.ID, b.ID))
+	})
+	return out
+}
+
+// ids converts names to graph ids.
+func ids(names []string) []model.ID {
+	out := make([]model.ID, 0, len(names))
+	for _, n := range names {
+		out = append(out, model.ID(n))
+	}
+	return out
+}
+
+// factsFor returns the facts whose subject or object names t by any of its names, ordered by
+// subject, relation, object, and source. A fact keeps its time only when neither end names a
+// person in the index or by the person kind.
+func factsFor(ix *index.Index, t resolve.TopicRisk, facts []fact.Fact) []factRow {
+	names := append([]string{t.Topic}, t.Includes...)
+	out := []factRow{}
+	for _, f := range facts {
+		if !slices.Contains(names, factTopic(f.Subject)) && !slices.Contains(names, factTopic(f.Object)) {
+			continue
+		}
+		row := factRow{Subject: f.Subject, Relation: f.Relation, Object: f.Object, Detail: f.Detail, Source: f.Source}
+		if !f.Time.IsZero() && !namesPerson(ix, f.Subject) && !namesPerson(ix, f.Object) {
+			row.Time = f.Time.UTC().Format(time.RFC3339)
+		}
+		out = append(out, row)
+	}
+	slices.SortFunc(out, func(a, b factRow) int {
+		return cmp.Or(strings.Compare(a.Subject, b.Subject), strings.Compare(a.Relation, b.Relation),
+			strings.Compare(a.Object, b.Object), strings.Compare(a.Source, b.Source))
+	})
+	return out
+}
+
+// factTopic returns the subject name a fact reference names: the part after a kind such as
+// service: or team:, in the form the index keys subjects by.
+func factTopic(ref string) string {
+	if _, rest, ok := strings.Cut(ref, ":"); ok {
+		ref = rest
+	}
+	return index.CanonicalTopic(strings.TrimSpace(ref))
+}
+
+// namesPerson reports whether a fact reference names a person: it has the person kind, or it, or
+// the part after its kind, is the id of a person in the index.
+func namesPerson(ix *index.Index, ref string) bool {
+	ref = strings.ToLower(strings.TrimSpace(ref))
+	kind, rest, ok := strings.Cut(ref, ":")
+	if ok && kind == "person" {
+		return true
+	}
+	for _, id := range []string{ref, rest} {
+		if id == "" {
+			continue
+		}
+		canon := ix.CanonicalID(model.ID(id))
+		if p := ix.Graph.People[canon]; p != nil && !canon.IsTeam() {
+			return true
+		}
+	}
+	return false
+}
+
+// channelTerms holds the stemmed words of one channel's name and of its stated topic.
+type channelTerms struct {
+	// name holds the stems of the channel name.
+	name map[string]bool
+	// topic holds the stems of the channel topic and its stated topic tags.
+	topic map[string]bool
+}
+
+// newChannelTerms stems the name and topic of ch.
+func newChannelTerms(ch *model.Channel) channelTerms {
+	ct := channelTerms{name: make(map[string]bool), topic: make(map[string]bool)}
+	for _, s := range text.Terms(ch.Name) {
+		ct.name[s] = true
+	}
+	topics := []string{ch.Topic}
+	for tid := range ch.Topics {
+		topics = append(topics, string(tid))
+	}
+	for _, tp := range topics {
+		for _, s := range text.Terms(tp) {
+			ct.topic[s] = true
+		}
+	}
+	return ct
+}
+
+// channelHits returns why a channel is a place to ask about t: for each name of t whose every
+// word, stemmed the way an ask answer stems it, is in the channel's name or its topic, the name
+// and the field it is in. It returns nothing when no name of t is.
+func channelHits(ct channelTerms, t resolve.TopicRisk) []string {
+	var out []string
+	for _, name := range append([]string{t.Topic}, t.Includes...) {
+		stems := text.Terms(name)
+		if len(stems) == 0 {
+			continue
+		}
+		inName, inEither := true, true
+		for _, s := range stems {
+			inName = inName && ct.name[s]
+			inEither = inEither && (ct.name[s] || ct.topic[s])
+		}
+		switch {
+		case inName:
+			out = append(out, name+" (name)")
+		case inEither:
+			out = append(out, name+" (topic)")
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// sortedChannels returns the index's channels in name order.
+func sortedChannels(ix *index.Index) []*model.Channel {
+	out := slices.Collect(maps.Values(ix.Graph.Channels))
+	slices.SortFunc(out, func(a, b *model.Channel) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)),
+			strings.Compare(a.Name, b.Name), strings.Compare(string(a.ID), string(b.ID)))
+	})
+	return out
+}
+
+// channelRow is one channel as Channels and Channel return it: its topic, the subjects it carries,
+// and its link, with no members and no count of them.
+type channelRow struct {
+	// ID is the channel's id, which Channel takes.
+	ID string `json:"id"`
+	// Name is the channel name without a leading symbol.
+	Name string `json:"name"`
+	// Topic is the channel's stated topic, empty when none.
+	Topic string `json:"topic"`
+	// URL opens the channel in its source tool, empty when unknown.
+	URL string `json:"url"`
+	// Subjects are the scored subjects the channel's name or topic carries, in name order.
+	Subjects []string `json:"subjects"`
+}
+
+// channelsView is the JSON shape Channels returns.
+type channelsView struct {
+	// Channels lists each channel in name order.
+	Channels []channelRow `json:"channels"`
+}
+
+// rowOf builds the row for ch over the scored subjects in all.
+func rowOf(ch *model.Channel, all []resolve.TopicRisk) channelRow {
+	row := channelRow{ID: string(ch.ID), Name: ch.Name, Topic: ch.Topic, URL: ch.URL, Subjects: []string{}}
+	ct := newChannelTerms(ch)
+	for _, t := range all {
+		if len(channelHits(ct, t)) > 0 {
+			row.Subjects = append(row.Subjects, t.Topic)
+		}
+	}
+	slices.Sort(row.Subjects)
+	return row
+}
+
+// Channels lists every channel the index holds, the channels `whotoask directory channels` lists,
+// in name order, each with its topic, the subjects it carries, and its link. A channel answer has
+// no member list and no count of members.
+func (h *Handle) Channels() (out string, err error) {
+	defer rescue("channels", &err)
+	l, err := h.built()
+	if err != nil {
+		return "", err
+	}
+	ix := l.eng.Index()
+	all := resolve.Risk(ix, 0)
+	v := channelsView{Channels: []channelRow{}}
+	for _, ch := range sortedChannels(ix) {
+		v.Channels = append(v.Channels, rowOf(ch, all))
+	}
+	return toJSON(v)
+}
+
+// Channel returns one channel, by id or by name with or without a leading #, as Channels lists it.
+func (h *Handle) Channel(id string) (out string, err error) {
+	defer rescue("channel", &err)
+	l, err := h.built()
+	if err != nil {
+		return "", err
+	}
+	ix := l.eng.Index()
+	want := strings.TrimSpace(id)
+	ch := ix.Graph.Channels[model.ID(want)]
+	if ch == nil {
+		name := strings.TrimPrefix(want, "#")
+		for _, c := range sortedChannels(ix) {
+			if strings.EqualFold(c.Name, name) {
+				ch = c
+				break
+			}
+		}
+	}
+	if ch == nil || want == "" {
+		return "", fmt.Errorf("core: unknown channel: %s", id)
+	}
+	return toJSON(rowOf(ch, resolve.Risk(ix, 0)))
+}
+
+// teamRow is one team in the JSON Teams returns.
+type teamRow struct {
+	// ID is the team's id, which Team takes.
+	ID string `json:"id"`
+	// Name is the team name, or the handle of a CODEOWNERS group.
+	Name string `json:"name"`
+	// Org is the name of the team's organization, empty when not known.
+	Org string `json:"org"`
+	// Group marks a CODEOWNERS group: declared as an owner, with no membership on record.
+	Group bool `json:"group"`
+}
+
+// teamsView is the JSON shape Teams returns.
+type teamsView struct {
+	// Teams lists each team in name order.
+	Teams []teamRow `json:"teams"`
+}
+
+// teamRows returns every team of record and every CODEOWNERS group in the index, unsorted.
+func teamRows(ix *index.Index) []teamRow {
+	g := ix.Graph
+	out := make([]teamRow, 0, len(g.Teams))
+	for tid, t := range g.Teams {
+		row := teamRow{ID: string(tid), Name: cmp.Or(t.Name, string(tid))}
+		if o := g.Orgs[t.OrgID]; o != nil {
+			row.Org = o.Name
+		}
+		out = append(out, row)
+	}
+	for id, p := range g.People {
+		if id.IsTeam() {
+			out = append(out, teamRow{ID: string(id), Name: cmp.Or(p.Name, string(id)), Group: true})
+		}
+	}
+	return out
+}
+
+// Teams lists every team the index holds, the teams `whotoask directory teams` lists, in name
+// order: each team of record and each CODEOWNERS group, marked as one. It carries no count and no
+// subjects, since a team's subjects are an area built from a list of people.
+func (h *Handle) Teams() (out string, err error) {
+	defer rescue("teams", &err)
+	l, err := h.built()
+	if err != nil {
+		return "", err
+	}
+	v := teamsView{Teams: teamRows(l.eng.Index())}
+	slices.SortFunc(v.Teams, func(a, b teamRow) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)),
+			strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID))
+	})
+	return toJSON(v)
+}
+
+// teamView is the JSON shape Team returns: what the record declares about one team. It holds no
+// subjects, no heading, and no count.
+type teamView struct {
+	// ID is the team's id.
+	ID string `json:"id"`
+	// Name is the team name, or the handle of a CODEOWNERS group.
+	Name string `json:"name"`
+	// Org is the name of the team's organization, empty when not known.
+	Org string `json:"org"`
+	// Group marks a CODEOWNERS group: declared as an owner, with no membership on record.
+	Group bool `json:"group"`
+	// Members are the people on the team, by name. A CODEOWNERS group has none on record.
+	Members []resolve.CoverPerson `json:"members"`
+	// Declared are what a CODEOWNERS group declares the team owns, by subject.
+	Declared []teamDeclared `json:"declared"`
+}
+
+// teamDeclared is one thing a CODEOWNERS group declares a team owns.
+type teamDeclared struct {
+	// Subject is what is declared owned, folded to the subject it belongs to when it is scored.
+	Subject string `json:"subject"`
+	// By is the handle of the CODEOWNERS group whose line declares it.
+	By string `json:"by"`
+	// ByID is that group's id.
+	ByID string `json:"byId"`
+}
+
+// Team returns one team by id as the record declares it: its organization, its members by name,
+// and what it is declared to own with the CODEOWNERS group that declares it. A team of record takes
+// the declarations of the one group whose handle names it, a match on names only, and a
+// CODEOWNERS group its own, with no members on record.
+func (h *Handle) Team(id string) (out string, err error) {
+	defer rescue("team", &err)
+	l, err := h.built()
+	if err != nil {
+		return "", err
+	}
+	ix := l.eng.Index()
+	g := ix.Graph
+	want := model.ID(strings.TrimSpace(id))
+	var v teamView
+	var groups []*model.Person
+	switch t, p := g.Teams[want], g.People[want]; {
+	case want == "":
+		return "", errors.New("core: team needs an id")
+	case t != nil:
+		v.ID, v.Name = string(want), cmp.Or(t.Name, string(want))
+		if o := g.Orgs[t.OrgID]; o != nil {
+			v.Org = o.Name
+		}
+		for gid, gp := range g.People {
+			if gid.IsTeam() && resolve.SquadTeam(g, gid) == want {
+				groups = append(groups, gp)
+			}
+		}
+	case p != nil && want.IsTeam():
+		v.ID, v.Name, v.Group = string(want), cmp.Or(p.Name, string(want)), true
+		groups = []*model.Person{p}
+	default:
+		return "", fmt.Errorf("core: unknown team: %s", id)
+	}
+	v.Members = []resolve.CoverPerson{}
+	if !v.Group {
+		for pid, p := range g.People {
+			if p.TeamID == want && !pid.IsTeam() {
+				v.Members = append(v.Members, resolve.CoverPerson{
+					ID: string(pid), Name: cmp.Or(p.Name, string(pid)), Deactivated: p.Deactivated(),
+				})
+			}
+		}
+	}
+	slices.SortFunc(v.Members, func(a, b resolve.CoverPerson) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)),
+			strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID))
+	})
+	alias := subjectAliases(resolve.Risk(ix, 0))
+	seen := make(map[teamDeclared]bool)
+	v.Declared = []teamDeclared{}
+	for _, gp := range groups {
+		for _, tid := range gp.Owns {
+			d := teamDeclared{Subject: cmp.Or(alias[string(tid)], string(tid)), By: cmp.Or(gp.Name, string(gp.ID)),
+				ByID: string(gp.ID)}
+			if !seen[d] {
+				seen[d] = true
+				v.Declared = append(v.Declared, d)
+			}
+		}
+	}
+	slices.SortFunc(v.Declared, func(a, b teamDeclared) int {
+		return cmp.Or(strings.Compare(a.Subject, b.Subject), strings.Compare(a.ByID, b.ByID))
+	})
+	return toJSON(v)
+}
+
+// Coverage files every scored subject an area names under how many people with an open account
+// are on record for it, as `whotoask risk --area` prints it. areasJSON is a JSON list of the
+// subjects and folders that make up the area, such as ["services/payments", "ledger"].
+func (h *Handle) Coverage(areasJSON string) (out string, err error) {
+	defer rescue("coverage", &err)
+	l, err := h.built()
+	if err != nil {
+		return "", err
+	}
+	var areas []string
+	if err := json.Unmarshal([]byte(areasJSON), &areas); err != nil {
+		return "", fmt.Errorf("core: coverage takes a JSON list of subjects and folders: %w", err)
+	}
+	if len(areas) == 0 {
+		return "", errors.New("core: coverage needs an area, such as a subject or folder")
+	}
+	ix := l.eng.Index()
+	all := resolve.Risk(ix, 0)
+	return toJSON(resolve.Coverage(all, resolve.SubjectFolders(ix, all), areas))
+}
+
+// areaChoicesView is the JSON shape AreaChoices returns.
+type areaChoicesView struct {
+	// Choices lists each subject and folder that can be picked as an area, in name order.
+	Choices []resolve.AreaChoice `json:"choices"`
+}
+
+// AreaChoices lists what Coverage can take as an area: every scored subject and every folder
+// recorded for one, each marked subject or folder, in name order. No choice is a person or a team.
+func (h *Handle) AreaChoices() (out string, err error) {
+	defer rescue("area choices", &err)
+	l, err := h.built()
+	if err != nil {
+		return "", err
+	}
+	ix := l.eng.Index()
+	all := resolve.Risk(ix, 0)
+	return toJSON(areaChoicesView{Choices: resolve.AreaChoices(all, resolve.SubjectFolders(ix, all))})
 }
 
 // selfView is the JSON shape MyRecord, ClaimSelf, and ForgetPerson return: which person in the

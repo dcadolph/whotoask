@@ -1,0 +1,43 @@
+{
+  "channels": [
+    {
+      "id": "data-platform",
+      "name": "data-platform",
+      "subjects": [
+        "kafka",
+        "streaming"
+      ],
+      "topic": "kafka and streaming",
+      "url": "https://corp.slack.com/archives/C2"
+    },
+    {
+      "id": "infra",
+      "name": "infra",
+      "subjects": [
+        "deploys",
+        "infra",
+        "oncall"
+      ],
+      "topic": "kubernetes deploys and oncall",
+      "url": "https://corp.slack.com/archives/C3"
+    },
+    {
+      "id": "payments",
+      "name": "payments",
+      "subjects": [
+        "billing"
+      ],
+      "topic": "billing and payment questions",
+      "url": "https://corp.slack.com/archives/C1"
+    },
+    {
+      "id": "security",
+      "name": "security",
+      "subjects": [
+        "sso-login"
+      ],
+      "topic": "auth login and sso",
+      "url": "https://corp.slack.com/archives/C4"
+    }
+  ]
+}

@@ -84,6 +84,49 @@ public final class Core: @unchecked Sendable {
         try await run { self.handle.departure(id, error: $0) }
     }
 
+    // subjects lists every subject the organization has, sorted by name, each under its heading.
+    public func subjects() async throws -> SubjectList {
+        try await run { self.handle.subjects($0) }
+    }
+
+    // subject returns what the record holds about the subject called name: its people by name
+    // with reasons, where to ask, its declared owners, related subjects, facts, and its heading.
+    public func subject(_ name: String) async throws -> SubjectAnswer {
+        try await run { self.handle.subject(name, error: $0) }
+    }
+
+    // channels lists every channel with its topic, subjects, and link, sorted by name.
+    public func channels() async throws -> ChannelList {
+        try await run { self.handle.channels($0) }
+    }
+
+    // channel returns the channel with id, or with that name.
+    public func channel(_ id: String) async throws -> ListedChannel {
+        try await run { self.handle.channel(id, error: $0) }
+    }
+
+    // teams lists every team of record and CODEOWNERS group, sorted by name.
+    public func teams() async throws -> TeamList {
+        try await run { self.handle.teams($0) }
+    }
+
+    // team returns what the record declares about the team with id.
+    public func team(_ id: String) async throws -> TeamAnswer {
+        try await run { self.handle.team(id, error: $0) }
+    }
+
+    // coverage files every subject the area named by areas covers under its heading, as `whotoask
+    // risk --area` does. Each area is a subject or a folder.
+    public func coverage(_ areas: [String]) async throws -> CoverageAnswer {
+        let json = String(decoding: try JSONEncoder().encode(areas), as: UTF8.self)
+        return try await run { self.handle.coverage(json, error: $0) }
+    }
+
+    // areaChoices lists every subject and folder that can be picked as an area, sorted by name.
+    public func areaChoices() async throws -> AreaChoiceList {
+        try await run { self.handle.areaChoices($0) }
+    }
+
     // myRecord says which person in the index is the user and how that is known.
     public func myRecord() async throws -> MyRecord {
         try await run { self.handle.myRecord($0) }

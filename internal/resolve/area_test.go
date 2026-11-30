@@ -296,3 +296,112 @@ func TestSubjectFolders(t *testing.T) {
 		})
 	}
 }
+
+// TestAreaChoices checks every scored subject and every recorded folder is a
+// choice once, marked, in name order.
+func TestAreaChoices(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Folders    map[string][]string
+		WantResult []AreaChoice
+		In         []TopicRisk
+	}{{ // Test 0: Subjects and their folders interleave by name, and a shared folder is listed once.
+		In: []TopicRisk{{Topic: "ledger"}, {Topic: "Billing"}, {Topic: "payments"}},
+		Folders: map[string][]string{
+			"payments": {"services/payments", "legacy"},
+			"ledger":   {"legacy"},
+		},
+		WantResult: []AreaChoice{
+			{Name: "Billing", Kind: AreaKindSubject},
+			{Name: "ledger", Kind: AreaKindSubject},
+			{Name: "legacy", Kind: AreaKindFolder},
+			{Name: "payments", Kind: AreaKindSubject},
+			{Name: "services/payments", Kind: AreaKindFolder},
+		},
+	}, { // Test 1: A name that is a subject and a folder is listed as each, subject first.
+		In:      []TopicRisk{{Topic: "payments"}},
+		Folders: map[string][]string{"payments": {"payments"}},
+		WantResult: []AreaChoice{
+			{Name: "payments", Kind: AreaKindSubject}, {Name: "payments", Kind: AreaKindFolder},
+		},
+	}, { // Test 2: No folder record lists the subjects alone.
+		In:         []TopicRisk{{Topic: "payments"}},
+		WantResult: []AreaChoice{{Name: "payments", Kind: AreaKindSubject}},
+	}, { // Test 3: Nothing scored, nothing to choose.
+		WantResult: []AreaChoice{},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if diff := cmp.Diff(test.WantResult, AreaChoices(test.In, test.Folders)); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestOnRecord checks a subject lists everyone Risk counts for it, open and
+// closed, through every name folded into it, in name order with a reason each
+// and no team, and says when a share is declared or work has stopped.
+func TestOnRecord(t *testing.T) {
+	t.Parallel()
+	quiet := person("cy", "billing", model.AccountActive)
+	quiet.RecentTopics = []string{"ledger"}
+	quiet.Topics = append(quiet.Topics, "ledger")
+	ix := index.New()
+	ix.Build([]connector.Record{
+		person("Bo", "billing", model.AccountActive),
+		person("ann", "billing", model.AccountDeactivated),
+		quiet,
+		{Kind: connector.KindPerson, Source: "codeowners", Weight: 1, Name: "Dee", Email: "dee@x.com",
+			Topics: []string{"billing"}},
+		{Kind: connector.KindPerson, Source: "codeowners", Weight: 1, Name: "@acme/pay-squad",
+			PersonID: "codeowners:acme/pay-squad", Topics: []string{"billing"}},
+		person("eve", "ledger", model.AccountActive),
+	})
+	ix.Canonicalize()
+	var billing TopicRisk
+	for _, r := range Risk(ix, 0) {
+		if r.Topic == "billing" {
+			billing = r
+		}
+	}
+	if billing.Topic == "" {
+		t.Fatal("billing was not scored")
+	}
+	got := OnRecord(ix, billing)
+	want := []SubjectPerson{
+		{ID: "slack:ann", Name: "ann", Deactivated: true, Reasons: []string{"billing (topic)"}},
+		{ID: "slack:bo", Name: "Bo", Reasons: []string{"billing (topic)"}},
+		{ID: "slack:cy", Name: "cy", Reasons: []string{"billing (topic, no recent activity on record)"}},
+		{ID: "dee@x.com", Name: "Dee", Reasons: []string{"billing (topic, declared by a source of record)"}},
+	}
+	opt := cmpopts.IgnoreFields(SubjectPerson{}, "ID")
+	if diff := cmp.Diff(want, got, opt); diff != "" {
+		t.Errorf("mismatch (-want +got):\n%s", diff)
+	}
+	active := 0
+	for _, p := range got {
+		if !p.Deactivated {
+			active++
+		}
+	}
+	if active != billing.Active || len(got)-active != billing.Closed {
+		t.Errorf("on record %d active %d closed, risk counts %d and %d", active, len(got)-active,
+			billing.Active, billing.Closed)
+	}
+	folded := TopicRisk{Topic: "billing", Includes: []string{"ledger"}}
+	names := make([]string, 0, 5)
+	for _, p := range OnRecord(ix, folded) {
+		names = append(names, p.Name)
+		if p.Name == "cy" {
+			if diff := cmp.Diff([]string{"billing (topic, no recent activity on record)", "ledger (topic)"},
+				p.Reasons); diff != "" {
+				t.Errorf("cy reasons mismatch (-want +got):\n%s", diff)
+			}
+		}
+	}
+	if diff := cmp.Diff([]string{"ann", "Bo", "cy", "Dee", "eve"}, names); diff != "" {
+		t.Errorf("folded names mismatch (-want +got):\n%s", diff)
+	}
+}

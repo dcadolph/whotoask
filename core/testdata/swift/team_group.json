@@ -1,0 +1,14 @@
+{
+  "declared": [
+    {
+      "by": "@acme/docs-crew",
+      "byId": "codeowners:acme/docs-crew",
+      "subject": "handbook"
+    }
+  ],
+  "group": true,
+  "id": "codeowners:acme/docs-crew",
+  "members": [],
+  "name": "@acme/docs-crew",
+  "org": ""
+}

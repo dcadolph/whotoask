@@ -1,0 +1,28 @@
+{
+  "teams": [
+    {
+      "group": true,
+      "id": "codeowners:acme/docs-crew",
+      "name": "@acme/docs-crew",
+      "org": ""
+    },
+    {
+      "group": true,
+      "id": "codeowners:acme/vault-squad",
+      "name": "@acme/vault-squad",
+      "org": ""
+    },
+    {
+      "group": false,
+      "id": "ledger",
+      "name": "Ledger",
+      "org": ""
+    },
+    {
+      "group": false,
+      "id": "vault",
+      "name": "Vault",
+      "org": ""
+    }
+  ]
+}

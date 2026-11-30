@@ -1,0 +1,96 @@
+{
+  "choices": [
+    {
+      "kind": "subject",
+      "name": "billing"
+    },
+    {
+      "kind": "subject",
+      "name": "deploys"
+    },
+    {
+      "kind": "subject",
+      "name": "embeddings"
+    },
+    {
+      "kind": "subject",
+      "name": "frontend"
+    },
+    {
+      "kind": "subject",
+      "name": "golang"
+    },
+    {
+      "kind": "subject",
+      "name": "incidents"
+    },
+    {
+      "kind": "subject",
+      "name": "infra"
+    },
+    {
+      "kind": "folder",
+      "name": "infra"
+    },
+    {
+      "kind": "folder",
+      "name": "internal/search"
+    },
+    {
+      "kind": "subject",
+      "name": "kafka"
+    },
+    {
+      "kind": "subject",
+      "name": "model-serving"
+    },
+    {
+      "kind": "subject",
+      "name": "models"
+    },
+    {
+      "kind": "subject",
+      "name": "oauth"
+    },
+    {
+      "kind": "subject",
+      "name": "oncall"
+    },
+    {
+      "kind": "subject",
+      "name": "react"
+    },
+    {
+      "kind": "subject",
+      "name": "relevance"
+    },
+    {
+      "kind": "subject",
+      "name": "retries"
+    },
+    {
+      "kind": "subject",
+      "name": "roadmap"
+    },
+    {
+      "kind": "subject",
+      "name": "search"
+    },
+    {
+      "kind": "subject",
+      "name": "sso-login"
+    },
+    {
+      "kind": "subject",
+      "name": "streaming"
+    },
+    {
+      "kind": "subject",
+      "name": "support"
+    },
+    {
+      "kind": "subject",
+      "name": "terraform"
+    }
+  ]
+}

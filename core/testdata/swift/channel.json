@@ -1,0 +1,11 @@
+{
+  "id": "infra",
+  "name": "infra",
+  "subjects": [
+    "deploys",
+    "infra",
+    "oncall"
+  ],
+  "topic": "kubernetes deploys and oncall",
+  "url": "https://corp.slack.com/archives/C3"
+}

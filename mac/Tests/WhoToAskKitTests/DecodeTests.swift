@@ -427,3 +427,125 @@ struct MyRecordDecodeTests {
         #expect(record.line == want)
     }
 }
+
+// keysAnywhere returns every object key anywhere in a core answer.
+func keysAnywhere(_ raw: String) throws -> Set<String> {
+    var out = Set<String>()
+    func walk(_ v: Any) {
+        if let o = v as? [String: Any] {
+            for (k, e) in o {
+                out.insert(k)
+                walk(e)
+            }
+        } else if let a = v as? [Any] {
+            a.forEach(walk)
+        }
+    }
+    walk(try JSONSerialization.jsonObject(with: Data(raw.utf8)))
+    return out
+}
+
+// byName reports whether names are in the order the core lists names in: ignoring case, then
+// exactly.
+func byName(_ names: [String]) -> Bool {
+    zip(names, names.dropFirst()).allSatisfy { a, b in
+        let la = a.lowercased(), lb = b.lowercased()
+        return la != lb ? la < lb : a <= b
+    }
+}
+
+// BrowseDecodeTests decode the subject, channel, team, and area answers the window reads.
+struct BrowseDecodeTests {
+    // subjects decodes every subject in name order with its heading and nothing beside it.
+    @Test func subjects() throws {
+        let raw = try fixture("subjects")
+        let got: SubjectList = try Core.decode(raw)
+        #expect(!got.subjects.isEmpty)
+        #expect(byName(got.subjects.map(\.name)))
+        #expect(got.subjects.first { $0.name == "billing" }?.heading == .more)
+        #expect(try keysAnywhere(raw) == ["subjects", "name", "heading"])
+    }
+
+    // subject decodes people by name with reasons, where to ask, the declared owner apart, and a
+    // fact naming a person with no time beside it.
+    @Test func subject() throws {
+        let raw = try fixture("subject")
+        let got: SubjectAnswer = try Core.decode(raw)
+        #expect(got.subject == "infra")
+        #expect(got.heading == .two)
+        #expect(got.people.map(\.name) == ["Carol Lee", "Victor Old"])
+        #expect(got.people.allSatisfy { !$0.reasons.isEmpty && !$0.isDeactivated })
+        #expect(got.channels.map(\.name) == ["infra"])
+        #expect(got.channels.first?.reasons == ["infra (name)"])
+        #expect(got.declared.map(\.name) == ["Carol Lee"])
+        #expect(got.declared.first?.isGroup == false)
+        #expect(got.related == ["terraform"])
+        #expect(got.facts.map(\.relation) == ["owned_by", "runs_on"])
+        #expect(got.facts.first?.time == nil)
+        #expect(got.facts.last?.time != nil)
+        let keys = try keysAnywhere(raw)
+        #expect(keys.isDisjoint(with: ["score", "strength", "share", "count", "lead"]))
+    }
+
+    // channels decodes each channel's topic, subjects, and link, with no members key anywhere.
+    @Test func channels() throws {
+        let raw = try fixture("channels")
+        let got: ChannelList = try Core.decode(raw)
+        #expect(byName(got.channels.map(\.name)))
+        #expect(got.channels.first { $0.name == "payments" }?.subjects == ["billing"])
+        #expect(got.channels.allSatisfy { !$0.url.isEmpty })
+        #expect(!(try keysAnywhere(raw)).contains("members"))
+        let one = try fixture("channel")
+        let channel: ListedChannel = try Core.decode(one)
+        #expect(channel.name == "infra")
+        #expect(channel.subjects == ["deploys", "infra", "oncall"])
+        #expect(!(try keysAnywhere(one)).contains("members"))
+    }
+
+    // teams decodes teams of record and CODEOWNERS groups by name with no count and no subjects.
+    @Test func teams() throws {
+        let raw = try fixture("teams")
+        let got: TeamList = try Core.decode(raw)
+        #expect(byName(got.teams.map(\.name)))
+        #expect(got.teams.filter(\.group).map(\.id) == ["codeowners:acme/docs-crew", "codeowners:acme/vault-squad"])
+        #expect(try keysAnywhere(raw) == ["teams", "id", "name", "org", "group"])
+    }
+
+    // team decodes members by name and what a group declares the team owns, with no subjects key,
+    // heading, or count.
+    @Test func team() throws {
+        let raw = try fixture("team")
+        let got: TeamAnswer = try Core.decode(raw)
+        #expect(got.name == "Vault")
+        #expect(!got.group)
+        #expect(got.members.map(\.name) == ["Lena Gone", "Rosa Lead"])
+        #expect(got.members.map(\.isDeactivated) == [true, false])
+        #expect(got.declared.map(\.subject) == ["audit-trail", "vault-rotation"])
+        #expect(Set(got.declared.map(\.by)) == ["@acme/vault-squad"])
+        #expect(try keysAnywhere(raw).isDisjoint(with: ["subjects", "heading", "count", "people"]))
+        let group: TeamAnswer = try Core.decode(fixture("team_group"))
+        #expect(group.group)
+        #expect(group.members.isEmpty)
+        #expect(group.declared.map(\.byId) == ["codeowners:acme/docs-crew"])
+    }
+
+    // coverage decodes the area answer whose counts equal its rows, names nobody under three or
+    // more, and says which name matched nothing.
+    @Test func coverage() throws {
+        let got: CoverageAnswer = try Core.decode(fixture("coverage"))
+        #expect(got.names == ["billing", "infra", "nosuch"])
+        #expect(got.unmatched == ["nosuch"])
+        let c = got.counts
+        #expect(c.none + c.one + c.two + c.more == got.subjects.count)
+        #expect(got.subjects.filter { $0.heading == .more }.allSatisfy { $0.active == nil })
+        #expect(got.subjects.first { $0.subject == "infra" }?.active?.map(\.name) == ["Carol Lee", "Victor Old"])
+    }
+
+    // areaChoices decodes subjects and folders in name order, each marked.
+    @Test func areaChoices() throws {
+        let got: AreaChoiceList = try Core.decode(fixture("area_choices"))
+        #expect(byName(got.choices.map(\.name)))
+        #expect(got.choices.contains(AreaChoice(name: "billing", kind: .subject)))
+        #expect(got.choices.contains { $0.kind == .folder })
+    }
+}

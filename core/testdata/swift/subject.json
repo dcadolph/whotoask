@@ -1,0 +1,54 @@
+{
+  "channels": [
+    {
+      "id": "infra",
+      "name": "infra",
+      "reasons": [
+        "infra (name)"
+      ],
+      "topic": "kubernetes deploys and oncall",
+      "url": "https://corp.slack.com/archives/C3"
+    }
+  ],
+  "declared": [
+    {
+      "id": "carol@example.com",
+      "name": "Carol Lee"
+    }
+  ],
+  "facts": [
+    {
+      "object": "person:carol@example.com",
+      "relation": "owned_by",
+      "subject": "service:infra"
+    },
+    {
+      "object": "service:main-cluster",
+      "relation": "runs_on",
+      "source": "catalog",
+      "subject": "service:infra",
+      "time": "2026-11-01T12:00:00Z"
+    }
+  ],
+  "heading": "two",
+  "people": [
+    {
+      "id": "carol@example.com",
+      "name": "Carol Lee",
+      "reasons": [
+        "infra (topic)"
+      ]
+    },
+    {
+      "id": "victor@example.com",
+      "name": "Victor Old",
+      "reasons": [
+        "infra (topic)"
+      ]
+    }
+  ],
+  "related": [
+    "terraform"
+  ],
+  "subject": "infra"
+}

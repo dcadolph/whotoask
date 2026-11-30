@@ -1,0 +1,29 @@
+{
+  "declared": [
+    {
+      "by": "@acme/vault-squad",
+      "byId": "codeowners:acme/vault-squad",
+      "subject": "audit-trail"
+    },
+    {
+      "by": "@acme/vault-squad",
+      "byId": "codeowners:acme/vault-squad",
+      "subject": "vault-rotation"
+    }
+  ],
+  "group": false,
+  "id": "vault",
+  "members": [
+    {
+      "deactivated": true,
+      "id": "lena@example.com",
+      "name": "Lena Gone"
+    },
+    {
+      "id": "rosa@example.com",
+      "name": "Rosa Lead"
+    }
+  ],
+  "name": "Vault",
+  "org": ""
+}

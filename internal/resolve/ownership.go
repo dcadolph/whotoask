@@ -96,11 +96,12 @@ func automationOwner(id model.ID) bool {
 // chart's team name does not: alerting-squad is the team Alerting.
 var teamSuffixes = []string{"squad", "team", "group", "crew", "eng", "engineering", "dev", "developers"}
 
-// squadTeam matches a squad owner id against the org chart's teams by name:
+// SquadTeam matches a squad owner id against the org chart's teams by name:
 // codeowners:grafana/alerting-squad is the team named Alerting when flattening
-// and stripping a trailing decoration makes the two equal. It returns the team
-// id, or empty when no team matches exactly one way.
-func squadTeam(g *model.Graph, id model.ID) model.ID {
+// and stripping a trailing decoration makes the two equal. It is a match on
+// names only, since no source states which team a CODEOWNERS handle is. It
+// returns the team id, or empty when no team matches exactly one way.
+func SquadTeam(g *model.Graph, id model.ID) model.ID {
 	s := string(id)
 	if i := strings.IndexByte(s, ':'); i >= 0 {
 		s = s[i+1:]
@@ -431,7 +432,7 @@ func OwnedAreas(ix *index.Index) []OwnedArea {
 			members := make(map[model.ID]bool)
 			for oid := range owners {
 				if oid.IsTeam() {
-					if tid := squadTeam(ix.Graph, oid); tid != "" {
+					if tid := SquadTeam(ix.Graph, oid); tid != "" {
 						for m := range teamMembers(ix, tid) {
 							members[m] = true
 						}

@@ -260,3 +260,129 @@ func areaSubject(t TopicRisk) AreaSubject {
 	}
 	return s
 }
+
+// AreaKind says what an area choice names.
+type AreaKind string
+
+// The kinds of thing a person can pick as an area.
+const (
+	// AreaKindSubject is a scored subject.
+	AreaKindSubject AreaKind = "subject"
+	// AreaKindFolder is a folder recorded for a scored subject.
+	AreaKindFolder AreaKind = "folder"
+)
+
+// AreaChoice is one thing a person can pick as an area.
+type AreaChoice struct {
+	// Name is the subject or folder as Coverage takes it.
+	Name string `json:"name"`
+	// Kind says whether Name is a subject or a folder.
+	Kind AreaKind `json:"kind"`
+}
+
+// AreaChoices returns every scored subject in all and every folder recorded for
+// them in folders, as SubjectFolders returns them, each marked subject or
+// folder, in name order. Subjects come from what people are on record for and
+// folders from where those subjects live, so no choice is a person or a team.
+// A name that is both a subject and a folder is listed once as each.
+func AreaChoices(all []TopicRisk, folders map[string][]string) []AreaChoice {
+	seen := make(map[AreaChoice]bool)
+	out := []AreaChoice{}
+	add := func(c AreaChoice) {
+		if c.Name == "" || seen[c] {
+			return
+		}
+		seen[c] = true
+		out = append(out, c)
+	}
+	for _, t := range all {
+		add(AreaChoice{Name: t.Topic, Kind: AreaKindSubject})
+		for _, f := range folders[t.Topic] {
+			add(AreaChoice{Name: f, Kind: AreaKindFolder})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if la, lb := strings.ToLower(a.Name), strings.ToLower(b.Name); la != lb {
+			return la < lb
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.Kind == AreaKindSubject && b.Kind != AreaKindSubject
+	})
+	return out
+}
+
+// SubjectPerson is one person on record for a subject and what the record
+// shows for it, with no score, share, or order of preference.
+type SubjectPerson struct {
+	// ID is the person's canonical identifier.
+	ID string `json:"id"`
+	// Name is the person's display name.
+	Name string `json:"name"`
+	// Deactivated marks a person whose every known account is closed.
+	Deactivated bool `json:"deactivated,omitempty"`
+	// Reasons say, for each name of the subject the person holds, that they
+	// hold it as a topic, in the words an ask answer uses.
+	Reasons []string `json:"reasons"`
+}
+
+// OnRecord returns everyone on record for the scored subject t, active and
+// closed, in name order. They are the people Risk counts toward t's active and
+// closed counts, so a subject's people and the heading Coverage files it under
+// never disagree. Each person carries one reason per name of the subject they
+// hold, read off the topic weights ask ranks by: the name held as a topic,
+// whether a source of record declared it with no work behind it, and whether
+// work on it has stopped.
+func OnRecord(ix *index.Index, t TopicRisk) []SubjectPerson {
+	names := append([]string{t.Topic}, t.Includes...)
+	slices.Sort(names)
+	out := []SubjectPerson{}
+	for id, p := range ix.Graph.People {
+		if id.IsTeam() {
+			continue
+		}
+		var reasons []string
+		for _, name := range names {
+			tid := model.ID(name)
+			if p.Topics[tid] <= 0 || !ix.Graph.Topics[tid].Salient() {
+				continue
+			}
+			reasons = append(reasons, onRecordReason(p, tid))
+		}
+		if len(reasons) == 0 {
+			continue
+		}
+		out = append(out, SubjectPerson{
+			ID: string(id), Name: personName(ix, id), Deactivated: p.Deactivated(), Reasons: reasons,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if la, lb := strings.ToLower(a.Name), strings.ToLower(b.Name); la != lb {
+			return la < lb
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.ID < b.ID
+	})
+	return out
+}
+
+// onRecordReason says why p is on record for the subject name tid, in the form
+// an ask answer gives a topic hit. Work counts what a source of record did not
+// assign, the rule Risk reads for a declared share, and a subject is quiet when
+// the person's sources say what was recent and it is not among it, the rule an
+// ask answer reads.
+func onRecordReason(p *model.Person, tid model.ID) string {
+	notes := []string{"topic"}
+	if p.Topics[tid]-p.Stated[tid] <= 0 {
+		notes = append(notes, "declared by a source of record")
+	}
+	if len(p.Recent) > 0 && p.Recent[tid] == 0 {
+		notes = append(notes, "no recent activity on record")
+	}
+	return string(tid) + " (" + strings.Join(notes, ", ") + ")"
+}

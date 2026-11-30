@@ -30,8 +30,10 @@ import (
 
 	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/engine"
+	"github.com/dcadolph/whotoask/internal/fact"
 	"github.com/dcadolph/whotoask/internal/fakeapi"
 	"github.com/dcadolph/whotoask/internal/index"
+	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/resolve"
 	"github.com/dcadolph/whotoask/internal/simorg"
@@ -351,6 +353,14 @@ func TestUnopenedHandle(t *testing.T) {
 			func() (string, error) { return h.ChangesSince(0) },
 			func() (string, error) { return h.Index("org-csv", "--file=people.csv", 0) },
 			func() (string, error) { return h.Refresh("", 0) },
+			func() (string, error) { return h.Subjects() },
+			func() (string, error) { return h.Subject("billing") },
+			func() (string, error) { return h.Channels() },
+			func() (string, error) { return h.Channel("payments") },
+			func() (string, error) { return h.Teams() },
+			func() (string, error) { return h.Team("payments") },
+			func() (string, error) { return h.Coverage(`["billing"]`) },
+			func() (string, error) { return h.AreaChoices() },
 		}
 		for i, call := range calls {
 			if _, err := call(); !errors.Is(err, errNotOpen) {
@@ -519,6 +529,14 @@ func TestUnbuiltHandle(t *testing.T) {
 		func() (string, error) { return h.Person("angela@example.com") },
 		func() (string, error) { return h.Recall("angela@example.com", "billing", 5) },
 		func() (string, error) { return h.Departure("angela@example.com") },
+		func() (string, error) { return h.Subjects() },
+		func() (string, error) { return h.Subject("billing") },
+		func() (string, error) { return h.Channels() },
+		func() (string, error) { return h.Channel("payments") },
+		func() (string, error) { return h.Teams() },
+		func() (string, error) { return h.Team("payments") },
+		func() (string, error) { return h.Coverage(`["billing"]`) },
+		func() (string, error) { return h.AreaChoices() },
 	} {
 		if _, err := call(); !errors.Is(err, errNoIndex) {
 			t.Errorf("call %d = %v, want %v", i, err, errNoIndex)
@@ -1610,7 +1628,8 @@ func TestEveryExportedCallRescues(t *testing.T) {
 			t.Errorf("%s does not open with defer rescue", fn.Name.Name)
 		}
 	}
-	want := []string{"Open", "Ask", "Search", "People", "Person", "Departure", "MyRecord", "ClaimSelf",
+	want := []string{"Open", "Ask", "Search", "People", "Person", "Departure", "Subjects", "Subject",
+		"Channels", "Channel", "Teams", "Team", "Coverage", "AreaChoices", "MyRecord", "ClaimSelf",
 		"ForgetPerson", "Recall", "Status", "ChangesSince", "Index",
 		"Refresh", "ForgetScopes", "ImportSample", "Wipe"}
 	if diff := cmp.Diff(want, got); diff != "" {
@@ -2371,5 +2390,562 @@ func TestHandleSelfSample(t *testing.T) {
 	}
 	if _, err := sampled.ForgetPerson("angela@example.com"); !errors.Is(err, engine.ErrSample) {
 		t.Errorf("ForgetPerson on the sample = %v, want %v", err, engine.ErrSample)
+	}
+}
+
+// decodeStrict decodes raw into v and fails on any field v does not name, so a count, score, or
+// date added beside a name fails the test that reads it.
+func decodeStrict(t *testing.T, raw string, v any) {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+}
+
+// keysAnywhere returns every object key anywhere in raw.
+func keysAnywhere(t *testing.T, raw string) map[string]bool {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		t.Fatalf("unmarshal %s: %v", raw, err)
+	}
+	out := make(map[string]bool)
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, e := range x {
+				out[k] = true
+				walk(e)
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return out
+}
+
+// byName reports whether names are in the order a list of names is shown in: ignoring case,
+// then exactly.
+func byName(names []string) bool {
+	return slices.IsSortedFunc(names, func(a, b string) int {
+		if c := strings.Compare(strings.ToLower(a), strings.ToLower(b)); c != 0 {
+			return c
+		}
+		return strings.Compare(a, b)
+	})
+}
+
+// newTeamOfRecordDataDir saves an index where the team of record Vault has an open and a closed
+// member and a CODEOWNERS group whose handle names it, Ledger has a member and no group, and a
+// second group names no team.
+func newTeamOfRecordDataDir(t *testing.T) string {
+	t.Helper()
+	ix := index.New()
+	ix.Build([]connector.Record{
+		{Kind: connector.KindPerson, Source: "git", Name: "Rosa Lead", Email: "rosa@example.com", Team: "Vault",
+			Topics: []string{"vault-rotation", "vault-rotation", "audit-trail"}},
+		{Kind: connector.KindPerson, Source: "slack", PersonID: "slack:U9", Name: "Lena Gone",
+			Email: "lena@example.com", Team: "Vault", Topics: []string{"vault-rotation"},
+			Account: model.AccountDeactivated},
+		{Kind: connector.KindPerson, Source: "git", Name: "Mia Other", Email: "mia@example.com", Team: "Ledger",
+			Topics: []string{"audit-trail"}},
+		{Kind: connector.KindPerson, Source: "codeowners", Weight: 1, Name: "@acme/vault-squad",
+			PersonID: "codeowners:acme/vault-squad", Topics: []string{"vault-rotation", "audit-trail"}},
+		{Kind: connector.KindPerson, Source: "codeowners", Weight: 1, Name: "@acme/docs-crew",
+			PersonID: "codeowners:acme/docs-crew", Topics: []string{"handbook"}},
+	})
+	ix.Canonicalize()
+	dir := t.TempDir()
+	if err := engine.NewStore(engine.Dir(dir), nil).SaveIndex(ix); err != nil {
+		t.Fatalf("SaveIndex: %v", err)
+	}
+	return dir
+}
+
+// TestHandleSubjects verifies Subjects lists the names `directory topics` lists, in name order,
+// each with its heading and nothing else.
+func TestHandleSubjects(t *testing.T) {
+	t.Parallel()
+	h, err := Open(newTestDataDir(t, nil), "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	raw, err := h.Subjects()
+	if err != nil {
+		t.Fatalf("Subjects: %v", err)
+	}
+	var got subjectsView
+	decodeStrict(t, raw, &got)
+	ix := h.current().eng.Index()
+	var want, names []string
+	for _, tp := range resolve.BuildDirectory(ix).Topics {
+		want = append(want, tp.Name)
+	}
+	heading := make(map[string]resolve.Heading)
+	for _, tr := range resolve.Risk(ix, 0) {
+		heading[tr.Topic] = resolve.HeadingOf(tr)
+	}
+	for _, s := range got.Subjects {
+		names = append(names, s.Name)
+		if s.Heading != heading[s.Name] {
+			t.Errorf("%s heading %q, want %q", s.Name, s.Heading, heading[s.Name])
+		}
+	}
+	if !byName(names) {
+		t.Errorf("subjects are not in name order: %v", names)
+	}
+	if diff := cmp.Diff(want, names, cmpopts.SortSlices(func(a, b string) bool { return a < b })); diff != "" {
+		t.Errorf("names differ from directory topics (-want +got):\n%s", diff)
+	}
+	if len(names) == 0 {
+		t.Error("the demo company lists no subjects")
+	}
+}
+
+// TestHandleSubject verifies one subject's answer on the demo company, its facts, and its
+// refusals.
+func TestHandleSubject(t *testing.T) {
+	t.Parallel()
+	dir := newTestDataDir(t, nil)
+	facts, err := engine.NewStore(engine.Dir(dir), nil).LoadFacts()
+	if err != nil {
+		t.Fatalf("LoadFacts: %v", err)
+	}
+	at := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
+	for _, f := range []fact.Fact{
+		{Subject: "service:billing", Relation: "owned_by", Object: "person:angela@example.com", Time: at},
+		{Subject: "service:billing", Relation: "runs_on", Object: "service:ledger-db", Source: "catalog", Time: at},
+		{Subject: "service:billing", Relation: "escalates_to", Object: "angela@example.com", Time: at},
+		{Subject: "person:carol@example.com", Relation: "answers_questions_about", Object: "infra", Time: at},
+		{Subject: "team:payments", Relation: "runs_on", Object: "service:ledger-db", Time: at},
+		{Subject: "service:search", Relation: "runs_on", Object: "service:index-db", Time: at},
+	} {
+		if err := facts.Add(f); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+	}
+	h, err := Open(dir, "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	tests := []struct {
+		WantFacts    []factRow
+		WantChannels []string
+		WantErr      string
+		In           string
+	}{{ // Test 0: Facts whose object is a person, by kind or by id, lose their time, and one that
+		// names no person keeps it.
+		In: " Billing ",
+		WantFacts: []factRow{
+			{Subject: "service:billing", Relation: "escalates_to", Object: "angela@example.com"},
+			{Subject: "service:billing", Relation: "owned_by", Object: "person:angela@example.com"},
+			{Subject: "service:billing", Relation: "runs_on", Object: "service:ledger-db", Source: "catalog",
+				Time: "2026-10-01T09:00:00Z"},
+		},
+		WantChannels: []string{"payments"},
+	}, { // Test 1: A fact whose subject end is a person loses its time too.
+		In: "infra", WantChannels: []string{"infra"},
+		WantFacts: []factRow{
+			{Subject: "person:carol@example.com", Relation: "answers_questions_about", Object: "infra"},
+		},
+	}, { // Test 2: Unknown subject.
+		In: "nosuchsubject", WantErr: "unknown subject",
+	}, { // Test 3: No name.
+		In: "  ", WantErr: "needs a name",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			raw, err := h.Subject(test.In)
+			if test.WantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.WantErr) {
+					t.Errorf("error = %v, want one containing %q", err, test.WantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Subject: %v", err)
+			}
+			var got subjectView
+			decodeStrict(t, raw, &got)
+			if diff := cmp.Diff(test.WantFacts, got.Facts, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("facts mismatch (-want +got):\n%s", diff)
+			}
+			var channels []string
+			for _, c := range got.Channels {
+				channels = append(channels, c.Name)
+				if len(c.Reasons) == 0 {
+					t.Errorf("channel %s carries no reason", c.Name)
+				}
+			}
+			if diff := cmp.Diff(test.WantChannels, channels); diff != "" {
+				t.Errorf("channels mismatch (-want +got):\n%s", diff)
+			}
+			if !slices.IsSorted(got.Related) || slices.Contains(got.Related, got.Subject) {
+				t.Errorf("related %v is not in name order or holds the subject itself", got.Related)
+			}
+		})
+	}
+	raw, err := h.Subject("search")
+	if err != nil {
+		t.Fatalf("Subject: %v", err)
+	}
+	var search subjectView
+	decodeStrict(t, raw, &search)
+	if diff := cmp.Diff([]factRow{{Subject: "service:search", Relation: "runs_on", Object: "service:index-db",
+		Time: "2026-10-01T09:00:00Z"}}, search.Facts); diff != "" {
+		t.Errorf("search facts mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestSubjectPeopleMatchCoverage verifies, for every scored subject on the demo company and on
+// an index with closed accounts and teams, that a subject's people are the people Coverage files
+// it under: the same active people where Coverage names them, the same count where it counts them,
+// and the same closed count. Each person is in name order with a reason and no team among them.
+func TestSubjectPeopleMatchCoverage(t *testing.T) {
+	t.Parallel()
+	for _, dir := range []string{newTestDataDir(t, nil), newRiskDataDir(t), newTeamOfRecordDataDir(t)} {
+		h, err := Open(dir, "")
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		ix := h.current().eng.Index()
+		all := resolve.Risk(ix, 0)
+		if len(all) == 0 {
+			t.Fatal("no scored subjects")
+		}
+		for _, tr := range all {
+			raw, err := h.Subject(tr.Topic)
+			if err != nil {
+				t.Fatalf("Subject %s: %v", tr.Topic, err)
+			}
+			var got subjectView
+			decodeStrict(t, raw, &got)
+			area := resolve.Coverage(all, nil, []string{tr.Topic})
+			var cov resolve.AreaSubject
+			for _, s := range area.Subjects {
+				if s.Subject == tr.Topic {
+					cov = s
+				}
+			}
+			var active, names []string
+			closed := 0
+			for _, p := range got.People {
+				names = append(names, p.Name)
+				if model.ID(p.ID).IsTeam() {
+					t.Errorf("%s: team %s is in the people list", tr.Topic, p.ID)
+				}
+				if len(p.Reasons) == 0 {
+					t.Errorf("%s: %s carries no reason", tr.Topic, p.ID)
+				}
+				if p.Deactivated {
+					closed++
+					continue
+				}
+				active = append(active, p.ID)
+			}
+			if !byName(names) {
+				t.Errorf("%s: people are not in name order: %v", tr.Topic, names)
+			}
+			if got.Heading != cov.Heading || closed != cov.Closed {
+				t.Errorf("%s: heading %q closed %d, coverage says %q and %d", tr.Topic, got.Heading, closed,
+					cov.Heading, cov.Closed)
+			}
+			if cov.Heading == resolve.HeadingMore {
+				if len(active) < 3 {
+					t.Errorf("%s: coverage says three or more, subject lists %d active", tr.Topic, len(active))
+				}
+				continue
+			}
+			var want []string
+			for _, p := range cov.Active {
+				want = append(want, p.ID)
+			}
+			if diff := cmp.Diff(want, active, cmpopts.EquateEmpty(),
+				cmpopts.SortSlices(func(a, b string) bool { return a < b })); diff != "" {
+				t.Errorf("%s: active ids differ from coverage (-want +got):\n%s", tr.Topic, diff)
+			}
+		}
+	}
+}
+
+// TestHandleChannels verifies Channels lists the channels `directory channels` lists, in name
+// order, with topic, subjects, and link and no members, and Channel finds one by id or name.
+func TestHandleChannels(t *testing.T) {
+	t.Parallel()
+	h, err := Open(newTestDataDir(t, nil), "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	raw, err := h.Channels()
+	if err != nil {
+		t.Fatalf("Channels: %v", err)
+	}
+	if keysAnywhere(t, raw)["members"] {
+		t.Errorf("channels answer has a members key: %s", raw)
+	}
+	var got channelsView
+	decodeStrict(t, raw, &got)
+	var want, names []string
+	for _, c := range resolve.BuildDirectory(h.current().eng.Index()).Channels {
+		want = append(want, c.Name)
+	}
+	byID := make(map[string]channelRow)
+	for _, c := range got.Channels {
+		names = append(names, c.Name)
+		byID[c.ID] = c
+		if !slices.IsSorted(c.Subjects) {
+			t.Errorf("%s subjects not in name order: %v", c.Name, c.Subjects)
+		}
+	}
+	if diff := cmp.Diff(want, names); diff != "" {
+		t.Errorf("names differ from directory channels (-want +got):\n%s", diff)
+	}
+	payments := byID["payments"]
+	if payments.URL == "" || !slices.Contains(payments.Subjects, "billing") {
+		t.Errorf("payments row lacks its link or billing: %+v", payments)
+	}
+	tests := []struct {
+		WantResult channelRow
+		WantErr    string
+		In         string
+	}{{ // Test 0: By id.
+		In: "payments", WantResult: payments,
+	}, { // Test 1: By name with a leading # and another case.
+		In: " #Payments", WantResult: payments,
+	}, { // Test 2: Unknown.
+		In: "nosuch", WantErr: "unknown channel",
+	}, { // Test 3: Empty.
+		In: "", WantErr: "unknown channel",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			raw, err := h.Channel(test.In)
+			if test.WantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.WantErr) {
+					t.Errorf("error = %v, want one containing %q", err, test.WantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Channel: %v", err)
+			}
+			if keysAnywhere(t, raw)["members"] {
+				t.Errorf("channel answer has a members key: %s", raw)
+			}
+			var got channelRow
+			decodeStrict(t, raw, &got)
+			if diff := cmp.Diff(test.WantResult, got); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestHandleTeams verifies Teams lists the teams `directory teams` lists by name with no count
+// and no subjects, and Team declares members and owned subjects with no subjects key, heading, or
+// count, and never as a person.
+func TestHandleTeams(t *testing.T) {
+	t.Parallel()
+	for _, dir := range []string{newTestDataDir(t, nil), newTeamOfRecordDataDir(t)} {
+		h, err := Open(dir, "")
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		raw, err := h.Teams()
+		if err != nil {
+			t.Fatalf("Teams: %v", err)
+		}
+		var got teamsView
+		decodeStrict(t, raw, &got)
+		var want, names []string
+		for _, tm := range resolve.BuildDirectory(h.current().eng.Index()).Teams {
+			want = append(want, tm.Name)
+		}
+		for _, tm := range got.Teams {
+			names = append(names, tm.Name)
+		}
+		if diff := cmp.Diff(want, names, cmpopts.SortSlices(func(a, b string) bool { return a < b })); diff != "" {
+			t.Errorf("names differ from directory teams (-want +got):\n%s", diff)
+		}
+		if !byName(names) {
+			t.Errorf("teams are not in name order: %v", names)
+		}
+		people, err := h.People(0)
+		if err != nil {
+			t.Fatalf("People: %v", err)
+		}
+		var everyone peopleView
+		decodeStrict(t, people, &everyone)
+		for _, tm := range got.Teams {
+			if slices.ContainsFunc(everyone.People, func(p personRow) bool { return p.ID == tm.ID }) {
+				t.Errorf("team id %s is in the people list", tm.ID)
+			}
+			raw, err := h.Team(tm.ID)
+			if err != nil {
+				t.Fatalf("Team %s: %v", tm.ID, err)
+			}
+			keys := keysAnywhere(t, raw)
+			for _, banned := range []string{"subjects", "heading", "people", "count", "size"} {
+				if keys[banned] {
+					t.Errorf("team %s answer has a %s key: %s", tm.ID, banned, raw)
+				}
+			}
+		}
+	}
+	h, err := Open(newTeamOfRecordDataDir(t), "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	squad := []teamDeclared{
+		{Subject: "audit-trail", By: "@acme/vault-squad", ByID: "codeowners:acme/vault-squad"},
+		{Subject: "vault-rotation", By: "@acme/vault-squad", ByID: "codeowners:acme/vault-squad"},
+	}
+	tests := []struct {
+		WantResult teamView
+		WantErr    string
+		In         string
+	}{{ // Test 0: A team of record takes the declarations of the group whose handle names it.
+		In: "vault", WantResult: teamView{
+			ID: "vault", Name: "Vault",
+			Members: []resolve.CoverPerson{
+				{ID: "lena@example.com", Name: "Lena Gone", Deactivated: true},
+				{ID: "rosa@example.com", Name: "Rosa Lead"},
+			},
+			Declared: squad,
+		},
+	}, { // Test 1: A team no group names declares nothing.
+		In: "ledger", WantResult: teamView{
+			ID: "ledger", Name: "Ledger",
+			Members: []resolve.CoverPerson{{ID: "mia@example.com", Name: "Mia Other"}},
+		},
+	}, { // Test 2: A group has its own declarations and no members on record.
+		In: "codeowners:acme/docs-crew", WantResult: teamView{
+			ID: "codeowners:acme/docs-crew", Name: "@acme/docs-crew", Group: true,
+			Declared: []teamDeclared{
+				{Subject: "handbook", By: "@acme/docs-crew", ByID: "codeowners:acme/docs-crew"},
+			},
+		},
+	}, { // Test 3: A person is not a team.
+		In: "rosa@example.com", WantErr: "unknown team",
+	}, { // Test 4: Empty.
+		In: " ", WantErr: "needs an id",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			raw, err := h.Team(test.In)
+			if test.WantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.WantErr) {
+					t.Errorf("error = %v, want one containing %q", err, test.WantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Team: %v", err)
+			}
+			var got teamView
+			decodeStrict(t, raw, &got)
+			if diff := cmp.Diff(test.WantResult, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestHandleCoverage verifies Coverage answers what `risk --area` prints for the same areas,
+// and refuses what is not a list of areas.
+func TestHandleCoverage(t *testing.T) {
+	t.Parallel()
+	h, err := Open(newTestDataDir(t, nil), "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	ix := h.current().eng.Index()
+	all := resolve.Risk(ix, 0)
+	tests := []struct {
+		WantErr string
+		In      string
+		Areas   []string
+	}{{ // Test 0: Two subjects and one that matches nothing.
+		In: `["billing","infra","nosuch"]`, Areas: []string{"billing", "infra", "nosuch"},
+	}, { // Test 1: A folder path names the subject of its last folder.
+		In: `["services/billing/"]`, Areas: []string{"services/billing/"},
+	}, { // Test 2: Not JSON.
+		In: "billing", WantErr: "JSON list",
+	}, { // Test 3: No area.
+		In: "[]", WantErr: "needs an area",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			got, err := h.Coverage(test.In)
+			if test.WantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.WantErr) {
+					t.Errorf("error = %v, want one containing %q", err, test.WantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Coverage: %v", err)
+			}
+			want, err := json.Marshal(resolve.Coverage(all, resolve.SubjectFolders(ix, all), test.Areas))
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if diff := cmp.Diff(string(want), got); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestHandleAreaChoices verifies AreaChoices lists every scored subject and no team or person
+// that is not also a subject or folder.
+func TestHandleAreaChoices(t *testing.T) {
+	t.Parallel()
+	for _, dir := range []string{newTestDataDir(t, nil), newTeamOfRecordDataDir(t)} {
+		h, err := Open(dir, "")
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		raw, err := h.AreaChoices()
+		if err != nil {
+			t.Fatalf("AreaChoices: %v", err)
+		}
+		var got areaChoicesView
+		decodeStrict(t, raw, &got)
+		ix := h.current().eng.Index()
+		all := resolve.Risk(ix, 0)
+		if diff := cmp.Diff(resolve.AreaChoices(all, resolve.SubjectFolders(ix, all)), got.Choices,
+			cmpopts.EquateEmpty()); diff != "" {
+			t.Errorf("mismatch (-want +got):\n%s", diff)
+		}
+		subjects := make(map[string]bool)
+		for _, tr := range all {
+			subjects[tr.Topic] = true
+		}
+		for _, c := range got.Choices {
+			if c.Kind == resolve.AreaKindSubject && !subjects[c.Name] {
+				t.Errorf("choice %s is not a scored subject", c.Name)
+			}
+			if c.Kind != resolve.AreaKindSubject {
+				continue
+			}
+			id := model.ID(c.Name)
+			if ix.Graph.People[ix.CanonicalID(id)] != nil || id.IsTeam() {
+				t.Errorf("choice %s names a person or a group", c.Name)
+			}
+		}
+		if len(got.Choices) < len(all) {
+			t.Errorf("%d choices for %d scored subjects", len(got.Choices), len(all))
+		}
 	}
 }
