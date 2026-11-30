@@ -93,6 +93,10 @@ struct MainWindowView: View {
     @State private var open: SidebarItem = .search
     // selected is the list pane row the page shows.
     @State private var selected = 0
+    // history holds the pages shown before this one, the last one shown last.
+    @State private var history: [Place] = []
+    // ahead holds the pages Back left, for Forward, the next one last.
+    @State private var ahead: [Place] = []
 
     // init reads people and answers through the core settings holds.
     init(settings: SettingsModel, owl: SearchModel) {
@@ -109,7 +113,7 @@ struct MainWindowView: View {
                 NavigationSplitView {
                     sidebar
                 } detail: {
-                    SearchPage(model: search, openPerson: openPerson).toolbar { WindowToolbar() }
+                    SearchPage(model: search, openPerson: openPerson).toolbar { toolbar }
                 }
             } else {
                 NavigationSplitView {
@@ -125,7 +129,7 @@ struct MainWindowView: View {
                             CheckPage(title: settings.peopleError ?? "People")
                         }
                     }
-                    .toolbar { WindowToolbar() }
+                    .toolbar { toolbar }
                 }
             }
         }
@@ -149,7 +153,43 @@ struct MainWindowView: View {
 
     // sidebar is the sidebar column at its fixed width.
     private var sidebar: some View {
-        SidebarView(open: $open).navigationSplitViewColumnWidth(200)
+        SidebarView(open: open) { go(Place(section: $0, person: nil)) }.navigationSplitViewColumnWidth(200)
+    }
+
+    // toolbar is the toolbar with Back and Forward wired to the history.
+    private var toolbar: WindowToolbar {
+        WindowToolbar(
+            back: history.isEmpty ? nil : { step(from: &history, to: &ahead) },
+            forward: ahead.isEmpty ? nil : { step(from: &ahead, to: &history) }
+        )
+    }
+
+    // here is the page the window shows now.
+    private var here: Place {
+        Place(section: open, person: open == .search || !people.indices.contains(selected) ? nil : people[selected].id)
+    }
+
+    // go shows place and records the page it leaves, so Back returns to it.
+    private func go(_ place: Place) {
+        guard place != here else { return }
+        history.append(here)
+        ahead.removeAll()
+        apply(place)
+    }
+
+    // step moves to the last page in from, recording the page it leaves in to.
+    private func step(from: inout [Place], to: inout [Place]) {
+        guard let place = from.popLast() else { return }
+        to.append(here)
+        apply(place)
+    }
+
+    // apply shows place's section and, in People, its person.
+    private func apply(_ place: Place) {
+        open = place.section
+        if let id = place.person, let row = people.firstIndex(where: { $0.id == id }) {
+            selected = row
+        }
     }
 
     // people is everyone in the index, by name.
@@ -163,20 +203,27 @@ struct MainWindowView: View {
         await person.select(people[row].id)
     }
 
-    // openPerson opens People on the person with id.
+    // openPerson opens People on the person with id, so Back returns to the answer.
     private func openPerson(_ id: String) {
-        open = .people
-        if let row = people.firstIndex(where: { $0.id == id }) {
-            selected = row
-        }
+        go(Place(section: .people, person: id))
     }
+}
+
+// Place is one page the window has shown: a section and, in People, the person.
+struct Place: Equatable {
+    // section is the section shown.
+    let section: SidebarItem
+    // person is the id of the person shown, nil outside People.
+    let person: String?
 }
 
 // SidebarView is the sidebar: one plain button per section, the open one filled, and the index's
 // name and age pinned at the bottom.
 struct SidebarView: View {
     // open is the section the window shows.
-    @Binding var open: SidebarItem
+    let open: SidebarItem
+    // choose opens a section.
+    let choose: (SidebarItem) -> Void
     // scheme picks the open row's fill strength.
     @Environment(\.colorScheme) private var scheme
 
@@ -198,7 +245,7 @@ struct SidebarView: View {
     // row is one section's button, with the open section's fill and weight.
     private func row(_ item: SidebarItem) -> some View {
         Button {
-            open = item
+            choose(item)
         } label: {
             Label(item.title, systemImage: item.symbol)
                 .fontWeight(item == open ? .semibold : .regular)
@@ -332,11 +379,22 @@ struct ListPane: View {
 // WindowToolbar is the toolbar: Back and Forward on the leading side, the page's items on the
 // trailing side.
 struct WindowToolbar: ToolbarContent {
-    // body lays out the items. In the check they do nothing.
+    // back returns to the last page shown, nil when there is none.
+    let back: (() -> Void)?
+    // forward goes to the page Back left, nil when there is none.
+    let forward: (() -> Void)?
+
+    // body lays out the items. Back and Forward are disabled, never hidden, with nowhere to go.
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
-            Button("Back", systemImage: "chevron.left") {}.help("Go back to the last page shown (⌘[)")
-            Button("Forward", systemImage: "chevron.right") {}.help("Go forward again (⌘])")
+            Button("Back", systemImage: "chevron.left") { back?() }
+                .disabled(back == nil)
+                .keyboardShortcut("[", modifiers: .command)
+                .help("Go back to the last page shown (⌘[)")
+            Button("Forward", systemImage: "chevron.right") { forward?() }
+                .disabled(forward == nil)
+                .keyboardShortcut("]", modifiers: .command)
+                .help("Go forward again (⌘])")
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button("Copy as Text", systemImage: "doc.on.doc") {}.help("Copy this answer as plain text (⇧⌘C)")

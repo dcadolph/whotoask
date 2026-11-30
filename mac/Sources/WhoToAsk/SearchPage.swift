@@ -10,13 +10,18 @@ struct SearchPage: View {
     @ObservedObject var model: SearchModel
     // openPerson opens a person's page in People.
     let openPerson: (String) -> Void
-    // text is what the question field holds.
-    @State private var text = ""
+    // hovered is the person row under the pointer.
+    @State private var hovered: String?
     // fieldFocused says the caret is in the question field.
     @FocusState private var fieldFocused: Bool
 
     // trackA is the width of the first track.
     static let trackA: CGFloat = 276
+    // channelWidth and appWidth split track A in the channel table, so the topic still starts
+    // on track B's edge.
+    static let channelWidth: CGFloat = 180
+    // appWidth is the width of the app column.
+    static let appWidth: CGFloat = 84
 
     // body stacks the field, the hint, and each table that has rows.
     var body: some View {
@@ -52,11 +57,11 @@ struct SearchPage: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14))
                 .foregroundStyle(Palette.secondText.swiftUI)
-            TextField("Ask a question or type a name", text: $text)
+            TextField("Ask a question or type a name", text: $model.query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 17))
                 .focused($fieldFocused)
-                .onChange(of: text) { _, new in model.typed(new) }
+                .onChange(of: model.query) { _, new in model.typed(new) }
                 .onSubmit { openMarked() }
                 .onKeyPress(.downArrow) { model.moveDown(); return .handled }
                 .onKeyPress(.upArrow) { model.moveUp(); return .handled }
@@ -106,9 +111,13 @@ struct SearchPage: View {
     // person's page on a click.
     private func personRow(_ person: AskPerson) -> some View {
         let marked = model.selected.map { model.people.indices.contains($0) && model.people[$0].id == person.id } ?? false
+        let lit = marked || hovered == person.id
         return HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(person.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.text.swiftUI)
+                Text(person.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.text.swiftUI)
+                    .underline(hovered == person.id)
                 if !person.role.isEmpty {
                     Text(person.role).font(.system(size: 12)).foregroundStyle(Palette.secondText.swiftUI)
                         .frame(minHeight: 16, alignment: .leading)
@@ -119,14 +128,14 @@ struct SearchPage: View {
                 ReasonsFlow(reasons: person.reasons ?? [])
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Palette.secondText.swiftUI)
+                    .font(.system(size: 10, weight: lit ? .bold : .regular))
+                    .foregroundStyle(lit ? Palette.text.swiftUI : Palette.secondText.swiftUI)
                     .frame(width: 20, height: 16, alignment: .trailing)
             }
         }
         .padding(.vertical, 6)
         .background {
-            if marked {
+            if lit {
                 RoundedRectangle(cornerRadius: 6)
                     .fill(Palette.mutedFill.swiftUI)
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Palette.controlEdge.swiftUI, lineWidth: 1))
@@ -136,22 +145,46 @@ struct SearchPage: View {
         .overlay(alignment: .bottom) { Palette.rowRule.swiftUI.frame(height: 1) }
         .padding(.bottom, 1)
         .contentShape(Rectangle())
+        .onHover { inside in
+            if inside {
+                hovered = person.id
+                NSCursor.pointingHand.set()
+            } else if hovered == person.id {
+                hovered = nil
+                NSCursor.arrow.set()
+            }
+        }
         .onTapGesture { openPerson(person.id) }
+        .help("Open \(person.name)'s page")
     }
 
     // channels is the table of channels to ask in, each a link with its topic.
     private var channels: some View {
         VStack(alignment: .leading, spacing: 0) {
-            head("Ask in", "Topic")
+            HStack(spacing: 12) {
+                Text("Ask in").frame(width: Self.channelWidth, alignment: .leading)
+                Text("App").frame(width: Self.appWidth, alignment: .leading)
+                Text("Topic").frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Palette.secondText.swiftUI)
+            .padding(.top, 8)
+            .padding(.bottom, 7)
+            .overlay(alignment: .bottom) { Palette.controlEdge.swiftUI.frame(height: 1) }
             ForEach(model.channels, id: \.name) { channel in
+                let app = ChatApp.name(for: channel.url)
                 ruled {
                     Button("#\(channel.name)") {
                         if let url = channel.url.flatMap(URL.init(string:)) { NSWorkspace.shared.open(url) }
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Palette.link.swiftUI)
-                    .help("\(channel.topic.map { "\($0). " } ?? "")Opens in Slack.")
-                    .frame(width: Self.trackA, alignment: .leading)
+                    .onHover { inside in (inside ? NSCursor.pointingHand : NSCursor.arrow).set() }
+                    .help("\(channel.topic.map { "\($0). " } ?? "")Opens in \(app).")
+                    .frame(width: Self.channelWidth, alignment: .leading)
+                    Text(app)
+                        .foregroundStyle(Palette.secondText.swiftUI)
+                        .frame(width: Self.appWidth, alignment: .leading)
                     Text(channel.topic ?? "")
                         .foregroundStyle(Palette.text.swiftUI)
                         .fixedSize(horizontal: false, vertical: true)
@@ -199,7 +232,7 @@ struct SearchPage: View {
     // openMarked opens the marked person's page, asking first if the question is still waiting.
     private func openMarked() {
         Task {
-            if model.people.isEmpty || model.selected == nil { await model.ask(text) }
+            if model.people.isEmpty || model.selected == nil { await model.ask(model.query) }
             if let row = model.selected, model.people.indices.contains(row) {
                 openPerson(model.people[row].id)
             }
