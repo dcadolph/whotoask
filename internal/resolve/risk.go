@@ -75,6 +75,18 @@ type TopicRisk struct {
 	// Includes are the other names this same body of knowledge goes by, folded
 	// in so one subject is not reported as several risks.
 	Includes []string `json:"includes,omitempty"`
+	// Active is how many people on record for the subject still have an open
+	// account, counted before Experts is cut short, so a subject with many
+	// people on record is never mistaken for one with few.
+	Active int `json:"active"`
+	// Closed is how many people on record for the subject have a closed
+	// account, counted before Experts is cut short.
+	Closed int `json:"closed,omitempty"`
+	// Cover holds the active people on record, by name, when there are two or
+	// fewer of them. It is kept whole before Experts is cut, because an active
+	// person with a small share could otherwise fall off a list led by people
+	// who have left. Coverage by area reads it and nothing else serializes it.
+	Cover []RiskExpert `json:"-"`
 }
 
 // LeadQuiet reports whether the person the subject rests on has stopped working
@@ -228,6 +240,7 @@ func Risk(ix *index.Index, limit int) []TopicRisk {
 			level = "elevated"
 		}
 		concentrated := level
+		active, cover := activeOnRecord(experts)
 		if len(experts) > expertsShown {
 			experts = experts[:expertsShown]
 		}
@@ -240,6 +253,7 @@ func Risk(ix *index.Index, limit int) []TopicRisk {
 			Topic: topic, Level: concentrated, Concentration: experts[0].Share, BusFactor: bus,
 			Weight: total, Experts: experts, Includes: includes,
 			Lead: leadName, LeadID: leadID,
+			Active: active, Closed: len(people) - active, Cover: cover,
 		})
 	}
 	demoteSlightSubjects(out)
@@ -263,6 +277,37 @@ func Risk(ix *index.Index, limit int) []TopicRisk {
 		out = out[:limit]
 	}
 	return out
+}
+
+// coverMax is the most active people on record a subject can have and still
+// keep them in TopicRisk.Cover. Coverage by area names people under the
+// headings nobody, one, and two, and only counts the subjects above that.
+const coverMax = 2
+
+// activeOnRecord counts the people on record whose account is open, and
+// returns them by name when there are coverMax or fewer.
+func activeOnRecord(experts []RiskExpert) (int, []RiskExpert) {
+	var cover []RiskExpert
+	active := 0
+	for _, e := range experts {
+		if e.Deactivated {
+			continue
+		}
+		active++
+		if active <= coverMax {
+			cover = append(cover, e)
+		}
+	}
+	if active > coverMax {
+		return active, nil
+	}
+	sort.Slice(cover, func(i, j int) bool {
+		if cover[i].Name != cover[j].Name {
+			return cover[i].Name < cover[j].Name
+		}
+		return cover[i].ID < cover[j].ID
+	})
+	return active, cover
 }
 
 // DepartureImpact is what the record shows resting on one person: the topics

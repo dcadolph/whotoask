@@ -369,6 +369,7 @@ Neither needs a taxonomy anyone had to write, and neither needs a model.
 ## whotoask risk
 
     whotoask risk [PERSON] [--limit N] [--html PATH]
+    whotoask risk --area NAME [--area NAME ...]
 
 Measure how the record of each subject is split among people: the subjects
 where one or two people hold most of the record, so a single departure is visible
@@ -382,6 +383,19 @@ reads the same finding back per person as what would leave with them, and states
 which sources it saw so a reader can judge how much of the company it covered.
 The headline counts are taken over every scored subject, so capping the table
 with `--limit` never shrinks them.
+
+`--area` shows coverage for one area of the work instead. Name the area as
+subjects or folders, repeating the flag to widen it. A folder matches the subject
+of its last folder name, so `services/payments` matches `payments`, which already
+carries the work in every folder beneath it. Each subject in the area goes under
+one heading by how many people on record for it still have an open account:
+nobody, one, two, or three or more. Under the first three, each row names those
+people alphabetically and counts anyone on record whose account is closed. The
+last heading lists subjects only. There are no shares or weights, and the four
+counts add up to the subjects listed. A name that matches no scored subject is
+said, and the rest still prints. Subjects named only by folders beneath a folder
+are not taken in yet, so name those folders too. In the JSON form every scored
+subject also carries `active` and `closed`, the counts the headings are read from.
 
 It also reports one-person connections: subjects that only one person has ever
 done work across. Where those crossings join up, they are reported as the one

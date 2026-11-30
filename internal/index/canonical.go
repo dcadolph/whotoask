@@ -39,6 +39,12 @@ func canonicalTopic(name string) string {
 	return s
 }
 
+// CanonicalTopic returns the name the index files a subject under, so a
+// subject a person types can be matched to the one the index holds.
+func CanonicalTopic(name string) string {
+	return canonicalTopic(name)
+}
+
 // noteTopic records a topic in the graph along with how it was seen: which
 // source produced it, and whether that source stated it outright or inferred it
 // from prose. Provenance is what lets a declared subject be told apart from a

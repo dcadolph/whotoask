@@ -23,6 +23,7 @@ func newRiskCmd(opts *options) *cobra.Command {
 	var (
 		limit    int
 		htmlPath string
+		areas    []string
 	)
 	cmd := &cobra.Command{
 		Use:   "risk [person]",
@@ -31,6 +32,10 @@ func newRiskCmd(opts *options) *cobra.Command {
 people hold most of the record, so a subject resting on one person is visible
 before it hurts. Name a person to see the subjects they are the lead on record for.
 
+--area names a system as subjects or folders, and files each of its subjects
+under how many people with an open account are on record for it: nobody, one,
+two, or three or more. A folder matches the subject of its last folder name.
+
 WhoToAsk describes the record, not the person. Its findings must not be used
 for performance reviews, layoffs, or any other employment decision.
 
@@ -38,12 +43,24 @@ Deterministic arithmetic over the graph, no model needed.
 
 Examples:
   whotoask risk
-  whotoask risk "Angela Malone"`,
+  whotoask risk "Angela Malone"
+  whotoask risk --area services/payments --area ledger`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ix, err := opts.loadIndex(cmd)
 			if err != nil {
 				return noIndexError(err)
+			}
+			if len(areas) > 0 {
+				if len(args) > 0 || htmlPath != "" || cmd.Flags().Changed("limit") {
+					return fmt.Errorf("%w: --area lists every subject in the area, so it takes no person, "+
+						"--html, or --limit", ErrBadArgs)
+				}
+				area := resolve.Coverage(resolve.Risk(ix, 0), areas)
+				return opts.render(cmd.OutOrStdout(), area, func(w io.Writer, s style) {
+					render.RenderCoverage(w, area, s)
+					renderNotFor(w, s)
+				})
 			}
 			if htmlPath != "" {
 				if len(args) > 0 {
@@ -89,6 +106,8 @@ Examples:
 		},
 	}
 	cmd.Flags().IntVar(&limit, "limit", 20, "Maximum topics to report.")
+	cmd.Flags().StringArrayVar(&areas, "area", nil,
+		"A subject or folder in the area to show coverage for. Repeat to widen the area.")
 	cmd.Flags().StringVar(&htmlPath, "html", "",
 		"Write a self-contained HTML brief to this path, for sending to somebody without whotoask.")
 	return cmd

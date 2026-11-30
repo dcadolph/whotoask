@@ -171,6 +171,17 @@ func TestReadCommandsOnDemo(t *testing.T) {
 		Args: []string{"attest", "key", "--human"},
 	}, { // Test 14: The attest key as JSON.
 		Args: []string{"attest", "key", "--json"}, WantOut: "{",
+	}, { // Test 15: Coverage of an area by subject and folder.
+		Args:    []string{"risk", "--area", "kafka", "--area", "services/billing", "--human"},
+		WantOut: "One active person on record",
+	}, { // Test 16: Coverage as JSON carries the headings.
+		Args: []string{"risk", "--area", "billing", "--json"}, WantOut: `"heading":"more"`,
+	}, { // Test 17: An area takes no person.
+		Args: []string{"risk", demoPerson, "--area", "billing"}, Want: ErrBadArgs,
+	}, { // Test 18: An area takes no --html.
+		Args: []string{"risk", "--area", "billing", "--html", html}, Want: ErrBadArgs,
+	}, { // Test 19: An area takes no --limit.
+		Args: []string{"risk", "--area", "billing", "--limit", "3"}, Want: ErrBadArgs,
 	}})
 	if b, err := os.ReadFile(html); err != nil || !bytes.Contains(b, []byte("<html")) {
 		t.Errorf("risk --html wrote no HTML: %v", err)
