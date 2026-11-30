@@ -85,6 +85,8 @@ struct MainWindowView: View {
     @ObservedObject var settings: SettingsModel
     // owl is the owl's search, which knows whether the sample company is loaded.
     @ObservedObject var owl: SearchModel
+    // request is the page the owl asks the window to show.
+    @ObservedObject var request: WindowRequest
     // person reads the person the page shows and what rests on them.
     @StateObject private var person: SearchModel
     // search asks the questions the Search page shows.
@@ -101,9 +103,10 @@ struct MainWindowView: View {
     @State private var ahead: [Place] = []
 
     // init reads people and answers through the core settings holds.
-    init(settings: SettingsModel, owl: SearchModel) {
+    init(settings: SettingsModel, owl: SearchModel, request: WindowRequest) {
         self.settings = settings
         self.owl = owl
+        self.request = request
         _person = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
         _search = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
         _mine = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
@@ -154,8 +157,10 @@ struct MainWindowView: View {
             await settings.loadPeople()
             Probe.note("people", "\(settings.people.count) loaded")
             await show(selected)
+            take()
         }
         .onChange(of: selected) { _, row in Task { await show(row) } }
+        .onChange(of: request.pending) { _, ask in if ask != nil { take() } }
         .background(CheckWindowReader())
         .onAppear { DockPresence.windowOpened() }
         .onDisappear { DockPresence.windowClosed() }
@@ -211,6 +216,21 @@ struct MainWindowView: View {
     private func show(_ row: Int) async {
         guard people.indices.contains(row) else { return }
         await person.select(people[row].id)
+    }
+
+    // take shows the page the owl asked for, if it asked for one. Search asks the owl's question
+    // at once, since its field only asks again as it is typed in.
+    private func take() {
+        switch request.take() {
+        case .search(let question):
+            go(Place(section: .search, person: nil))
+            search.query = question
+            Task { await search.ask(question) }
+        case .person(let id):
+            openPerson(id)
+        case nil:
+            break
+        }
     }
 
     // openPerson opens People on the person with id, so Back returns to the answer.

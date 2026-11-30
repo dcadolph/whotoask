@@ -1,0 +1,245 @@
+import SwiftUI
+import WhoToAskKit
+
+// WindowRequest carries what the owl asks the main window to show, so the window can take it
+// whether it was already open or opens because of it.
+@MainActor
+final class WindowRequest: ObservableObject {
+    // Target is a page the owl can open the window on.
+    enum Target: Equatable {
+        // search is the Search page asking the question.
+        case search(String)
+        // person is People on the person with the id.
+        case person(String)
+    }
+
+    // Ask is one request, told apart from an equal one before it so asking twice still lands.
+    struct Ask: Equatable {
+        // id tells this request from the one before it.
+        let id = UUID()
+        // target is the page asked for.
+        let target: Target
+    }
+
+    // pending is the request the window has not taken yet.
+    @Published var pending: Ask?
+
+    // take returns the pending request and clears it.
+    func take() -> Target? {
+        defer { pending = nil }
+        return pending?.target
+    }
+}
+
+// PersonCard is the owl's short card for one person: who they are, their manager, what they are
+// on record for, and the ways to reach them. What rests on a person shows only in the window.
+struct PersonCard: View {
+    // person is the person shown.
+    let person: PersonDetail
+    // model opens the person's Slack link.
+    @ObservedObject var model: SearchModel
+    // openInWindow opens the window on this person.
+    let openInWindow: () -> Void
+
+    // shown is how many subjects the card lists before it points to the window.
+    static let shown = 8
+
+    // body stacks the name, role, email, manager, subjects, and buttons.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(person.name)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.text.swiftUI)
+                .fixedSize(horizontal: false, vertical: true)
+            roleLine
+            if let email = person.email, !email.isEmpty {
+                Text(email).font(.system(size: 12)).foregroundStyle(Palette.secondText.swiftUI)
+                    .textSelection(.enabled)
+            }
+            if let manager = person.manager {
+                labeled("Manager") { Text(manager.name) }.padding(.top, 12)
+            }
+            if let topics = person.topics, !topics.isEmpty {
+                labeled("On record for") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(topics.prefix(Self.shown).joined(separator: ", "))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if topics.count > Self.shown {
+                            Button("More in the window", action: openInWindow)
+                                .buttonStyle(.plain)
+                                .foregroundStyle(Palette.link.swiftUI)
+                                .underline()
+                                .pointerStyle(.link)
+                        }
+                    }
+                }
+                .padding(.top, 12)
+            }
+            HStack(spacing: 8) {
+                if let slack {
+                    Button("Message in Slack") { model.openLink(slack) }.buttonStyle(MainFaceButton())
+                }
+                Button("Open in Window", action: openInWindow).buttonStyle(PlainFaceButton())
+            }
+            .padding(.top, 16)
+            if let message = model.message {
+                Text(message).font(.system(size: 12)).foregroundStyle(Palette.secondText.swiftUI)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+        }
+        .padding(.vertical, 16)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // slack is the person's Slack link, nil for a closed account or a person with none.
+    private var slack: String? {
+        SearchModel.contactLinks(person.links ?? [], deactivated: person.isDeactivated)
+            .first { $0.lowercased().hasPrefix("slack:") }
+    }
+
+    // roleLine is the title and team in second text, led by "Account closed." for a closed account.
+    private var roleLine: some View {
+        let role = [person.title, person.team].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        return HStack(spacing: 4) {
+            if person.isDeactivated {
+                Text("Account closed.").fontWeight(.semibold).foregroundStyle(Palette.text.swiftUI)
+            }
+            if !role.isEmpty {
+                Text(role).foregroundStyle(Palette.secondText.swiftUI)
+            }
+        }
+        .font(.system(size: 12))
+    }
+
+    // labeled sets an 11 semibold label over its value in 13 text.
+    private func labeled(_ label: String, @ViewBuilder value: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.secondText.swiftUI)
+            value().font(.system(size: 13)).foregroundStyle(Palette.text.swiftUI)
+        }
+    }
+}
+
+// MainFaceButton is the face of a page's one main button.
+struct MainFaceButton: ButtonStyle {
+    // makeBody draws the main fill, darkened by the label color at 12 percent while pressed.
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Palette.mainLabel.swiftUI)
+            .padding(.horizontal, 14)
+            .frame(height: 28)
+            .background(Palette.mainFill.swiftUI, in: RoundedRectangle(cornerRadius: 7))
+            .overlay {
+                if configuration.isPressed {
+                    RoundedRectangle(cornerRadius: 7).fill(Palette.mainLabel.swiftUI.opacity(0.12))
+                }
+            }
+    }
+}
+
+// KeyHint is one key the owl acts on: its keycap and what it does.
+struct KeyHint: Identifiable {
+    // key is the keycap's glyph.
+    let key: String
+    // word says what the key does.
+    let word: String
+    // help is the tooltip, for a word too short to say it all.
+    var help: String?
+
+    // id is the word, which no two hints share.
+    var id: String { word }
+}
+
+// KeyHints is the owl's foot: a row of keycaps, each with the word for what it does.
+struct KeyHints: View {
+    // hints are the keys shown, leading to trailing.
+    let hints: [KeyHint]
+
+    // body lays the hints 12 apart.
+    var body: some View {
+        HStack(spacing: 12) {
+            ForEach(hints) { hint in
+                HStack(spacing: 4) {
+                    Text(hint.key)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.text.swiftUI)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 18, minHeight: 16)
+                        .background(Palette.buttonFace.swiftUI, in: RoundedRectangle(cornerRadius: 4))
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.controlEdge.swiftUI, lineWidth: 1))
+                    Text(hint.word).font(.system(size: 11)).foregroundStyle(Palette.secondText.swiftUI)
+                }
+                .help(hint.help ?? "")
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .frame(height: 34)
+    }
+
+    // owl picks the hints for what the owl shows. Return messages a person with a Slack link and
+    // shows anyone else, and the hint says which.
+    @MainActor
+    static func owl(_ model: SearchModel) -> [KeyHint] {
+        let window = KeyHint(key: "⌘O", word: "Window", help: "Open the window on what this shows")
+        if let detail = model.detail {
+            let links = SearchModel.contactLinks(detail.links ?? [], deactivated: detail.isDeactivated)
+            let slack = links.contains { $0.lowercased().hasPrefix("slack:") }
+            var hints = slack ? [KeyHint(key: "↩", word: "Message", help: "Open a Slack message to this person")] : []
+            hints += [window, KeyHint(key: "esc", word: "Back", help: "Go back to the answer")]
+            return hints
+        }
+        guard let marked = model.marked else { return [window] }
+        if marked.isReachable {
+            return [
+                KeyHint(key: "↩", word: "Message", help: "Open a Slack message to the marked person"),
+                KeyHint(key: "⌘↩", word: "Person", help: "Show the marked person here"),
+                window,
+            ]
+        }
+        return [KeyHint(key: "↩", word: "Person", help: "Show the marked person here"), window]
+    }
+}
+
+// ChangesLine says the index changed since the owl was last opened. It never names a person.
+struct ChangesLine: View {
+    // body draws the sentence under a row rule.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Palette.rowRule.swiftUI.frame(height: 1)
+            Text("The index changed since you last looked.")
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.secondText.swiftUI)
+                .frame(height: 27, alignment: .center)
+        }
+    }
+}
+
+// OwlMenu is the owl's menu button: open the window, Settings, or quit.
+struct OwlMenu: View {
+    // openWindow opens the window on what the owl shows.
+    let openWindow: () -> Void
+    // openSettings opens the settings scene.
+    @Environment(\.openSettings) private var openSettings
+
+    // body is the ellipsis button and its three items.
+    var body: some View {
+        Menu {
+            Button("Open Window", action: openWindow).keyboardShortcut("o")
+            Button("Settings…") { SettingsWindow.open(openSettings) }.keyboardShortcut(",")
+            Divider()
+            Button("Quit WhoToAsk") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.system(size: 15))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: 28, height: 28)
+        .help("Open the window, Settings, or quit")
+        .accessibilityLabel("More")
+    }
+}

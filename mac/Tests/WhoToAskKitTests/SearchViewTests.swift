@@ -38,7 +38,7 @@ struct SearchWindow {
         let spoken = Spoken()
         let core = try Core.open(dir: dir, key: "", secrets: CoreMemorySecrets(MemorySecrets()))
         let model = SearchModel(core: core, delay: delay, opener: opened.open)
-        let view = SearchView(model: model, speak: { spoken.names.append($0) })
+        let view = SearchView(model: model, request: WindowRequest(), speak: { spoken.names.append($0) })
             .environment(\._colorSchemeContrast, contrast)
         let hosted = host(AnyView(view), size: NSSize(width: 360, height: 500))
         return SearchWindow(
@@ -55,15 +55,14 @@ struct SearchWindow {
 
     // rows returns each person row's frame, in view points from the top left, one per row of
     // people in order. AppKit backs each plain row button with a view of the row's exact size,
-    // so the rows are the views that span the content's full width below the search field,
-    // which is the topmost of them. A person page has none.
+    // so the rows are the views that span the content's full width. The search field shares its
+    // line with the menu button, so it is narrower and never counted. A person card has none.
     func rows() -> [CGRect] {
         let view = hosted.view
         let width = view.bounds.width - 24
-        let wide = view.subviews.map { place($0.frame) }
+        return view.subviews.map { place($0.frame) }
             .filter { $0.minX == 12 && $0.width == width }
             .sorted { $0.minY < $1.minY }
-        return Array(wide.dropFirst())
     }
 
     // place turns a frame in the hosting view into view points from the top left.

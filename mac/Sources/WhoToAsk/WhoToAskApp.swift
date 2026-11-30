@@ -12,7 +12,7 @@ struct WhoToAskApp: App {
     // body declares the menu bar item, the main window, and the settings window.
     var body: some Scene {
         MenuBarExtra {
-            SearchView(model: app.search) {
+            SearchView(model: app.search, request: app.request) {
                 app.settings.reopenIfClosed()
                 await app.settings.loadStatus()
                 await app.settings.refreshIfStale()
@@ -22,7 +22,7 @@ struct WhoToAskApp: App {
         }
         .menuBarExtraStyle(.window)
         Window("WhoToAsk", id: MainWindowID.main) {
-            MainWindowView(settings: app.settings, owl: app.search)
+            MainWindowView(settings: app.settings, owl: app.search, request: app.request)
         }
         .defaultSize(width: 1100, height: 720)
         .windowResizability(.contentMinSize)
@@ -64,6 +64,8 @@ final class AppModel: ObservableObject {
     let search: SearchModel
     // settings drives the settings window and owns the open core.
     let settings: SettingsModel
+    // request carries the page the owl opens the main window on.
+    let request = WindowRequest()
     // timer checks for a stale index while the app runs.
     private var timer: Timer?
     // wake is the observer that checks for a stale index when the Mac wakes.

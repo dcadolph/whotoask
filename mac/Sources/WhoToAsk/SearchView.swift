@@ -6,6 +6,8 @@ import SwiftUI
 struct SearchView: View {
     // model answers the field and holds what the window shows.
     @ObservedObject var model: SearchModel
+    // request hands the main window the page the owl opens it on.
+    let request: WindowRequest
     // onOpen runs each time the window opens, after the changes are read.
     var onOpen: () async -> Void = {}
     // speak hands a name to VoiceOver to read aloud.
@@ -14,31 +16,16 @@ struct SearchView: View {
     @FocusState private var focused: Bool
     // height is the content's height, which the window is sized to.
     @State private var height: CGFloat = 0
-    // openSettings opens the settings scene.
-    @Environment(\.openSettings) private var openSettings
+    // openWindow opens the main window.
+    @Environment(\.openWindow) private var openWindow
 
     // body lays out the field above the results or the person.
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Who to ask about…", text: $model.query)
-                .textFieldStyle(.roundedBorder)
-                .focused($focused)
-                .onSubmit { Task { await model.submit() } }
-                .onChange(of: model.query) { _, text in model.typed(text) }
-                .onKeyPress(.downArrow) {
-                    announce(model.moveDown())
-                    return .handled
-                }
-                .onKeyPress(.upArrow) {
-                    announce(model.moveUp())
-                    return .handled
-                }
-                .onKeyPress(.escape) { model.escape() ? .handled : .ignored }
-                .onKeyPress(keys: [.return]) { press in
-                    guard press.modifiers.contains(.command) else { return .ignored }
-                    Task { await model.showMarked() }
-                    return .handled
-                }
+            HStack(spacing: 8) {
+                field
+                OwlMenu(openWindow: showWindow)
+            }
             if model.sample {
                 Text("Sample company").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
@@ -46,32 +33,20 @@ struct SearchView: View {
                 Label(failure, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if !model.changes.isEmpty, model.detail == nil {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Changed since you last looked").font(.caption.weight(.semibold))
-                    ForEach(model.changes, id: \.self) { line in
-                        Text(line).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
             if let person = model.detail {
-                PersonView(person: person, model: model)
+                PersonCard(person: person, model: model, openInWindow: showWindow)
             } else {
                 if model.empty, model.query.isEmpty {
                     Text(SearchModel.noIndex).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ResultsView(model: model)
+                if !model.changes.isEmpty {
+                    ChangesLine()
+                }
             }
             Divider()
-            HStack {
-                if let hint = model.enterHint {
-                    Text(hint).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Settings…") { SettingsWindow.open(openSettings) }.controlSize(.small)
-                Button("Quit") { NSApp.terminate(nil) }.controlSize(.small)
-            }
+            KeyHints(hints: KeyHints.owl(model))
         }
         .padding(12)
         .fixedSize(horizontal: false, vertical: true)
@@ -86,6 +61,43 @@ struct SearchView: View {
             }
         }
         .onDisappear { model.closed() }
+    }
+
+    // field is the question, with the keys that move the mark, act on it, and open the window.
+    private var field: some View {
+        TextField("Who to ask about…", text: $model.query)
+            .textFieldStyle(.roundedBorder)
+            .focused($focused)
+            .onSubmit { Task { await model.submit() } }
+            .onChange(of: model.query) { _, text in model.typed(text) }
+            .onKeyPress(.downArrow) {
+                announce(model.moveDown())
+                return .handled
+            }
+            .onKeyPress(.upArrow) {
+                announce(model.moveUp())
+                return .handled
+            }
+            .onKeyPress(.escape) { model.escape() ? .handled : .ignored }
+            .onKeyPress(keys: [.return]) { press in
+                guard press.modifiers.contains(.command) else { return .ignored }
+                Task { await model.showMarked() }
+                return .handled
+            }
+            .onKeyPress(keys: ["o"]) { press in
+                guard press.modifiers == .command else { return .ignored }
+                showWindow()
+                return .handled
+            }
+    }
+
+    // showWindow opens the main window on the person the card shows, or on Search with the
+    // question the field holds, and brings it forward.
+    private func showWindow() {
+        let target: WindowRequest.Target = model.detail.map { .person($0.id) } ?? .search(model.query)
+        request.pending = WindowRequest.Ask(target: target)
+        openWindow(id: MainWindowID.main)
+        DockPresence.windowOpened()
     }
 
     // announce says the name of the person the arrow keys just marked to VoiceOver, since focus
@@ -269,7 +281,7 @@ struct RoleText: View {
         let parts = Role.split(line, deactivated: deactivated)
         let rest = Text(parts.rest).foregroundStyle(.secondary)
         if let mark = parts.mark {
-            Text(mark).fontWeight(.semibold).foregroundStyle(.orange) + rest
+            Text("\(Text(mark).fontWeight(.semibold).foregroundStyle(.orange))\(rest)")
         } else {
             rest
         }
