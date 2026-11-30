@@ -49,7 +49,7 @@ core-deps:
 # path that names no person. The copy takes untracked files too, so local edits reach the build.
 BIND_DIR := /private/tmp/whotoask-bind/whotoask
 MAC_FRAMEWORK := mac/Frameworks/WhoToAskCore.xcframework
-MACOS_MIN := 14.0
+MACOS_MIN := 26.0
 
 bind:
 	rm -rf $(BIND_DIR)

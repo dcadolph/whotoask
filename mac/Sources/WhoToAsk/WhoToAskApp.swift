@@ -2,13 +2,14 @@ import AppKit
 import WhoToAskKit
 import SwiftUI
 
-// WhoToAskApp is the menu bar app: a search field over the index and a settings window.
+// WhoToAskApp is the menu bar app: the owl's search field over the index, the main window, and
+// a settings window.
 @main
 struct WhoToAskApp: App {
     // app holds the search and the settings over one open index.
     @StateObject private var app = AppModel()
 
-    // body declares the menu bar item and the settings window.
+    // body declares the menu bar item, the main window, and the settings window.
     var body: some Scene {
         MenuBarExtra {
             SearchView(model: app.search) {
@@ -17,12 +18,41 @@ struct WhoToAskApp: App {
                 await app.settings.refreshIfStale()
             }
         } label: {
-            Image(nsImage: MenuBarOwl.image)
+            OwlLabel()
         }
         .menuBarExtraStyle(.window)
+        Window("WhoToAsk", id: MainWindowID.main) {
+            MainWindowView()
+        }
+        .defaultSize(width: 1100, height: 720)
+        .windowResizability(.contentMinSize)
+        .defaultLaunchBehavior(.suppressed)
         Settings {
             SettingsView(model: app.settings)
         }
+    }
+}
+
+// MainWindowID names the main window's scene.
+enum MainWindowID {
+    // main is the scene id openWindow takes.
+    static let main = "main"
+}
+
+// OwlLabel is the owl in the menu bar. It is drawn at launch, so it is where the app opens the
+// main window when a person, not the login items, started it.
+struct OwlLabel: View {
+    // openWindow opens the main window.
+    @Environment(\.openWindow) private var openWindow
+
+    // body draws the owl and opens the main window once.
+    var body: some View {
+        Image(nsImage: MenuBarOwl.image)
+            .task {
+                let login = LaunchKind.atLogin
+                Probe.note("launch", login ? "at login, window stays shut" : "by a person, opening the window")
+                if !login { openWindow(id: MainWindowID.main) }
+            }
     }
 }
 

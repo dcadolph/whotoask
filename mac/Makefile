@@ -2,7 +2,7 @@ SIGN_ID ?= 96776319F63EFEBAFC132A30304DA2ABEA6298EA
 TIMESTAMP := $(if $(filter -,$(SIGN_ID)),,--timestamp)
 FRAMEWORK := Frameworks/WhoToAskCore.xcframework
 ARCHS := arm64 x86_64
-MACOS_MIN := 14.0
+MACOS_MIN := 26.0
 VERSION ?= $(shell git describe --tags --abbrev=0 --match 'v*' 2>/dev/null | sed 's/^v//')
 APP := .build/WhoToAsk.app
 DMG := .build/WhoToAsk.dmg

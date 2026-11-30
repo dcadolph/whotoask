@@ -1,0 +1,310 @@
+import AppKit
+import SwiftUI
+import WhoToAskKit
+
+// SidebarItem is one section of the main window, in the order the sidebar lists them.
+enum SidebarItem: String, CaseIterable, Identifiable {
+    case search, home, subjects, areas, channels, teams, people, pages, myRecord, history, sources
+
+    // id is the item's raw name.
+    var id: String { rawValue }
+
+    // title is the item's name in the sidebar, the toolbar, and the window title.
+    var title: String {
+        switch self {
+        case .search: "Search"
+        case .home: "Home"
+        case .subjects: "Subjects"
+        case .areas: "Areas"
+        case .channels: "Channels"
+        case .teams: "Teams"
+        case .people: "People"
+        case .pages: "Pages"
+        case .myRecord: "My record"
+        case .history: "History"
+        case .sources: "Sources and data"
+        }
+    }
+
+    // symbol is the item's SF Symbol.
+    var symbol: String {
+        switch self {
+        case .search: "magnifyingglass"
+        case .home: "house"
+        case .subjects: "tag"
+        case .areas: "square.grid.2x2"
+        case .channels: "number"
+        case .teams: "person.3"
+        case .people: "person"
+        case .pages: "rectangle.stack"
+        case .myRecord: "person.crop.circle"
+        case .history: "clock.arrow.circlepath"
+        case .sources: "externaldrive"
+        }
+    }
+
+    // help is the item's tooltip.
+    var help: String {
+        switch self {
+        case .search: "Ask a question or find a name (⌘F)"
+        case .home: "Pins, saved asks, and what changed since you last looked (⌘1)"
+        case .subjects: "Every subject, with who is on record and where to ask (⌘2)"
+        case .areas: "Four counts for any group of subjects or folders (⌘3)"
+        case .channels: "Channels, their topics, and matching subjects (⌘4)"
+        case .teams: "Each team's members and what it is declared to own (⌘5)"
+        case .people: "Everyone in the index, by name (⌘6)"
+        case .pages: "Your sets of subjects, channels, and saved asks (⌘7)"
+        case .myRecord: "What the index says about you, and how to remove it (⌘8)"
+        case .history: "Questions asked on this Mac, with Clear and an off switch (⌘Y)"
+        case .sources: "What this Mac reads, when each source ran, and what it holds (⌘9)"
+        }
+    }
+
+    // groups is the sidebar's layout: the two items with no group title, then each group.
+    static let groups: [(String?, [SidebarItem])] = [
+        (nil, [.search, .home]),
+        ("Record", [.subjects, .areas, .channels, .teams, .people]),
+        ("Yours", [.pages, .myRecord, .history]),
+        ("This Mac", [.sources]),
+    ]
+}
+
+extension Token {
+    // swiftUI is the token as a SwiftUI color that follows the appearance.
+    var swiftUI: Color { Color(nsColor: color) }
+}
+
+// MainWindowView is the main window: the sidebar, the list pane, and the page.
+struct MainWindowView: View {
+    // open is the section the window shows.
+    @State private var open: SidebarItem = .people
+    // selected is the list pane row the page shows.
+    @State private var selected = 0
+
+    // body lays out the three columns over the color the sidebar's glass takes its tone from.
+    var body: some View {
+        NavigationSplitView {
+            SidebarView(open: $open)
+                .navigationSplitViewColumnWidth(200)
+        } content: {
+            ListPane(rows: WindowCheck.rows, selected: $selected)
+                .navigationSplitViewColumnWidth(216)
+        } detail: {
+            CheckPage(title: WindowCheck.title)
+                .toolbar { WindowToolbar() }
+        }
+        .navigationTitle(open.title)
+        .containerBackground(Palette.behindSidebar.swiftUI, for: .window)
+        .frame(minWidth: 920, minHeight: 560)
+        .background(CheckWindowReader())
+        .onAppear { DockPresence.windowOpened() }
+        .onDisappear { DockPresence.windowClosed() }
+    }
+}
+
+// SidebarView is the sidebar: one plain button per section, the open one filled, and the index's
+// name and age pinned at the bottom.
+struct SidebarView: View {
+    // open is the section the window shows.
+    @Binding var open: SidebarItem
+    // scheme picks the open row's fill strength.
+    @Environment(\.colorScheme) private var scheme
+
+    // body lists the sections in their groups over the system's glass.
+    var body: some View {
+        List {
+            ForEach(SidebarItem.groups, id: \.1.first!.id) { title, items in
+                if let title {
+                    Section(title) { ForEach(items) { row($0) } }
+                } else {
+                    ForEach(items) { row($0) }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+    }
+
+    // row is one section's button, with the open section's fill and weight.
+    private func row(_ item: SidebarItem) -> some View {
+        Button {
+            open = item
+        } label: {
+            Label(item.title, systemImage: item.symbol)
+                .fontWeight(item == open ? .semibold : .regular)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(item.help)
+        .listRowBackground(
+            item == open
+                ? RoundedRectangle(cornerRadius: 6)
+                    .fill(Color(nsColor: Palette.color(Palette.text.value(dark: scheme == .dark, more: false))))
+                    .opacity(scheme == .dark ? 0.14 : 0.12)
+                    .padding(.horizontal, 10)
+                : nil
+        )
+    }
+
+    // footer names the index and says when it was last built.
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Sample company").fontWeight(.semibold).foregroundStyle(.primary)
+            Text("Indexed today at 8:50 AM").foregroundStyle(.secondary)
+        }
+        .font(.system(size: 11))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 18)
+        .padding(.bottom, 14)
+        .padding(.top, 8)
+        .help("The index this Mac holds and when it was last built.")
+    }
+}
+
+// ListPane is the list pane: a pinned filter bar, then one row per item, with the row the page
+// shows in rust.
+struct ListPane: View {
+    // rows is the pane's labels, in order.
+    let rows: [String]
+    // selected is the index of the row the page shows.
+    @Binding var selected: Int
+    // filter is the text in the filter field.
+    @State private var filter = ""
+    // focused says the keys are in the list.
+    @FocusState private var focused: Bool
+    // active says the window is the key window.
+    @Environment(\.appearsActive) private var active
+
+    // body stacks the rows under the filter bar and moves the selection on Up and Down.
+    var body: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(rows.indices, id: \.self) { i in
+                        row(i).id(i)
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+            .focusable()
+            .focused($focused)
+            .onKeyPress(.upArrow) { move(-1, scroll) }
+            .onKeyPress(.downArrow) { move(1, scroll) }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) { filterBar }
+        .background(Palette.listPane.swiftUI)
+    }
+
+    // row is one label in its fill: rust when it is the page's row in an active window, the
+    // muted fill with an edge when the window is inactive.
+    private func row(_ i: Int) -> some View {
+        let on = i == selected
+        return Text(rows[i])
+            .font(.system(size: 13, weight: on ? .semibold : .regular))
+            .foregroundStyle(on && active ? Palette.rustLabel.swiftUI : Palette.text.swiftUI)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background {
+                if on {
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(active ? Palette.rustFill.swiftUI : Palette.mutedFill.swiftUI)
+                        .overlay {
+                            if !active {
+                                RoundedRectangle(cornerRadius: 5)
+                                    .strokeBorder(Palette.controlEdge.swiftUI, lineWidth: 1)
+                            }
+                        }
+                }
+            }
+            .contentShape(Rectangle())
+            .padding(.horizontal, 12)
+            .onTapGesture {
+                selected = i
+                focused = true
+                Probe.note("B10 click", "row \(i), focused \(focused)")
+            }
+    }
+
+    // move steps the selection by delta and keeps the row in view.
+    private func move(_ delta: Int, _ scroll: ScrollViewProxy) -> KeyPress.Result {
+        let next = min(max(selected + delta, 0), rows.count - 1)
+        Probe.note("B10 arrow", "from \(selected) to \(next)")
+        selected = next
+        scroll.scrollTo(next)
+        return .handled
+    }
+
+    // filterBar is the opaque bar at the top of the pane with its field.
+    private var filterBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: 11))
+                .foregroundStyle(Palette.secondText.swiftUI)
+            TextField("Name, title, or team", text: $filter)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+        }
+        .padding(.horizontal, 7)
+        .frame(width: 192, height: 24)
+        .background(Palette.fieldFace.swiftUI, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Palette.controlEdge.swiftUI, lineWidth: 1))
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .background(Palette.listPane.swiftUI)
+        .help("Show people whose name, title, or team matches (⌥⌘F)")
+    }
+}
+
+// WindowToolbar is the toolbar: Back and Forward on the leading side, the page's items on the
+// trailing side.
+struct WindowToolbar: ToolbarContent {
+    // body lays out the items. In the check they do nothing.
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            Button("Back", systemImage: "chevron.left") {}.help("Go back to the last page shown (⌘[)")
+            Button("Forward", systemImage: "chevron.right") {}.help("Go forward again (⌘])")
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button("Copy as Text", systemImage: "doc.on.doc") {}.help("Copy this answer as plain text (⇧⌘C)")
+            Button("Pin", systemImage: "pin") {}.help("Pin this to Home and the owl (⌘D)")
+            Button("Add to Page", systemImage: "rectangle.stack.badge.plus") {}.help("Add this to one of your pages")
+        }
+    }
+}
+
+// DockPresence puts the app in the Dock and Command Tab while the main window is open and takes
+// it out when the window closes.
+@MainActor
+enum DockPresence {
+    // windowOpened makes the app a regular app and brings it forward on the next run loop turn,
+    // so its menus arrive with it.
+    static func windowOpened() {
+        NSApp.setActivationPolicy(.regular)
+        DispatchQueue.main.async {
+            NSApp.activate()
+            Probe.note("B11 open", "policy \(NSApp.activationPolicy().rawValue), active \(NSApp.isActive), menus \(NSApp.mainMenu?.items.map(\.title) ?? [])")
+        }
+    }
+
+    // windowClosed returns the app to the menu bar only.
+    static func windowClosed() {
+        NSApp.setActivationPolicy(.accessory)
+        Probe.note("B11 close", "policy \(NSApp.activationPolicy().rawValue)")
+    }
+}
+
+// LaunchKind tells a launch at login from one a person started.
+@MainActor
+enum LaunchKind {
+    // atLogin says the current launch event came from the login items.
+    static var atLogin: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == kAEOpenApplication
+        else { return false }
+        return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+}

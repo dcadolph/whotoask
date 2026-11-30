@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "WhoToAsk",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("26.0")],
     targets: [
         .binaryTarget(name: "WhoToAskCore", path: "Frameworks/WhoToAskCore.xcframework"),
         .target(
