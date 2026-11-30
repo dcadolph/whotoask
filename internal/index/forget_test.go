@@ -1,8 +1,12 @@
 package index
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/model"
@@ -91,5 +95,74 @@ func TestForgetLeavesNoTraceInTheSavedFile(t *testing.T) {
 	}
 	if _, ok := ix.Graph.People[target]; ok {
 		t.Error("the person is still in the graph")
+	}
+}
+
+// TestExcludeRecords verifies claimed person records are dropped, claimed
+// mentions are stripped from the rest as a purge strips them, and the records
+// passed in are left as they were.
+func TestExcludeRecords(t *testing.T) {
+	t.Parallel()
+	in := func() []connector.Record {
+		return []connector.Record{
+			{Kind: connector.KindPerson, PersonID: "slack:u1", Email: "kim@corp.com", Source: "s"},
+			{Kind: connector.KindPerson, Email: "other@corp.com", AltIDs: []string{"Kim+ci@corp.com"}, Source: "s"},
+			{Kind: connector.KindPerson, Email: "ada@corp.com", Manager: "KIM@corp.com", Source: "s"},
+			{Kind: connector.KindChannel, Name: "pay", Members: []string{"slack:U1", "ada@corp.com"}, Source: "s"},
+			{Kind: connector.KindTopic, Name: "billing", Source: "s",
+				Links: []connector.TopicLink{{To: "ledger", Witnesses: 1, Sole: "kim@corp.com"}}},
+		}
+	}
+	claimed := map[string]bool{"slack:u1": true, "kim@corp.com": true}
+	tests := []struct {
+		Has         func(string) bool
+		WantEmails  []string
+		WantMembers []string
+		WantSole    string
+		WantManager string
+		WantResult  ForgetResult
+	}{{ // Test 0: A nil matcher keeps everything.
+		WantEmails:  []string{"kim@corp.com", "other@corp.com", "ada@corp.com", "", ""},
+		WantMembers: []string{"slack:U1", "ada@corp.com"}, WantSole: "kim@corp.com", WantManager: "KIM@corp.com",
+	}, { // Test 1: Records and mentions under any claimed form go.
+		Has:         func(s string) bool { return claimed[s] },
+		WantEmails:  []string{"ada@corp.com", "", ""},
+		WantMembers: []string{"ada@corp.com"},
+		WantResult:  ForgetResult{Records: 2, Mentions: 3},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			recs := in()
+			got, res := ExcludeRecords(recs, test.Has)
+			if diff := cmp.Diff(in(), recs); diff != "" {
+				t.Errorf("the records passed in changed (-before +after):\n%s", diff)
+			}
+			if diff := cmp.Diff(test.WantResult, res); diff != "" {
+				t.Errorf("result mismatch (-want +got):\n%s", diff)
+			}
+			var emails []string
+			var members []string
+			var sole, manager string
+			for _, rec := range got {
+				emails = append(emails, rec.Email)
+				members = append(members, rec.Members...)
+				if rec.Manager != "" {
+					manager = rec.Manager
+				}
+				for _, l := range rec.Links {
+					sole = l.Sole
+				}
+			}
+			if diff := cmp.Diff(test.WantEmails, emails, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("kept records mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(test.WantMembers, members, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("members mismatch (-want +got):\n%s", diff)
+			}
+			if sole != test.WantSole || manager != test.WantManager {
+				t.Errorf("sole %q manager %q, want %q and %q", sole, manager, test.WantSole, test.WantManager)
+			}
+		})
 	}
 }

@@ -260,7 +260,7 @@ func TestForgetRefusals(t *testing.T) {
 	}, { // Test 3: Bob is still indexed.
 		Args: []string{"near", "bob@x.com", "--json"}, WantOut: "[",
 	}, { // Test 4: Confirming the prompt purges him.
-		Args: []string{"forget", "bob@x.com"}, Stdin: "y\n", WantErrOut: "forgot Bob Lee",
+		Args: []string{"forget", "bob@x.com"}, Stdin: "y\n", WantErrOut: "forgot one person",
 	}, { // Test 5: He is gone.
 		Args: []string{"near", "bob@x.com"}, WantFail: true,
 	}})

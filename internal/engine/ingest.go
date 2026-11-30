@@ -416,6 +416,23 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 		prev = existing.Graph
 	}
 
+	// The exclusion list is read under the same lock and key as the index, so
+	// a person forget listed is left out before any record of theirs is folded,
+	// diffed into the change log, or embedded.
+	excluded, err := x.loadExclusions()
+	if err != nil {
+		return nil, err
+	}
+	listed := excluded.Matcher()
+	// A listed person still in the index, from a purge that stopped after
+	// listing them, leaves with this fold, and the change log must not record
+	// them leaving by name.
+	prev = withoutExcluded(prev, listed)
+	recs, left := index.ExcludeRecords(recs, listed)
+	if left.Records > 0 {
+		fmt.Fprintf(x.log(), "left out %d records of people on the exclusion list\n", left.Records)
+	}
+
 	ix, err := x.foldBase(existing, p)
 	if err != nil {
 		return nil, err
@@ -424,6 +441,7 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 		return nil, err
 	}
 	x.joinIdentities(ix)
+	purged := purgeExcluded(ix, listed)
 	if p.Embed {
 		if err := x.embed(ctx, ix, p); err != nil {
 			return nil, err
@@ -441,7 +459,7 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 	if err := x.saveIndex(ix); err != nil {
 		return nil, err
 	}
-	if err := x.saveEpisodes(ctx, ix, p); err != nil {
+	if err := x.saveEpisodes(ctx, ix, p, listed, purged); err != nil {
 		return nil, err
 	}
 	// A first build diffs against nothing, so everyone would read as joined.
@@ -539,6 +557,52 @@ func foldRecords(ix, existing *index.Index, recs []connector.Record, p FoldParam
 	return nil
 }
 
+// purgeExcluded purges every person a join tied to an identifier on the
+// exclusion list, whole, and returns the identifiers they were known by, which
+// live only in memory for the rest of the fold. A new address that reached the
+// index joined to a listed one is caught here, since the ingest filter only
+// sees the listed identifiers themselves. The joins run again afterward without
+// a report, so the people left are joined as on a build that never read the
+// purged person. A nil listed purges nothing.
+func purgeExcluded(ix *index.Index, listed func(string) bool) []model.ID {
+	_, ids := ix.ForgetMatching(listed)
+	if len(ids) == 0 {
+		return nil
+	}
+	ix.AutoJoin()
+	ix.Canonicalize()
+	out := make([]model.ID, len(ids))
+	for i, id := range ids {
+		out[i] = model.ID(id)
+	}
+	return out
+}
+
+// withoutExcluded returns g with every person holding an identifier listed
+// claims left out, sharing everything else with g. A nil g or listed returns g.
+func withoutExcluded(g *model.Graph, listed func(string) bool) *model.Graph {
+	if g == nil || listed == nil {
+		return g
+	}
+	out := *g
+	out.People = make(map[model.ID]*model.Person, len(g.People))
+	for id, p := range g.People {
+		if !personListed(p, listed) {
+			out.People[id] = p
+		}
+	}
+	return &out
+}
+
+// personListed reports whether listed claims the person's id, email, or any
+// joined identity.
+func personListed(p *model.Person, listed func(string) bool) bool {
+	if listed(string(p.ID)) || listed(p.Email) {
+		return true
+	}
+	return slices.ContainsFunc(p.Identities, func(id model.ID) bool { return listed(string(id)) })
+}
+
 // joinIdentities auto-joins handle identities, reports the joins and the
 // ambiguous handles, and canonicalizes the graph.
 func (x *Indexer) joinIdentities(ix *index.Index) {
@@ -629,7 +693,12 @@ func (x *Indexer) guardArchive() error {
 // Episodes always merge, even when the index itself is rebuilt: a source stops
 // serving old messages long before they stop being worth remembering, so
 // dropping them would throw away history whotoask may be the last to hold.
-func (x *Indexer) saveEpisodes(ctx context.Context, ix *index.Index, p FoldParams) error {
+//
+// A conversation naming a person on the exclusion list, or one purge named
+// after joining, is dropped or edited as forget drops or edits it.
+func (x *Indexer) saveEpisodes(
+	ctx context.Context, ix *index.Index, p FoldParams, listed func(string) bool, purged []model.ID,
+) error {
 	eps := p.Episodes
 	if len(eps) == 0 {
 		return nil
@@ -660,6 +729,9 @@ func (x *Indexer) saveEpisodes(ctx context.Context, ix *index.Index, p FoldParam
 		embedder = NewDocOllama(p.EmbedModel, p.OllamaURL)
 		fmt.Fprintf(x.log(), "embedding %d conversations via Ollama...\n", len(eps))
 	}
+	// Who is excluded is known before anything is embedded, so a conversation
+	// about to be dropped or edited never has its words sent for a vector.
+	gone := excludedParticipants(eps, listed, purged)
 	before := store.Len()
 	embedFailed := false
 	for _, ep := range eps {
@@ -669,7 +741,7 @@ func (x *Indexer) saveEpisodes(ctx context.Context, ix *index.Index, p FoldParam
 		// archive is searchable by meaning only for the title and opener.
 		body := strings.TrimSpace(ep.Body + " " + ep.Text() + " " + ep.ArchiveText())
 		store.Add(ep)
-		if embedder == nil || body == "" || embedFailed {
+		if embedder == nil || body == "" || embedFailed || names(ep, gone) {
 			continue
 		}
 		vec, err := embedder.Embed(ctx, body)
@@ -687,6 +759,7 @@ func (x *Indexer) saveEpisodes(ctx context.Context, ix *index.Index, p FoldParam
 		}
 		store.SetVector(ep.ID, vec)
 	}
+	store.ForgetPerson(gone)
 	st, err := x.store()
 	if err != nil {
 		return err
@@ -698,6 +771,68 @@ func (x *Indexer) saveEpisodes(ctx context.Context, ix *index.Index, p FoldParam
 		"recorded %d conversations (%d new) into %s\n",
 		len(eps), store.Len()-before, x.Dir.Episodes())
 	return nil
+}
+
+// excludedParticipants returns the people named on eps, as participants,
+// askers, or note authors, whom listed claims, together with purged. A nil
+// listed and no purged return nothing.
+func excludedParticipants(eps []episode.Episode, listed func(string) bool, purged []model.ID) []model.ID {
+	ids := slices.Clone(purged)
+	if listed == nil {
+		return ids
+	}
+	check := func(id model.ID) {
+		if id != "" && listed(string(id)) {
+			ids = append(ids, id)
+		}
+	}
+	for _, ep := range eps {
+		for _, id := range ep.Participants {
+			check(id)
+		}
+		check(ep.Asked)
+		for _, n := range ep.Archive {
+			check(n.Author)
+		}
+	}
+	return ids
+}
+
+// names reports whether ep names any of ids as a participant, the asker, or a
+// note author.
+func names(ep episode.Episode, ids []model.ID) bool {
+	if len(ids) == 0 {
+		return false
+	}
+	if slices.Contains(ids, ep.Asked) || slices.ContainsFunc(ep.Participants, func(id model.ID) bool {
+		return slices.Contains(ids, id)
+	}) {
+		return true
+	}
+	return slices.ContainsFunc(ep.Archive, func(n episode.Note) bool { return slices.Contains(ids, n.Author) })
+}
+
+// loadExclusions reads the exclusion list, calling Unlock when it is sealed
+// under a key the store does not have.
+func (x *Indexer) loadExclusions() (*Exclusions, error) {
+	st, err := x.store()
+	if err != nil {
+		return nil, err
+	}
+	e, err := st.LoadExclusions()
+	if !errors.Is(err, vault.ErrEncrypted) || x.Unlock == nil {
+		return e, err
+	}
+	c, err := x.Unlock(IndexPassphrase, func(c vault.Codec) error {
+		var lerr error
+		e, lerr = st.WithCodec(c).LoadExclusions()
+		return lerr
+	})
+	if err != nil {
+		return nil, err
+	}
+	x.unlocked = c
+	return e, nil
 }
 
 // codec returns the codec an Unlock produced, else the configured one.

@@ -107,6 +107,7 @@ func vaultStores(opts *options) []vaultStore {
 		{label: "changes", path: opts.changesPath(), absent: "none logged yet"},
 		{label: "refresh", path: opts.dir().Refresh(), absent: "none recorded yet"},
 		{label: "watermarks", path: opts.dir().State(), absent: "none recorded yet"},
+		{label: "exclusions", path: opts.dir().Excluded(), absent: "nobody excluded yet"},
 	}
 }
 
@@ -310,20 +311,27 @@ func rewriteChanges(opts *options, w io.Writer, codec vault.Codec, already strin
 	return nil
 }
 
-// rewriteRecords re-persists the refresh config and the watermarks under codec, each
-// under the lock its own writes take. They name the repositories, projects, and sites
-// a person reads, so an encrypt that skipped them would leave those names in
-// plaintext, and a decrypt that skipped them would strand them sealed and fail the
-// next index.
+// rewriteRecords re-persists the refresh config, the watermarks, and the exclusion
+// list under codec, each under the lock its own writes take. The first two name the
+// repositories, projects, and sites a person reads, and the list says who asked to be
+// left out, so an encrypt that skipped them would leave them in plaintext, and a
+// decrypt that skipped them would strand them sealed and fail the next index.
 func rewriteRecords(opts *options, w io.Writer, codec vault.Codec, already string) error {
 	st, err := opts.store()
 	if err != nil {
 		return err
 	}
+	// The exclusion list is written under the index lock, since forget and every
+	// fold read and write it while holding that lock.
 	for _, rec := range []struct {
 		path    string
+		lock    string
 		rewrite func(vault.Codec) error
-	}{{opts.dir().Refresh(), st.RewriteInvocations}, {opts.dir().State(), st.RewriteState}} {
+	}{
+		{opts.dir().Refresh(), opts.dir().Refresh(), st.RewriteInvocations},
+		{opts.dir().State(), opts.dir().State(), st.RewriteState},
+		{opts.dir().Excluded(), opts.indexPath(), st.RewriteExclusions},
+	} {
 		enc, err := isEncryptedOnDisk(rec.path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -335,7 +343,7 @@ func rewriteRecords(opts *options, w io.Writer, codec vault.Codec, already strin
 			fmt.Fprintf(w, "%s is %s\n", filepath.Base(rec.path), already)
 			continue
 		}
-		if err := rewriteLocked(rec.path, codec, rec.rewrite); err != nil {
+		if err := rewriteLocked(rec.lock, codec, rec.rewrite); err != nil {
 			return err
 		}
 		fmt.Fprintf(w, "%s %s\n", rewriteVerb(codec), rec.path)
@@ -343,8 +351,9 @@ func rewriteRecords(opts *options, w io.Writer, codec vault.Codec, already strin
 	return nil
 }
 
-// rewriteLocked runs rewrite under the lock every write of path takes, so a scheduled
-// refresh cannot change the file between the read and the write.
+// rewriteLocked runs rewrite under the lock every write of the file takes, the one
+// beside path, so a scheduled refresh cannot change the file between the read and
+// the write.
 func rewriteLocked(path string, codec vault.Codec, rewrite func(vault.Codec) error) error {
 	unlock, err := util.LockFile(path + util.LockSuffix)
 	if err != nil {

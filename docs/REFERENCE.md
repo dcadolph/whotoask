@@ -686,10 +686,14 @@ Purges one person from everything whotoask stores on this machine.
 
     whotoask forget jane@example.com
     whotoask forget "Jane Roe" --yes
+    whotoask forget --allow jane@example.com
+    whotoask forget --excluded
 
-| Flag    | What it does           |
-| ------- | ---------------------- |
-| `--yes` | Purge without asking.  |
+| Flag         | What it does                                                                    |
+| ------------ | ------------------------------------------------------------------------------- |
+| `--yes`      | Purge without asking.                                                           |
+| `--allow`    | Take the person known by the identifier back off the exclusion list.            |
+| `--excluded` | Print how many people are on the exclusion list, never who.                     |
 
 Their records are removed under every identity they were known by, the alias
 entries joining those identities are deleted, references to them are stripped
@@ -698,8 +702,15 @@ are deleted, conversations where they were the only participant are
 forgotten, the change log stops naming them, and every feedback vote cast on
 them is deleted. A conversation with other participants keeps its pointer and
 loses its searchable words. A vote cast on somebody else keeps its question and
-comment, which can name the person, and re-indexing a source that still
-contains the person brings them back.
+comment, which can name the person.
+
+Every identifier the person was known by goes on the exclusion list in
+`excluded.json`, so re-indexing a source that still holds them leaves them out,
+and anyone a later join ties to one of those identifiers is purged whole. The
+list holds a salted hash of each identifier, never the identifier. The salt sits
+in the same file, so anyone holding the file can test a guess. `--allow` takes a
+person off the list, and the next index brings them back if a source still holds
+them.
 
 ## whotoask wipe
 
@@ -708,8 +719,8 @@ contains the person brings them back.
 Delete everything whotoask stored on this machine: every file it writes under
 the data directory (the index and its sources sidecar, `index.state.json`,
 `episodes.json` with any archive, `feedback.json`, `facts.json`,
-`changes.json`, `refresh.json`, `attest.key`, and their lock and temporary files) and every
-credential `whotoask connect` saved in the OS keychain. It lists what it will
+`changes.json`, `refresh.json`, `excluded.json`, `attest.key`, and their lock and
+temporary files) and every credential `whotoask connect` saved in the OS keychain. It lists what it will
 remove and asks you to type `wipe`; `--yes` skips the question for scripts.
 Anything else declines and leaves every file in place.
 
@@ -1091,3 +1102,4 @@ Everything lives under `--data-dir` (default `~/.whotoask`):
 | `index.sources.json` | The per-source records the index was built from, redacted to stemmed terms, so a `--merge` rebuilds without re-reading every source. Encrypted with the same key as the index. |
 | `index.state.json` | Where each source's last read stopped, for each scope and for each channel or repository within it, so a `--merge` fetches only what changed. Encrypted with the same key as the index. |
 | `refresh.json` | The flags each source and scope was last indexed with, when each last ran, and why its last try failed, so a refresh replays them. Encrypted with the same key as the index. |
+| `excluded.json` | The people `forget` removed, as HMAC-SHA256 hashes of each identifier under a random per-install salt, so every index leaves them out. Encrypted with the same key as the index. |

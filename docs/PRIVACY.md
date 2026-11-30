@@ -77,11 +77,24 @@ participant, their name and email in the change history, and every feedback
 vote cast on them. A conversation with other participants keeps its pointer and
 loses its searchable words.
 
-Two caveats it prints and that bear repeating: a vote cast on somebody else
-keeps the question and comment typed with it, which can name the person, so
-delete `feedback.json` to drop every recorded question, and re-indexing a
-source that still contains the person brings them back, so remove them at the
-source too.
+Every identifier the person was known by also goes on an exclusion list,
+`excluded.json` in the data directory, so re-indexing a source that still holds
+them leaves them out. Every index drops their records before anything is built
+from them and strips them from channel member lists and org relations. It also
+purges anyone a later identity join ties to one of their identifiers, so a new
+address joined to an old one does not bring them back. The list stores an
+HMAC-SHA256 of each identifier under a random salt made for this install, never
+the identifier itself. It is sealed with the same key as the index, and `wipe`
+deletes it. `whotoask forget --allow <identifier>` takes one person back off the
+list, and the next index brings them back if a source still holds them.
+`whotoask forget --excluded` prints how many people are listed, never who.
+
+Two caveats it prints and that bear repeating. First, a vote cast on somebody
+else keeps the question and comment typed with it, which can name the person,
+so delete `feedback.json` to drop every recorded question. Second, the salt sits
+in the same file as the hashes. Anyone holding the file, and the key when it is
+sealed, can hash a guessed address and see whether that person was forgotten.
+The list cannot be read off as names, but it can confirm a suspicion.
 
 ## Deleting everything
 
@@ -124,9 +137,10 @@ Three things to know:
   so store it as carefully as any other secret and keep a backup.
 - The vault covers the index, its per-source sidecar, the conversations,
   `feedback.json` (your queries and votes), `facts.json`, `changes.json`, `refresh.json`
-  (the flags each source was indexed with), and `index.state.json` (per-source re-index
-  timestamps and scope names). `sample.json` holds only the time a sample company was
-  loaded, and `attest.key` holds only a signing seed, so both stay plain.
+  (the flags each source was indexed with), `index.state.json` (per-source re-index
+  timestamps and scope names), and `excluded.json` (the hashed exclusion list).
+  `sample.json` holds only the time a sample company was loaded, and `attest.key`
+  holds only a signing seed, so both stay plain.
 
 ## Control what a model sees
 
