@@ -10,8 +10,8 @@ struct PersonView: View {
     // backTitle names where the back button goes.
     var backTitle = "Results"
 
-    // body lays out the name, role, manager, topics, channels, links, and what the record shows
-    // resting on the person.
+    // body lays out the name, role, manager, topics, links, and what the record shows resting on
+    // the person. The channels the person has posted in show on the user's own record only.
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { model.back() } label: { Label(backTitle, systemImage: "chevron.left") }
@@ -29,8 +29,9 @@ struct PersonView: View {
             if let topics = person.topics, !topics.isEmpty {
                 Field(label: "On record for", value: topics.prefix(8).joined(separator: ", "))
             }
-            if let channels = person.channels, !channels.isEmpty {
-                Field(label: "Has posted in", value: channels.prefix(6).map { "#\($0)" }.joined(separator: ", "))
+            let channels = model.ownChannels(person)
+            if !channels.isEmpty {
+                Field(label: "You have posted in", value: channels.map { "#\($0)" }.joined(separator: ", "))
             }
             ForEach(SearchModel.contactLinks(person.links ?? [], deactivated: person.isDeactivated),
                     id: \.self) { link in

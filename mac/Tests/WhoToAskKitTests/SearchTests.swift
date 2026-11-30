@@ -628,4 +628,42 @@ struct MyRecordTests {
         await #expect(throws: (any Error).self) { try await core.person(id) }
         #expect(await model.forgetMe() == false)
     }
+
+    // Test 3: On the user's own tied record, the channels they have posted in are all shown.
+    @Test func ownChannelsOnOwnRecord() async throws {
+        let (model, _, dir) = try open()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        await model.claimMe("angela@example.com")
+        await model.showMe()
+        let detail = try #require(model.detail)
+        let channels = try #require(detail.channels)
+        try #require(!channels.isEmpty)
+        #expect(model.ownChannels(detail) == channels)
+    }
+
+    // Test 4: With a record tied, another person's page shows none of their channels.
+    @Test func ownChannelsHidesOthers() async throws {
+        let (model, core, dir) = try open()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        await model.claimMe("angela@example.com")
+        try #require(model.me?.isTied == true)
+        let other = try await core.person("bob@example.com")
+        try #require(other.id != model.me?.person)
+        try #require(!(other.channels ?? []).isEmpty)
+        #expect(model.ownChannels(other).isEmpty)
+    }
+
+    // Test 5: With no record tied, whether the record was never read or read with no pick, no
+    // page shows channels.
+    @Test func ownChannelsNeedsTie() async throws {
+        let (model, core, dir) = try open()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let person = try await core.person("angela@example.com")
+        try #require(!(person.channels ?? []).isEmpty)
+        #expect(model.me == nil)
+        #expect(model.ownChannels(person).isEmpty)
+        await model.loadMe()
+        try #require(model.me?.isTied == false)
+        #expect(model.ownChannels(person).isEmpty)
+    }
 }

@@ -109,6 +109,13 @@ public final class SearchModel: ObservableObject {
         await select(me.person)
     }
 
+    // ownChannels returns the channels person has posted in only when person is the user's own
+    // tied record, and nothing for anyone else.
+    public func ownChannels(_ person: PersonDetail) -> [String] {
+        guard let me, me.isTied, me.person == person.id else { return [] }
+        return person.channels ?? []
+    }
+
     // claimMe picks the person with id as the user's own record, once, and says why when the core
     // refuses, such as when a sign-in already names a record.
     public func claimMe(_ id: String, now: Date = Date()) async {
