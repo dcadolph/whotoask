@@ -1,0 +1,36 @@
+{
+  "counts": {
+    "more": 1,
+    "none": 0,
+    "one": 0,
+    "two": 1
+  },
+  "names": [
+    "billing",
+    "infra",
+    "nosuch"
+  ],
+  "subjects": [
+    {
+      "active": [
+        {
+          "id": "carol@example.com",
+          "name": "Carol Lee"
+        },
+        {
+          "id": "victor@example.com",
+          "name": "Victor Old"
+        }
+      ],
+      "heading": "two",
+      "subject": "infra"
+    },
+    {
+      "heading": "more",
+      "subject": "billing"
+    }
+  ],
+  "unmatched": [
+    "nosuch"
+  ]
+}
