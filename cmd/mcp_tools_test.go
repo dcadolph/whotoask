@@ -35,6 +35,8 @@ func TestMCPTools(t *testing.T) {
 		Args      string
 		WantError bool
 		WantText  string
+		// NoText must not appear in the reply.
+		NoText string
 	}{{ // Test 0: Keyword ask finds people.
 		Tool: "whotoask_ask", Args: `{"question":"billing retries"}`, WantText: "people",
 	}, { // Test 1: No llm mode over MCP.
@@ -51,6 +53,7 @@ func TestMCPTools(t *testing.T) {
 		Tool: "whotoask_person", Args: `{}`, WantError: true, WantText: "needs an id",
 	}, { // Test 6: The people directory lists the demo person.
 		Tool: "whotoask_directory", Args: `{"kind":"people"}`, WantText: demoPerson,
+		NoText: `"topics"`,
 	}, { // Test 7: Channels list.
 		Tool: "whotoask_directory", Args: `{"kind":"channels"}`, WantText: "[",
 	}, { // Test 8: Teams list.
@@ -104,6 +107,10 @@ func TestMCPTools(t *testing.T) {
 		}
 		if !strings.Contains(r.Result.Content[0].Text, test.WantText) {
 			t.Errorf("test %d: %s text lacks %q: %.200s", testNum, test.Tool, test.WantText,
+				r.Result.Content[0].Text)
+		}
+		if test.NoText != "" && strings.Contains(r.Result.Content[0].Text, test.NoText) {
+			t.Errorf("test %d: %s text holds %q: %.200s", testNum, test.Tool, test.NoText,
 				r.Result.Content[0].Text)
 		}
 	}

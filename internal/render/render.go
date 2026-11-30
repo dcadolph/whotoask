@@ -404,7 +404,8 @@ func recallWith(people []recall.Person) string {
 const recallNamesShown = 3
 
 // RenderDirectory prints the requested directory section, or every section when
-// none was named, each as a titled, counted list.
+// none was named, each as a titled, counted list. A person's line holds their
+// name, title, team, and org, and nothing about what they are on record for.
 func RenderDirectory(w io.Writer, dir resolve.Directory, section string, s Style) {
 	show := func(name string) bool { return section == "" || section == name }
 	any := false
@@ -425,7 +426,7 @@ func RenderDirectory(w io.Writer, dir resolve.Directory, section string, s Style
 		}
 		for _, p := range dir.People {
 			name := EscapeControls(p.Name)
-			role := EscapeControls(joinRole(p.Title, p.Team))
+			role := EscapeControls(joinRole(joinRole(p.Title, p.Team), p.Org))
 			if p.Deactivated {
 				role = joinRole(role, "deactivated")
 			}

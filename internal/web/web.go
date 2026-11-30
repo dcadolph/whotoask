@@ -832,6 +832,11 @@ func feedbackHandler(record FeedbackFunc, logw io.Writer) http.HandlerFunc {
 			Comment: strings.TrimSpace(body.Comment),
 			Time:    time.Now(),
 		}
+		// A note on a vote that names a person is a note on that person, so it
+		// is dropped and only the vote is kept.
+		if entry.Person != "" {
+			entry.Comment = ""
+		}
 		switch body.Vote {
 		case "helpful":
 			entry.Vote = feedback.Helpful

@@ -3,10 +3,13 @@ package cmd
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 // cmdStep is one command in a sequence run against a shared data directory.
@@ -112,26 +115,78 @@ func TestFeedbackFlow(t *testing.T) {
 	}, { // Test 1: A helpful vote.
 		Args:       []string{"feedback", "record", "billing retries", "--helpful", "--person", demoPerson},
 		WantErrOut: "feedback recorded",
-	}, { // Test 2: An unhelpful vote with a note.
+	}, { // Test 2: A note on a vote that names a person is refused.
 		Args: []string{"feedback", "record", "kafka upgrade", "--not-helpful", "--person", demoPerson,
 			"--comment", "wrong team"},
-	}, { // Test 3: The list holds both.
+		Want: ErrBadArgs,
+	}, { // Test 3: An unhelpful vote on a channel with a note.
+		Args: []string{"feedback", "record", "kafka upgrade", "--not-helpful", "--channel", "data",
+			"--comment", "wrong team"},
+	}, { // Test 4: The list holds both.
 		Args: []string{"feedback", "list"}, WantOut: "kafka upgrade",
-	}, { // Test 4: The human summary renders.
+	}, { // Test 5: The human summary renders.
 		Args: []string{"feedback", "summary", "--human"},
-	}, { // Test 5: The JSON summary renders.
+	}, { // Test 6: The JSON summary renders.
 		Args: []string{"feedback", "summary", "--json"}, WantOut: "{",
-	}, { // Test 6: The bundle is written where asked.
+	}, { // Test 7: The bundle is written where asked.
 		Args: []string{"feedback", "bundle", "-o", bundle},
-	}, { // Test 7: A clear with no filter is refused.
+	}, { // Test 8: A clear with no filter is refused.
 		Args: []string{"feedback", "clear"}, Want: ErrBadArgs,
-	}, { // Test 8: Clear by question.
+	}, { // Test 9: Clear by question.
 		Args: []string{"feedback", "clear", "--query", "kafka upgrade"}, WantErrOut: "cleared 1 votes",
-	}, { // Test 9: Clear the rest.
-		Args: []string{"feedback", "clear", "--all"}, WantErrOut: "cleared 1 votes",
+	}, { // Test 10: Clear by person still works.
+		Args: []string{"feedback", "clear", "--person", demoPerson}, WantErrOut: "cleared 1 votes",
+	}, { // Test 11: Nothing is left.
+		Args: []string{"feedback", "clear", "--all"}, WantErrOut: "cleared 0 votes",
 	}})
 	if _, err := os.Stat(bundle); err != nil {
 		t.Errorf("feedback bundle wrote nothing: %v", err)
+	}
+}
+
+// TestFeedbackKeepsNoNoteOnPeople verifies the list takes no person filter and
+// a note on a vote that names a person is refused with nothing written.
+func TestFeedbackKeepsNoNoteOnPeople(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Args        []string
+		Want        error
+		WantErrText string
+		WantSaved   bool
+	}{{ // Test 0: The list has no person filter.
+		Args:        []string{"feedback", "list", "--person", demoPerson},
+		WantErrText: "unknown flag: --person",
+	}, { // Test 1: A note with a person is refused and says why.
+		Args: []string{"feedback", "record", "billing", "--helpful", "--person", demoPerson,
+			"--comment", "she owns it"},
+		Want: ErrBadArgs, WantErrText: "a vote on a person takes no --comment",
+	}, { // Test 2: The same vote with no note is recorded.
+		Args:      []string{"feedback", "record", "billing", "--helpful", "--person", demoPerson},
+		WantSaved: true,
+	}, { // Test 3: A note with a channel is recorded.
+		Args: []string{"feedback", "record", "billing", "--helpful", "--channel", "payments",
+			"--comment", "the bot answers there now"},
+		WantSaved: true,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			_, _, err := runCmd(t, append(test.Args, "--data-dir", dir)...)
+			if test.Want != nil && !errors.Is(err, test.Want) {
+				t.Errorf("err = %v, want %v", err, test.Want)
+			}
+			if test.WantErrText == "" && err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+			if test.WantErrText != "" && (err == nil || !strings.Contains(err.Error(), test.WantErrText)) {
+				t.Errorf("err = %v, want it to say %q", err, test.WantErrText)
+			}
+			_, statErr := os.Stat(filepath.Join(dir, "feedback.json"))
+			if diff := cmp.Diff(test.WantSaved, statErr == nil); diff != "" {
+				t.Errorf("feedback written mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -147,12 +202,12 @@ func TestReadCommandsOnDemo(t *testing.T) {
 		Args: []string{"identity", demoPerson, "--json"}, WantOut: `"merges"`,
 	}, { // Test 2: The unlinked owners worklist.
 		Args: []string{"identity", "--unlinked", "--human"},
-	}, { // Test 3: Who works nearest a person.
-		Args: []string{"near", demoPerson, "--limit", "3", "--json"}, WantOut: "[",
-	}, { // Test 4: The human near view.
-		Args: []string{"near", demoPerson, "--human"},
-	}, { // Test 5: An unknown person is refused.
-		Args: []string{"near", "nobody@nowhere.test"}, WantFail: true,
+	}, { // Test 3: The sample ties no record, so near says how one gets tied.
+		Args: []string{"near", "--limit", "3", "--json"}, Want: ErrNoIdentity,
+	}, { // Test 4: Near takes no name.
+		Args: []string{"near", demoPerson, "--human"}, Want: ErrBadArgs,
+	}, { // Test 5: An unknown name is refused the same way.
+		Args: []string{"near", "nobody@nowhere.test"}, Want: ErrBadArgs,
 	}, { // Test 6: Search in both forms.
 		Args: []string{"search", "billing", "--human"},
 	}, { // Test 7: Search as JSON.
@@ -258,11 +313,11 @@ func TestForgetRefusals(t *testing.T) {
 	}, { // Test 2: Declining the prompt keeps everything.
 		Args: []string{"forget", "bob@x.com"}, Stdin: "n\n", WantErrOut: "left everything as it was",
 	}, { // Test 3: Bob is still indexed.
-		Args: []string{"near", "bob@x.com", "--json"}, WantOut: "[",
+		Args: []string{"directory", "people", "--json"}, WantOut: "bob@x.com",
 	}, { // Test 4: Confirming the prompt purges him.
 		Args: []string{"forget", "bob@x.com"}, Stdin: "y\n", WantErrOut: "forgot one person",
 	}, { // Test 5: He is gone.
-		Args: []string{"near", "bob@x.com"}, WantFail: true,
+		Args: []string{"forget", "bob@x.com", "--yes"}, Want: ErrBadArgs,
 	}})
 	_, _, err = runCmd(t, "forget", "jane@x.com", "--data-dir", t.TempDir())
 	if !errors.Is(err, ErrNoIndex) {

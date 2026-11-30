@@ -14,11 +14,11 @@ func TestBundleCarriesNoQueries(t *testing.T) {
 	t.Parallel()
 	entries := []Entry{
 		{Query: "who knows about project neptune acquisition", Person: "a@corp.com",
-			Vote: Helpful, Comment: "spot on", Time: time.Unix(1700000000, 0)},
+			Vote: Helpful, Time: time.Unix(1700000000, 0)},
 		{Query: "layoffs planning spreadsheet owner", Person: "b@corp.com",
 			Vote: NotHelpful, Time: time.Unix(1700000100, 0)},
 		{Query: "sev1 postmortem gamma-reactor", Channel: "incidents",
-			Vote: Helpful, Time: time.Unix(1700000200, 0)},
+			Vote: Helpful, Comment: "spot on", Time: time.Unix(1700000200, 0)},
 	}
 	b := NewBundle("v9.9.9", entries)
 	raw, err := json.Marshal(b)

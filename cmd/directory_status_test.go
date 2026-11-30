@@ -2,8 +2,11 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 // TestDirectoryLists verifies the directory command prints what is indexed,
@@ -36,6 +39,54 @@ func TestDirectoryLists(t *testing.T) {
 
 	if _, _, err := runCmd(t, "directory", "--data-dir", dir, "nope"); err == nil {
 		t.Error("an unknown directory section did not error")
+	}
+}
+
+// TestDirectoryPeopleCarryNoTopics verifies no people row the directory command
+// prints, alone or with the other sections, says what the person is on record
+// for, while the topics section still lists the subjects.
+func TestDirectoryPeopleCarryNoTopics(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	csv := writeOrgCSV(t, dir)
+	if _, _, err := runCmd(t, "index", "--data-dir", dir, "--source", "org-csv", "--file", csv); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	tests := []struct {
+		Args       []string
+		WantPeople int
+		WantTopics int
+	}{{ // Test 0: The whole directory.
+		Args: []string{"directory", "--json"}, WantPeople: 1, WantTopics: 2,
+	}, { // Test 1: The people section alone.
+		Args: []string{"directory", "people", "--json"}, WantPeople: 1,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			out, _, err := runCmd(t, append(test.Args, "--data-dir", dir)...)
+			if err != nil {
+				t.Fatalf("%v: %v", test.Args, err)
+			}
+			var got struct {
+				People []map[string]any `json:"people"`
+				Topics []map[string]any `json:"topics"`
+			}
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatalf("decode: %v\n%s", err, out)
+			}
+			if diff := cmp.Diff(test.WantPeople, len(got.People)); diff != "" {
+				t.Errorf("people mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(test.WantTopics, len(got.Topics)); diff != "" {
+				t.Errorf("topics mismatch (-want +got):\n%s", diff)
+			}
+			for _, row := range got.People {
+				if _, ok := row["topics"]; ok {
+					t.Errorf("people row carries topics: %v", row)
+				}
+			}
+		})
 	}
 }
 

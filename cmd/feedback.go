@@ -51,6 +51,10 @@ func newFeedbackRecordCmd(opts *options) *cobra.Command {
 			if helpful == notHelpful {
 				return fmt.Errorf("%w: pass exactly one of --helpful or --not-helpful", ErrBadArgs)
 			}
+			if person != "" && strings.TrimSpace(comment) != "" {
+				return fmt.Errorf("%w: a vote on a person takes no --comment, since a note beside a "+
+					"name is a note on that person. Notes go only with --channel", ErrBadArgs)
+			}
 			vote := feedback.Helpful
 			if notHelpful {
 				vote = feedback.NotHelpful
@@ -77,18 +81,19 @@ func newFeedbackRecordCmd(opts *options) *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&person, "person", "", "Person identifier from the answer.")
 	f.StringVar(&channel, "channel", "", "Channel name from the answer.")
-	f.StringVar(&comment, "comment", "", "Optional note explaining the vote.")
+	f.StringVar(&comment, "comment", "", "Optional note explaining a vote on a channel.")
 	f.BoolVar(&helpful, "helpful", false, "The result answered the question.")
 	f.BoolVar(&notHelpful, "not-helpful", false, "The result was wrong for the question.")
 	return cmd
 }
 
-// newFeedbackListCmd builds the list subcommand.
+// newFeedbackListCmd builds the list subcommand. It lists votes by question and
+// takes no person filter, so it never gathers the votes on one person.
 func newFeedbackListCmd(opts *options) *cobra.Command {
 	var filter feedback.Filter
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "Show recorded votes as JSON",
+		Short: "Show recorded votes by question",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			store, err := opts.loadFeedback()
 			if err != nil {
@@ -103,7 +108,9 @@ func newFeedbackListCmd(opts *options) *cobra.Command {
 			})
 		},
 	}
-	addFeedbackFilterFlags(cmd, &filter)
+	f := cmd.Flags()
+	f.StringVar(&filter.Query, "query", "", "Match votes for this exact question.")
+	f.StringVar(&filter.Channel, "channel", "", "Match votes on this channel name.")
 	return cmd
 }
 
@@ -132,17 +139,12 @@ func newFeedbackClearCmd(opts *options) *cobra.Command {
 			return nil
 		},
 	}
-	addFeedbackFilterFlags(cmd, &filter)
-	cmd.Flags().BoolVar(&all, "all", false, "Clear every recorded vote.")
-	return cmd
-}
-
-// addFeedbackFilterFlags registers the shared vote filter flags.
-func addFeedbackFilterFlags(cmd *cobra.Command, filter *feedback.Filter) {
 	f := cmd.Flags()
 	f.StringVar(&filter.Query, "query", "", "Match votes for this exact question.")
 	f.StringVar(&filter.Person, "person", "", "Match votes on this person identifier.")
 	f.StringVar(&filter.Channel, "channel", "", "Match votes on this channel name.")
+	f.BoolVar(&all, "all", false, "Clear every recorded vote.")
+	return cmd
 }
 
 // applyFeedback loads stored votes onto the engine's ranking, warning instead

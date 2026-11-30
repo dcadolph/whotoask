@@ -14,7 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/feedback"
+	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/llm"
 	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/policy"
@@ -122,8 +126,8 @@ func TestFeedbackAPI(t *testing.T) {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 	if got.Query != "billing retries" || got.Person != "jane@x.com" ||
-		got.Vote != feedback.Helpful || got.Comment != "she owns it" {
-		t.Errorf("recorded entry = %+v", got)
+		got.Vote != feedback.Helpful || got.Comment != "" {
+		t.Errorf("recorded entry = %+v, want the vote without its note", got)
 	}
 
 	rec = httptest.NewRecorder()
@@ -137,6 +141,47 @@ func TestFeedbackAPI(t *testing.T) {
 		strings.NewReader(`{"query":"","vote":"helpful"}`)))
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("invalid entry status = %d, want 400", rec.Code)
+	}
+}
+
+// TestFeedbackAPIKeepsNotesOnChannelsOnly verifies a note typed with a vote is
+// kept on a channel vote and dropped from a vote that names a person.
+func TestFeedbackAPIKeepsNotesOnChannelsOnly(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Body        string
+		WantComment string
+	}{{ // Test 0: A person vote keeps the vote and loses the note.
+		Body:        `{"query":"billing","person":"jane@x.com","vote":"helpful","comment":"she owns it"}`,
+		WantComment: "",
+	}, { // Test 1: A channel vote keeps its note.
+		Body:        `{"query":"billing","channel":"payments","vote":"not-helpful","comment":"bot answers now"}`,
+		WantComment: "bot answers now",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			var got feedback.Entry
+			ask := func(_ context.Context, _, _, _ string, _ int) (resolve.Answer, error) {
+				return resolve.Answer{}, nil
+			}
+			h, err := Handler(Config{
+				Ask:      ask,
+				Feedback: func(e feedback.Entry) error { got = e; return nil },
+				Version:  "test",
+			})
+			if err != nil {
+				t.Fatalf("Handler: %v", err)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/feedback", strings.NewReader(test.Body)))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			if diff := cmp.Diff(test.WantComment, got.Comment); diff != "" {
+				t.Errorf("comment mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -431,6 +476,70 @@ func TestDirectoryAPI(t *testing.T) {
 	testHandler(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/directory", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("unconfigured status = %d, want 404", rec.Code)
+	}
+}
+
+// TestDirectoryAPIPeopleCarryNoTopics verifies the page's directory names each
+// person by title, team, and org, and no people row says what the person is on
+// record for, while the topics list keeps its subjects.
+func TestDirectoryAPIPeopleCarryNoTopics(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Build([]connector.Record{{
+		Kind: connector.KindPerson, Email: "zoe@x.com", Name: "Zoe Lang",
+		Title: "Engineer", Team: "Billing", Org: "Payments",
+		Topics: []string{"billing", "retries"}, Source: "t",
+	}, {
+		Kind: connector.KindPerson, Email: "al@x.com", Name: "Al Ono",
+		Topics: []string{"billing"}, Source: "t",
+	}})
+	dir := resolve.BuildDirectory(ix)
+	ask := func(_ context.Context, _, _, _ string, _ int) (resolve.Answer, error) {
+		return resolve.Answer{}, nil
+	}
+	h, err := Handler(Config{Ask: ask, Version: "test", Directory: &dir})
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/directory", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var got struct {
+		People []map[string]any `json:"people"`
+		Topics []map[string]any `json:"topics"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	tests := []struct {
+		Index    int
+		WantName string
+		WantOrg  any
+	}{{ // Test 0: People come by name, Al first.
+		Index: 0, WantName: "Al Ono", WantOrg: nil,
+	}, { // Test 1: Zoe's row carries her org.
+		Index: 1, WantName: "Zoe Lang", WantOrg: "Payments",
+	}}
+	if len(got.People) != len(tests) || len(got.Topics) == 0 {
+		t.Fatalf("directory = %d people and %d topics, want %d and some", len(got.People),
+			len(got.Topics), len(tests))
+	}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			row := got.People[test.Index]
+			if diff := cmp.Diff(test.WantName, row["name"]); diff != "" {
+				t.Errorf("name mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(test.WantOrg, row["org"]); diff != "" {
+				t.Errorf("org mismatch (-want +got):\n%s", diff)
+			}
+			if _, ok := row["topics"]; ok {
+				t.Errorf("people row carries topics: %v", row)
+			}
+		})
 	}
 }
 
@@ -1494,7 +1603,10 @@ func TestListsScanBeforeTheyRead(t *testing.T) {
 
 	// Test 1: The roster row keeps one copy control, not one per field.
 	i := strings.Index(js, "function dirPersonRow")
-	row := js[i:min(i+1400, len(js))]
+	row := js[i:]
+	if end := strings.Index(row, "\nfunction "); end >= 0 {
+		row = row[:end]
+	}
 	if n := strings.Count(row, "copyButton("); n != 1 {
 		t.Errorf("roster row has %d copy buttons, want exactly 1", n)
 	}

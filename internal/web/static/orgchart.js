@@ -1,5 +1,5 @@
 // whotoask org chart: an interactive, filterable, navigable view of the reporting
-// graph. Reads /api/directory (people with managerId, team, topics). No external
+// graph. Reads /api/directory (people with managerId, team, org). No external
 // libraries: the page CSP is default-src 'self'.
 (function () {
 	"use strict";
@@ -17,7 +17,6 @@
 		detail: document.getElementById("oc-detail"),
 		search: document.getElementById("oc-search"),
 		team: document.getElementById("oc-team"),
-		topic: document.getElementById("oc-topic"),
 		zoomLabel: document.getElementById("oc-zoomlevel"),
 		crumbs: document.getElementById("oc-crumbs"),
 		contact: document.getElementById("oc-contact"),
@@ -78,7 +77,7 @@
 			byId.set(p.id, p);
 			nodes.set(p.id, {
 				id: p.id, kind: "person", name: p.name || p.id, title: p.title || "",
-				team: p.team || "", org: p.org || "", email: p.email || "", topics: p.topics || [],
+				team: p.team || "", org: p.org || "", email: p.email || "",
 				alone: p.alone || [], quiet: p.quiet || [], childIds: [],
 			});
 		});
@@ -99,7 +98,7 @@
 			people.forEach(function (p) {
 				if (!p.team) { roots.push(p.id); return; }
 				var tid = "team::" + p.team;
-				if (!seen[tid]) { seen[tid] = 1; nodes.set(tid, { id: tid, kind: "team", name: p.team, title: "", team: "", topics: [], childIds: [] }); roots.push(tid); }
+				if (!seen[tid]) { seen[tid] = 1; nodes.set(tid, { id: tid, kind: "team", name: p.team, title: "", team: "", childIds: [] }); roots.push(tid); }
 				nodes.get(tid).childIds.push(p.id);
 			});
 		}
@@ -335,25 +334,24 @@
 
 	// --- filters ---
 	// nodeMatches reports whether a node matches the free-text query. People match
-	// on name, email, title, team, and topics so a search finds a person by any of
-	// them, not just their name; team nodes match on their name.
+	// on name, email, title, and team so a search finds a person by any of
+	// them, not just their name. Team nodes match on their name.
 	function nodeMatches(n, q) {
 		if (!q) return true;
 		var t = n.name;
-		if (n.kind === "person") t += " " + (n.email || "") + " " + (n.title || "") + " " + (n.team || "") + " " + (n.topics || []).join(" ");
+		if (n.kind === "person") t += " " + (n.email || "") + " " + (n.title || "") + " " + (n.team || "");
 		return t.toLowerCase().indexOf(q) >= 0;
 	}
 	function applyFilters() {
-		var q = el.search.value.trim().toLowerCase(), team = el.team.value, topic = el.topic.value;
+		var q = el.search.value.trim().toLowerCase(), team = el.team.value;
 		var risk = el.risk && el.risk.getAttribute("aria-pressed") === "true";
-		var any = q || team || topic || risk;
+		var any = q || team || risk;
 		if (q) nodes.forEach(function (n, id) {
 			if (n.kind === "person" && nodeMatches(n, q))
 				for (var p = parentOf(id); p != null; p = parentOf(p)) collapsed.delete(p);
 		});
 		var passes = function (n) {
 			return nodeMatches(n, q) && (!team || n.team === team)
-				&& (!topic || (n.topics || []).indexOf(topic) >= 0)
 				// A team node has no knowledge of its own, so it stays visible
 				// and its people are what the risk filter narrows.
 				&& (!risk || n.kind !== "person" || (n.alone || []).length > 0);
@@ -399,7 +397,6 @@
 	}
 	function populateFilters(dir) {
 		(dir.teams || []).forEach(function (t) { addOption(el.team, t.name, t.name + " · " + (t.group ? "CODEOWNERS group" : t.people)); });
-		(dir.topics || []).slice(0, 200).forEach(function (t) { addOption(el.topic, t.name, t.name + " · " + t.people); });
 	}
 	function addOption(sel, val, label) { var o = document.createElement("option"); o.value = val; o.textContent = label; sel.appendChild(o); }
 
@@ -441,7 +438,7 @@
 		updateCrumbs(id);
 	}
 	function renderDetail(id) {
-		var n = nodes.get(id), mgr = parentOf(id), reports = n.childIds || [], topics = n.topics || [];
+		var n = nodes.get(id), mgr = parentOf(id), reports = n.childIds || [];
 		var h = '<button class="d-close" aria-label="Close">✕</button>';
 		h += '<div class="d-hero"><div class="oc-av d-av" data-av="' + esc(id) + '"></div>' +
 			'<div class="d-hero-txt"><h2>' + esc(n.name) + '</h2><p class="d-ti">' + esc(n.title || "") + '</p>' +
@@ -466,8 +463,6 @@
 			n.alone.map(function (t) { return '<span class="d-chip d-chip-alone">' + esc(t) + '</span>'; }).join("") + '</div></div>';
 		if ((n.quiet || []).length) h += '<div class="d-sec d-risk"><div class="d-lab">On record for, with no recent activity on record</div><div class="d-chips">' +
 			n.quiet.map(function (t) { return '<span class="d-chip d-chip-quiet">' + esc(t) + '</span>'; }).join("") + '</div></div>';
-		if (topics.length) h += '<div class="d-sec"><div class="d-lab">Works on</div><div class="d-chips">' +
-			topics.map(function (t) { return '<span class="d-chip">' + esc(t) + '</span>'; }).join("") + '</div></div>';
 		el.detail.innerHTML = h;
 		// The whole seat as one block of text, for a ticket or a handover note.
 		el.detail.querySelector(".d-hero-txt h2").appendChild(copyButton(function () {
@@ -480,7 +475,6 @@
 			if (reports.length) lines.push("Direct reports: " + reports.length);
 			if ((n.alone || []).length) lines.push("Only person on record for: " + n.alone.join(", "));
 			if ((n.quiet || []).length) lines.push("No recent activity on record: " + n.quiet.join(", "));
-			if (topics.length) lines.push("Works on: " + topics.join(", "));
 			return lines.join("\n");
 		}, "copy"));
 		paintAvatars(el.detail);
@@ -610,8 +604,7 @@
 				mgr ? ((nodes.get(mgr) || {}).name || "") : "",
 				(n.childIds || []).length,
 				(n.alone || []).join("; "),
-				(n.quiet || []).join("; "),
-				(n.topics || []).join("; ")
+				(n.quiet || []).join("; ")
 			]]);
 		});
 		if (!rows.length) { toast("Nothing on screen to export"); return; }
@@ -619,7 +612,7 @@
 		rows.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
 		downloadCSV("whotoask-org-chart.csv", [
 			"Name", "Title", "Team", "Org", "Email", "Reports to", "Direct reports",
-			"Only person on record for", "No recent activity on record", "Works on"
+			"Only person on record for", "No recent activity on record"
 		], rows.map(function (r) { return r[2]; }));
 		toast("Exported " + rows.length + (rows.length === 1 ? " seat" : " seats"));
 	}
@@ -658,7 +651,6 @@
 			if (!stepSearch()) toast("No one matches \u201c" + q + "\u201d");
 		});
 		el.team.addEventListener("change", applyFilters);
-		el.topic.addEventListener("change", applyFilters);
 		byId("oc-fit", function (b) { b.onclick = fit; });
 		byId("oc-zoomin", function (b) { b.onclick = function () { zoomButton(1.2); }; });
 		byId("oc-zoomout", function (b) { b.onclick = function () { zoomButton(1 / 1.2); }; });

@@ -209,9 +209,9 @@ func registerMCPPerson(srv *mcp.Server, eng *engine.Engine) {
 func registerMCPDirectory(srv *mcp.Server, dir *resolve.Directory) {
 	srv.AddTool(mcp.Tool{
 		Name: "whotoask_directory",
-		Description: "Browse everything indexed: people with teams and topics, channels with " +
-			"member counts, teams with sizes, or topics with how many people are on record " +
-			"for each." + mcpNotFor,
+		Description: "Browse everything indexed: people by name with title, team, and org, " +
+			"channels with member counts, teams with sizes, or topics with how many people " +
+			"are on record for each." + mcpNotFor,
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"properties": {

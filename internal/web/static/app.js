@@ -287,8 +287,11 @@ function chips(parent, items) {
   parent.appendChild(wrap);
 }
 
+// voteButtons draws the helpful and wrong buttons for one result. Only a vote
+// on a channel takes a note, since a note on a person's vote is a note on them.
 function voteButtons(query, target) {
   const wrap = el("div", "votes");
+  const noted = !target.person;
   const note = document.createElement("input");
   note.className = "vote-note";
   note.type = "text";
@@ -301,7 +304,7 @@ function voteButtons(query, target) {
         const res = await fetch("/api/feedback", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query, vote, comment: note.value.trim(), ...target }),
+          body: JSON.stringify({ query, vote, comment: noted ? note.value.trim() : "", ...target }),
         });
         wrap.replaceChildren(el("span", "voted", res.ok ? "thanks" : "failed"));
       } catch (err) {
@@ -310,7 +313,7 @@ function voteButtons(query, target) {
     });
     wrap.appendChild(button);
   }
-  wrap.appendChild(note);
+  if (noted) wrap.appendChild(note);
   return wrap;
 }
 
@@ -863,7 +866,6 @@ async function renderDirectory(view) {
 const DIR_SORTS = {
   people: [
     ["name", "Name", (a, b) => cmpText(a.name, b.name)],
-    ["subjects", "Most subjects", (a, b) => (b.topics || []).length - (a.topics || []).length],
     ["team", "Team", (a, b) => cmpText(a.team, b.team) || cmpText(a.name, b.name)],
   ],
   topics: [
@@ -891,7 +893,6 @@ const DIR_COLUMNS = {
     ["Title", (r) => r.title],
     ["Team", (r) => r.team],
     ["Org", (r) => r.org],
-    ["On record for", (r) => (r.topics || []).join("; ")],
   ],
   topics: [
     ["Subject", (r) => r.name],
@@ -978,8 +979,8 @@ function directoryRow(view, r) {
 
 // dirPersonRow is one person in the roster. A directory is read by scanning
 // hundreds of rows, not by studying one, so this is a dense row rather than a
-// card: face, who they are, what they are on record for, and a copy that stays
-// out of the way until the row is under the pointer.
+// card: face, name, title, team, and org, and a copy that stays out of the way
+// until the row is under the pointer.
 function dirPersonRow(p) {
   const card = el("div", "card person-card dir-row");
   const head = el("div", "person-head");
@@ -1005,11 +1006,9 @@ function dirPersonRow(p) {
     p.name || p.id,
     [p.title, p.team, p.org].filter(Boolean).join(" · "),
     p.email || "",
-    (p.topics || []).length ? "On record for: " + (p.topics || []).join(", ") : "",
   ].filter(Boolean).join("\n"), "copy"));
   head.appendChild(contact);
   card.appendChild(head);
-  chips(card, p.topics);
   return card;
 }
 

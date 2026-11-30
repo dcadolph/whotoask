@@ -43,8 +43,6 @@ type DirectoryPerson struct {
 	Org string `json:"org,omitempty"`
 	// Deactivated marks a person whose every known account is deactivated.
 	Deactivated bool `json:"deactivated,omitempty"`
-	// Topics are the person's strongest expertise areas, strongest first.
-	Topics []string `json:"topics,omitempty"`
 	// Alone are the subjects this person is the only holder of. Those leave the
 	// organization the day they do, which is the finding a reporting chart
 	// cannot show and the reason to draw one at all.
@@ -112,6 +110,9 @@ func BuildDirectory(ix *index.Index) Directory {
 	// team is about instead of only how many are in it.
 	teamWeight := make(map[model.ID]map[model.ID]float64)
 	var squads []DirectoryTeam
+	// held keeps each person's strongest subjects for the alone and quiet
+	// readings below. A people row carries no subjects of its own.
+	held := make(map[model.ID][]string)
 	// People run in ID order: a team's topic weights sum one share per member,
 	// and in map order those sums differ in their last digits between runs.
 	for _, id := range slices.Sorted(maps.Keys(g.People)) {
@@ -135,9 +136,9 @@ func BuildDirectory(ix *index.Index) Directory {
 			Email:       p.Email,
 			Title:       p.Title,
 			Deactivated: p.Deactivated(),
-			Topics:      salientTopics(ix, p.Topics, 6),
 			ManagerID:   string(p.ManagerID),
 		}
+		held[p.ID] = salientTopics(ix, p.Topics, 6)
 		if row.Name == "" {
 			row.Name = row.ID
 		}
@@ -178,7 +179,7 @@ func BuildDirectory(ix *index.Index) Directory {
 		if p == nil {
 			continue
 		}
-		for _, name := range d.People[i].Topics {
+		for _, name := range held[p.ID] {
 			tid := model.ID(name)
 			// The same reading as risk's sole holder: a closed account is not
 			// cover, and when every holder is closed a lone one still holds it.

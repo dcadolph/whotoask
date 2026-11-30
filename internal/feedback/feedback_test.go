@@ -137,10 +137,10 @@ func TestListAndClear(t *testing.T) {
 	}
 	when := time.Date(2026, 7, 5, 12, 0, 0, 0, time.UTC)
 	entries := []Entry{
-		{Query: "billing retries", Person: "alice@corp.com", Vote: Helpful,
-			Comment: "she fixed it last week", Time: when},
+		{Query: "billing retries", Person: "alice@corp.com", Vote: Helpful, Time: when},
 		{Query: "billing retries", Person: "bob@corp.com", Vote: NotHelpful, Time: when},
-		{Query: "kafka", Channel: "data-platform", Vote: Helpful, Time: when},
+		{Query: "kafka", Channel: "data-platform", Vote: Helpful,
+			Comment: "the bot answers there now", Time: when},
 	}
 	for _, e := range entries {
 		if err := s.Add(e); err != nil {
@@ -151,8 +151,11 @@ func TestListAndClear(t *testing.T) {
 	if got := s.List(Filter{Query: "Billing Retries"}); len(got) != 2 {
 		t.Errorf("list by query = %d entries, want 2", len(got))
 	}
-	if got := s.List(Filter{Person: "alice@corp.com"}); len(got) != 1 || got[0].Comment == "" {
-		t.Errorf("list by person = %+v, want alice's commented vote", got)
+	if got := s.List(Filter{Person: "alice@corp.com"}); len(got) != 1 || got[0].Person != "alice@corp.com" {
+		t.Errorf("list by person = %+v, want alice's vote", got)
+	}
+	if got := s.List(Filter{Channel: "data-platform"}); len(got) != 1 || got[0].Comment == "" {
+		t.Errorf("list by channel = %+v, want the commented channel vote", got)
 	}
 
 	removed, err := s.Clear(Filter{Person: "alice@corp.com"})
@@ -272,5 +275,141 @@ func TestStoreRewrite(t *testing.T) {
 	}
 	if got := back.All(); len(got) != 1 || got[0].Query != "q" {
 		t.Errorf("votes after the round trip = %+v, want the one vote", got)
+	}
+}
+
+// TestAddRefusesNoteOnPerson verifies a note goes only with a channel vote: a
+// note on a person's vote is refused and nothing is written.
+func TestAddRefusesNoteOnPerson(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		In        Entry
+		Want      error
+		WantSaved bool
+	}{{ // Test 0: A note on a person is refused and the file is not created.
+		In:   Entry{Query: "billing", Person: "alice@corp.com", Vote: Helpful, Comment: "she owns it"},
+		Want: ErrPersonComment,
+	}, { // Test 1: A person vote with no note is kept.
+		In:        Entry{Query: "billing", Person: "alice@corp.com", Vote: Helpful},
+		WantSaved: true,
+	}, { // Test 2: A note on a channel is kept.
+		In:        Entry{Query: "billing", Channel: "payments", Vote: NotHelpful, Comment: "bot answers now"},
+		WantSaved: true,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "feedback.json")
+			s, err := Load(path, nil)
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if err := s.Add(test.In); !errors.Is(err, test.Want) {
+				t.Fatalf("add error = %v, want %v", err, test.Want)
+			}
+			_, statErr := os.Stat(path)
+			if diff := cmp.Diff(test.WantSaved, statErr == nil); diff != "" {
+				t.Errorf("file written mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestListOrdersByQuestion verifies the list runs by question, whatever order
+// the votes were cast in, and oldest first within one question.
+func TestListOrdersByQuestion(t *testing.T) {
+	t.Parallel()
+	s, err := Load(filepath.Join(t.TempDir(), "feedback.json"), nil)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	base := time.Date(2026, 7, 5, 12, 0, 0, 0, time.UTC)
+	cast := []Entry{
+		{Query: "kafka", Channel: "data", Vote: Helpful, Time: base},
+		{Query: "Billing", Person: "bo@corp.com", Vote: Helpful, Time: base.Add(time.Minute)},
+		{Query: "audit", Person: "al@corp.com", Vote: NotHelpful, Time: base.Add(2 * time.Minute)},
+		{Query: "billing", Channel: "pay", Vote: Helpful, Time: base.Add(3 * time.Minute)},
+	}
+	for _, e := range cast {
+		if err := s.Add(e); err != nil {
+			t.Fatalf("add: %v", err)
+		}
+	}
+	tests := []struct {
+		In        Filter
+		WantOrder []string
+	}{{ // Test 0: Every vote, by question, oldest first within billing.
+		In:        Filter{},
+		WantOrder: []string{"audit al@corp.com", "Billing bo@corp.com", "billing #pay", "kafka #data"},
+	}, { // Test 1: A channel filter keeps the order.
+		In:        Filter{Channel: "pay"},
+		WantOrder: []string{"billing #pay"},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for _, e := range s.List(test.In) {
+				target := e.Person
+				if e.Channel != "" {
+					target = "#" + e.Channel
+				}
+				got = append(got, e.Query+" "+target)
+			}
+			if diff := cmp.Diff(test.WantOrder, got); diff != "" {
+				t.Errorf("order mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestLoadClearsNotesOnPeople verifies a file written before notes on people
+// were refused loads with every such note gone, on disk as well as in memory,
+// and keeps the vote itself and every note on a channel.
+func TestLoadClearsNotesOnPeople(t *testing.T) {
+	t.Parallel()
+	when := time.Date(2026, 7, 5, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		In          []Entry
+		WantEntries []Entry
+	}{{ // Test 0: The note on a person goes, the note on a channel stays.
+		In: []Entry{
+			{Query: "billing", Person: "alice@corp.com", Vote: Helpful, Comment: "she owns it", Time: when},
+			{Query: "billing", Channel: "pay", Vote: NotHelpful, Comment: "bot answers now", Time: when},
+		},
+		WantEntries: []Entry{
+			{Query: "billing", Person: "alice@corp.com", Vote: Helpful, Time: when},
+			{Query: "billing", Channel: "pay", Vote: NotHelpful, Comment: "bot answers now", Time: when},
+		},
+	}, { // Test 1: A file with no note on a person loads as it is.
+		In: []Entry{
+			{Query: "kafka", Person: "bo@corp.com", Vote: Helpful, Time: when},
+		},
+		WantEntries: []Entry{
+			{Query: "kafka", Person: "bo@corp.com", Vote: Helpful, Time: when},
+		},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "feedback.json")
+			if err := saveEntries(path, test.In, nil); err != nil {
+				t.Fatalf("write fixture: %v", err)
+			}
+			s, err := Load(path, nil)
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if diff := cmp.Diff(test.WantEntries, s.All()); diff != "" {
+				t.Errorf("loaded mismatch (-want +got):\n%s", diff)
+			}
+			onDisk, err := readEntries(path, nil)
+			if err != nil {
+				t.Fatalf("read back: %v", err)
+			}
+			if diff := cmp.Diff(test.WantEntries, onDisk); diff != "" {
+				t.Errorf("on disk mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

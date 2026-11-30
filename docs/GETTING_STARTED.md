@@ -672,9 +672,9 @@ non-zero. To prove the seal came from your install, publish the output of
 - `whotoask status` shows the counts, per-source sizes, build time, whether
   embeddings and encryption are set.
 - `whotoask index ... --embed` adds embeddings for semantic and llm retrieval.
-- `WhoToAsk feedback record QUESTION (--person ID | --channel NAME)
-  (--helpful | --not-helpful) [--comment TEXT]` records a vote; `WhoToAsk feedback list`
-  and `whotoask feedback clear` review and undo votes.
+- `whotoask feedback record QUESTION (--person ID | --channel NAME)
+  (--helpful | --not-helpful)` records a vote, and `--comment TEXT` adds a note to a
+  channel vote. `whotoask feedback list` and `whotoask feedback clear` review and undo votes.
 - `whotoask serve [--addr HOST:PORT] [--mode keyword|semantic|llm]` runs the web UI.
 - `whotoask bot [--transport socket|events] [--mode keyword|semantic|llm] [--addr HOST:PORT]`
   runs the Slack bot.

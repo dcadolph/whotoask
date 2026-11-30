@@ -1,7 +1,10 @@
 package resolve
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,7 +38,7 @@ func TestBuildDirectory(t *testing.T) {
 	if len(d.People) != 2 || d.People[0].Name != "Al Ono" || d.People[1].Name != "Zoe Lang" {
 		t.Errorf("people = %+v, want Al then Zoe by name", d.People)
 	}
-	if d.People[1].Team != "Billing" || d.People[1].Org != "Payments" || len(d.People[1].Topics) != 2 {
+	if d.People[1].Team != "Billing" || d.People[1].Org != "Payments" || d.People[1].Title != "Engineer" {
 		t.Errorf("zoe row = %+v", d.People[1])
 	}
 	if len(d.Channels) != 1 || d.Channels[0].Name != "pay-help" || d.Channels[0].Members != 1 {
@@ -54,6 +57,56 @@ func TestBuildDirectory(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, d.Topics); diff != "" {
 		t.Errorf("topics mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestDirectoryPeopleRowsHoldNoSubjects checks a people row says who someone is
+// and nothing about what they are on record for: its JSON holds exactly the
+// keys below, so a subject list beside a name cannot come back unnoticed.
+func TestDirectoryPeopleRowsHoldNoSubjects(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Build([]connector.Record{{
+		Kind: connector.KindPerson, Email: "zoe@x.com", Name: "Zoe Lang",
+		Title: "Engineer", Team: "Billing", Org: "Payments",
+		Topics: []string{"billing", "retries"}, Source: "t",
+	}, {
+		Kind: connector.KindPerson, Email: "al@x.com", Name: "Al Ono",
+		Topics: []string{"billing"}, Source: "t",
+	}})
+	rows := make(map[string]DirectoryPerson)
+	for _, p := range BuildDirectory(ix).People {
+		rows[p.ID] = p
+	}
+	tests := []struct {
+		ID       string
+		WantKeys []string
+	}{{ // Test 0: A full row names the person, their title, team, and org.
+		ID:       "zoe@x.com",
+		WantKeys: []string{"alone", "email", "id", "name", "org", "team", "title"},
+	}, { // Test 1: A bare row holds only who the person is.
+		ID:       "al@x.com",
+		WantKeys: []string{"email", "id", "name"},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			row, ok := rows[test.ID]
+			if !ok {
+				t.Fatalf("no people row for %s", test.ID)
+			}
+			raw, err := json.Marshal(row)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if diff := cmp.Diff(test.WantKeys, slices.Sorted(maps.Keys(got))); diff != "" {
+				t.Errorf("people row keys mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 

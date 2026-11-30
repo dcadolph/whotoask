@@ -19,8 +19,9 @@ func newDirectoryCmd(opts *options) *cobra.Command {
 		Use:   "directory [people|channels|teams|topics]",
 		Short: "List what is indexed",
 		Long: `Print the inventory of everything indexed: people, channels, teams, and
-topics. With no argument it prints all four. Use it to see the terms your team's
-data actually contains when a question comes back empty.
+topics. With no argument it prints all four. People are listed by name with
+their title, team, and org. Use it to see the terms your team's data actually
+contains when a question comes back empty.
 
 Examples:
   whotoask directory

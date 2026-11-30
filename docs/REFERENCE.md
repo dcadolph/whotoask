@@ -278,15 +278,21 @@ gates the server, not one person's history.
 
 ## whotoask near
 
-    whotoask near PERSON [--limit N]
+    whotoask near [--limit N]
 
-List the people who work nearest PERSON, nearest first, by shared team and
-channel membership and shared topics. Co-membership is normalized by group size,
-so a small tight team counts for far more than a broad channel; groups that span
-most of the org are ignored as administrative; and permission tiers of one group
-(store-admin, store-write) fold together. A deactivated person is marked and
-listed after everyone who can still be reached, as `ask` lists them. PERSON is
-an email, an id, or an exact name.
+List the people who work nearest your own record, nearest first, by shared team
+and channel membership and shared topics. Your own record is the one under My
+record: the person your GitHub, Jira, or Confluence sign-in names when you
+index, or the one you picked in the Mac app. Co-membership is normalized by
+group size, so a small tight team counts for far more than a broad channel.
+Groups that span most of the org are ignored as administrative, and permission
+tiers of one group (store-admin, store-write) fold together. A deactivated
+person is marked and listed after everyone who can still be reached, as `ask`
+lists them.
+
+`near` takes no name and never maps the people around someone else. Given one,
+it refuses. With no record tied to you it says how one gets tied, and when two
+sign-ins name different people it names the sources.
 
 ## whotoask search
 
@@ -630,20 +636,27 @@ exactly what you name.
 
 Records, reviews, and clears votes on answers.
 
-    whotoask feedback record QUESTION (--person ID | --channel NAME) \
-      (--helpful | --not-helpful) [--comment TEXT]
-    whotoask feedback list [--query Q | --person ID | --channel NAME]
+    whotoask feedback record QUESTION --person ID (--helpful | --not-helpful)
+    whotoask feedback record QUESTION --channel NAME (--helpful | --not-helpful) \
+      [--comment TEXT]
+    whotoask feedback list [--query Q | --channel NAME]
     whotoask feedback clear (--query Q | --person ID | --channel NAME | --all)
 
-| Flag            | Applies to    | What it does                              |
-| --------------- | ------------- | ----------------------------------------- |
-| `--person`      | all           | Person identifier from the answer.        |
-| `--channel`     | all           | Channel name from the answer.             |
-| `--query`       | list, clear   | Match votes for this exact question.      |
-| `--helpful`     | record        | The result answered the question.         |
-| `--not-helpful` | record        | The result was wrong for the question.    |
-| `--comment`     | record        | Optional note explaining the vote.        |
-| `--all`         | clear         | Clear every recorded vote.                |
+| Flag            | Applies to     | What it does                                    |
+| --------------- | -------------- | ----------------------------------------------- |
+| `--person`      | record, clear  | Person identifier from the answer.              |
+| `--channel`     | all            | Channel name from the answer.                   |
+| `--query`       | list, clear    | Match votes for this exact question.            |
+| `--helpful`     | record         | The result answered the question.               |
+| `--not-helpful` | record         | The result was wrong for the question.          |
+| `--comment`     | record         | Optional note explaining a vote on a channel.   |
+| `--all`         | clear          | Clear every recorded vote.                      |
+
+`list` shows votes ordered by question, oldest first within one, and takes no
+person filter. A vote on a person takes no `--comment`, since a note beside a
+name is a note on that person, so `record` refuses the pair and the web UI
+offers a note only on a channel vote. A note stored on a person vote by an
+earlier version is cleared the next time the votes are loaded.
 
 By default each net vote multiplies the result's score by 1.25 for that
 question and its close variants, clamped at three votes either way. Tune it
@@ -754,10 +767,13 @@ term from the question.
 
 ## whotoask directory
 
-    whotoask directory
+    whotoask directory [people|channels|teams|topics]
 
-List everyone in the index with their team and topics, a read-only inventory of
-what has been indexed. It answers "who is in here?" without running a query.
+List what has been indexed, a read-only inventory. It answers "who is in here?"
+without running a query. People are listed by name with their title, team, and
+org, and a people row says nothing about what the person is on record for. The
+topics section lists each subject with how many people are on record for it.
+The web UI's directory and the MCP tool `whotoask_directory` serve the same rows.
 
 ## whotoask status
 

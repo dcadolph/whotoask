@@ -52,7 +52,7 @@ func goldenCases() []goldenCase {
 	}
 	directory := resolve.Directory{
 		People: []resolve.DirectoryPerson{
-			{Name: "Kim Doe", Title: "Staff Engineer", Team: "Payments"},
+			{Name: "Kim Doe", Title: "Staff Engineer", Team: "Payments", Org: "Finance"},
 			{Name: "Lee Roe", Team: "Payments"},
 		},
 		Channels: []resolve.DirectoryChannel{
@@ -200,8 +200,8 @@ func goldenCases() []goldenCase {
 		}},
 		{"feedback", func(w io.Writer, s Style) {
 			RenderFeedback(w, []feedback.Entry{
-				{Query: "who owns billing", Person: "Kim Doe", Vote: feedback.Helpful, Comment: "spot on"},
-				{Query: "kafka", Channel: "ops", Vote: -1},
+				{Query: "kafka", Channel: "ops", Vote: -1, Comment: "bot answers there now"},
+				{Query: "who owns billing", Person: "Kim Doe", Vote: feedback.Helpful},
 			}, s)
 		}},
 		{"feedback_empty", func(w io.Writer, s Style) { RenderFeedback(w, nil, s) }},

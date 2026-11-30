@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,7 +35,8 @@ type Entry struct {
 	Channel string `json:"channel,omitempty"`
 	// Vote is Helpful or NotHelpful.
 	Vote int `json:"vote"`
-	// Comment is an optional note explaining the vote.
+	// Comment is an optional note explaining a vote on a channel. A vote on a
+	// person never carries one.
 	Comment string `json:"comment,omitempty"`
 	// Time is when the vote was cast.
 	Time time.Time `json:"time"`
@@ -62,20 +64,48 @@ type Store struct {
 	codec vault.Codec
 }
 
-// Load reads a store from path. A missing file yields an empty store.
+// Load reads a store from path. A missing file yields an empty store. A note
+// stored on a vote that names a person is cleared and the file written back, so
+// no note on a person outlives the load.
 func Load(path string, codec vault.Codec) (*Store, error) {
 	entries, err := readEntries(path, codec)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{path: path, entries: entries, codec: codec}, nil
+	s := &Store{path: path, entries: entries, codec: codec}
+	if !slices.ContainsFunc(entries, personNoted) {
+		return s, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = s.mutate(func(cur []Entry) []Entry {
+		for i := range cur {
+			if personNoted(cur[i]) {
+				cur[i].Comment = ""
+			}
+		}
+		return cur
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// personNoted reports whether e is a vote on a person that carries a note.
+func personNoted(e Entry) bool {
+	return e.Person != "" && e.Comment != ""
 }
 
 // Add records a vote and persists it, merging with any votes another process
-// wrote since this store last read the file.
+// wrote since this store last read the file. A vote on a person with a note is
+// refused with ErrPersonComment.
 func (s *Store) Add(e Entry) error {
 	if !e.Valid() {
 		return fmt.Errorf("feedback: %w", ErrBadEntry)
+	}
+	if personNoted(e) {
+		return ErrPersonComment
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -116,7 +146,8 @@ func (f Filter) matches(e Entry) bool {
 	return true
 }
 
-// List returns the votes matching f, oldest first.
+// List returns the votes matching f, ordered by question, case-insensitively,
+// and oldest first within one question.
 func (s *Store) List(f Filter) []Entry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -126,6 +157,9 @@ func (s *Store) List(f Filter) []Entry {
 			out = append(out, e)
 		}
 	}
+	slices.SortStableFunc(out, func(a, b Entry) int {
+		return strings.Compare(strings.ToLower(a.Query), strings.ToLower(b.Query))
+	})
 	return out
 }
 
