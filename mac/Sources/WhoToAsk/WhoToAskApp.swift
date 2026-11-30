@@ -22,7 +22,7 @@ struct WhoToAskApp: App {
         }
         .menuBarExtraStyle(.window)
         Window("WhoToAsk", id: MainWindowID.main) {
-            MainWindowView()
+            MainWindowView(settings: app.settings)
         }
         .defaultSize(width: 1100, height: 720)
         .windowResizability(.contentMinSize)

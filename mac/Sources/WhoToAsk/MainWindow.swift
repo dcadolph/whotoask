@@ -76,10 +76,20 @@ extension Token {
 
 // MainWindowView is the main window: the sidebar, the list pane, and the page.
 struct MainWindowView: View {
+    // settings loads the people the list pane shows.
+    @ObservedObject var settings: SettingsModel
+    // person reads the person the page shows and what rests on them.
+    @StateObject private var person: SearchModel
     // open is the section the window shows.
     @State private var open: SidebarItem = .people
     // selected is the list pane row the page shows.
     @State private var selected = 0
+
+    // init reads people through the core settings holds.
+    init(settings: SettingsModel) {
+        self.settings = settings
+        _person = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
+    }
 
     // body lays out the three columns over the color the sidebar's glass takes its tone from.
     var body: some View {
@@ -87,18 +97,42 @@ struct MainWindowView: View {
             SidebarView(open: $open)
                 .navigationSplitViewColumnWidth(200)
         } content: {
-            ListPane(rows: WindowCheck.rows, selected: $selected)
+            ListPane(rows: people.map(\.name), selected: $selected)
                 .navigationSplitViewColumnWidth(216)
         } detail: {
-            CheckPage(title: WindowCheck.title)
-                .toolbar { WindowToolbar() }
+            Group {
+                if let detail = person.detail {
+                    PersonPage(person: detail, risk: person.risk, model: person)
+                } else {
+                    CheckPage(title: settings.peopleError ?? "People")
+                }
+            }
+            .toolbar { WindowToolbar() }
         }
         .navigationTitle(open.title)
         .containerBackground(Palette.behindSidebar.swiftUI, for: .window)
-        .frame(minWidth: 920, minHeight: 560)
+        .frame(minWidth: 920, minHeight: 666)
+        .task {
+            person.use(settings.core)
+            await settings.loadPeople()
+            Probe.note("people", "\(settings.people.count) loaded")
+            await show(selected)
+        }
+        .onChange(of: selected) { _, row in Task { await show(row) } }
         .background(CheckWindowReader())
         .onAppear { DockPresence.windowOpened() }
         .onDisappear { DockPresence.windowClosed() }
+    }
+
+    // people is everyone in the index, by name.
+    private var people: [ListedPerson] {
+        settings.people.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    // show reads the person on row into the page.
+    private func show(_ row: Int) async {
+        guard people.indices.contains(row) else { return }
+        await person.select(people[row].id)
     }
 }
 
@@ -285,7 +319,11 @@ enum DockPresence {
     static func windowOpened() {
         NSApp.setActivationPolicy(.regular)
         DispatchQueue.main.async {
-            NSApp.activate()
+            // A cooperative activate() is refused when the app in front has not yielded, and an
+            // accessory app launched from Finder or the owl has nothing in front yielding to it.
+            NSRunningApplication.current.activate(options: [.activateAllWindows])
+            NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(MainWindowID.main) == true }?
+                .makeKeyAndOrderFront(nil)
             Probe.note("B11 open", "policy \(NSApp.activationPolicy().rawValue), active \(NSApp.isActive), menus \(NSApp.mainMenu?.items.map(\.title) ?? [])")
         }
     }
