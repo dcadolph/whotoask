@@ -1,0 +1,325 @@
+import AppKit
+import SwiftUI
+import WhoToAskKit
+
+// MyRecordPage is the My record section of the main window, laid out by section 9.9 of the
+// window's design note: what the index says about the user on the left, their own past
+// conversations on the right, how the tie was made, and Remove Me in a bar pinned to the foot.
+struct MyRecordPage: View {
+    // model reads the user's own record, the person it names, and what rests on them.
+    @ObservedObject var model: SearchModel
+    // people is everyone in the index, for the pick sheet.
+    let people: [ListedPerson]
+    // core reads the user's own conversations.
+    let core: Core?
+    // conversations are the user's most recent conversations, newest first.
+    @State private var conversations: [Episode] = []
+    // picking shows the sheet that picks the user's record by hand.
+    @State private var picking = false
+    // removing asks the user to confirm Remove Me.
+    @State private var removing = false
+
+    // keyWidth is the key track. valueWidth is the value track. rightWidth is the right half.
+    static let keyWidth: CGFloat = 132
+    // valueWidth is the value track's width at the default size.
+    static let valueWidth: CGFloat = 276
+
+    // body shows the tied record, or the sentence for why none is tied.
+    var body: some View {
+        Group {
+            if let me = model.me, me.isTied, let person = model.detail, person.id == me.person {
+                tied(me, person)
+            } else {
+                untied
+            }
+        }
+        .background(Palette.page.swiftUI)
+        .task { await load() }
+        .sheet(isPresented: $picking) { PickSheet(people: people, model: model) { Task { await load() } } }
+    }
+
+    // tied lays out the record with the foot bar pinned under it.
+    private func tied(_ me: MyRecord, _ person: PersonDetail) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                title(person.name)
+                let role = [person.title, person.team].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+                if !role.isEmpty { second(role).padding(.top, 4) }
+                if let email = person.email, !email.isEmpty { second(email).textSelection(.enabled) }
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        head("What the index says about you")
+                        facts(person)
+                        head("How the tie was made").padding(.top, 16)
+                        Text(me.line)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.text.swiftUI)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 6)
+                    }
+                    .frame(width: Self.keyWidth + 12 + Self.valueWidth, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 0) {
+                        head("Your past conversations")
+                        if conversations.isEmpty {
+                            second("No conversations on record.").padding(.vertical, 6)
+                        }
+                        ForEach(conversations.indices, id: \.self) { conversationRow(conversations[$0]) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.top, 16)
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 900, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { footBar }
+    }
+
+    // facts is the key and value rows, each left out when the index has nothing for it.
+    private func facts(_ person: PersonDetail) -> some View {
+        let risk = model.risk
+        let rows: [(String, String)] = [
+            ("Manager", person.manager?.name ?? ""),
+            ("Team", person.team ?? ""),
+            ("On record for", (person.topics ?? []).joined(separator: ", ")),
+            ("Alone on record for", (risk?.sole ?? []).joined(separator: ", ")),
+            ("Lead on record for", (risk?.led ?? []).map(\.subject).joined(separator: ", ")),
+            ("Accounts tied", (person.identities ?? []).joined(separator: ", ")),
+            ("Your channels", model.ownChannels(person).map { "#\($0)" }.joined(separator: ", ")),
+        ].filter { !$0.1.isEmpty }
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(rows, id: \.0) { key, value in
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(key).foregroundStyle(Palette.secondText.swiftUI).frame(width: Self.keyWidth, alignment: .leading)
+                    Text(value).foregroundStyle(Palette.text.swiftUI)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.system(size: 13))
+                .padding(.vertical, 6)
+            }
+        }
+    }
+
+    // conversationRow is the place over the source and the day, with a link to open it.
+    private func conversationRow(_ episode: Episode) -> some View {
+        let source = SourceLabel.of(episode.source)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(episode.place ?? episode.kind)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.text.swiftUI)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let link = episode.permalink, let url = URL(string: link) {
+                    Button("Open in \(source)") { NSWorkspace.shared.open(url) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.link.swiftUI)
+                        .pointerStyle(.link)
+                        .frame(width: 110, alignment: .trailing)
+                }
+            }
+            Text("\(source). \(Self.day(episode.when)).")
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.secondText.swiftUI)
+        }
+        .padding(.vertical, 6)
+        .overlay(alignment: .bottom) { Palette.rowRule.swiftUI.frame(height: 1) }
+        .padding(.bottom, 1)
+    }
+
+    // footBar is the sentence about Remove Me and its button, pinned to the foot of the page.
+    private var footBar: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            Text("Remove Me takes you out of the index, your conversations, facts, and votes on this Mac, "
+                + "and keeps you out of every later index. It cannot be undone.")
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.secondText.swiftUI)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 564, alignment: .leading)
+            Spacer(minLength: 0)
+            Button("Remove Me from This Index…") { removing = true }
+                .buttonStyle(PlainFaceButton())
+                .help("Remove your record from this index. Asks first")
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 16)
+        .padding(.bottom, 24)
+        .frame(maxWidth: 900)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.page.swiftUI)
+        .overlay(alignment: .top) { Palette.rowRule.swiftUI.frame(height: 1) }
+        .confirmationDialog("Remove your record from this index?", isPresented: $removing) {
+            Button("Remove Me", role: .destructive) {
+                Task {
+                    await model.forgetMe()
+                    await load()
+                }
+            }
+        } message: {
+            Text("This cannot be undone. You stay out of every later index on this Mac.")
+        }
+    }
+
+    // untied is the page when no record is tied: the title, the kit's sentence, and the pick
+    // button when a pick is allowed.
+    private var untied: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            title("My record")
+            if let me = model.me {
+                Text(me.isTied ? "Reading your record…" : me.line)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.text.swiftUI)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+                if !me.isTied && me.canPick && (me.conflict ?? []).isEmpty {
+                    Button("Pick My Record…") { picking = true }
+                        .buttonStyle(PlainFaceButton())
+                        .padding(.top, 16)
+                }
+            } else {
+                second(model.message ?? "Reading your record…").padding(.top, 4)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 16)
+        .frame(maxWidth: 900, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // load reads the user's own record, the person it names, and their recent conversations.
+    private func load() async {
+        await model.loadMe()
+        guard let me = model.me, me.isTied else {
+            conversations = []
+            return
+        }
+        await model.showMe()
+        conversations = (try? await core?.recall(me.person, query: "", limit: 10).episodes) ?? []
+    }
+
+    // title is the serif page title.
+    private func title(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 26, weight: .bold, design: .serif))
+            .tracking(-0.3)
+            .lineHeight(.exact(points: 32))
+            .foregroundStyle(Palette.text.swiftUI)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // second is a line of 13-point second text.
+    private func second(_ text: String) -> some View {
+        Text(text).font(.system(size: 13)).foregroundStyle(Palette.secondText.swiftUI)
+    }
+
+    // head is a column head with its rule.
+    private func head(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Palette.secondText.swiftUI)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
+            .padding(.bottom, 7)
+            .overlay(alignment: .bottom) { Palette.controlEdge.swiftUI.frame(height: 1) }
+    }
+
+    // day writes a conversation's time as a date, such as "Nov 26, 2026".
+    static func day(_ when: String) -> String {
+        let parser = ISO8601DateFormatter()
+        guard let date = parser.date(from: when) else { return when }
+        return date.formatted(.dateTime.month(.abbreviated).day().year())
+    }
+}
+
+// PickSheet picks the user's record by hand: a filter, people as name over role, and a This Is
+// Me button on the marked row that asks once more before it ties.
+struct PickSheet: View {
+    // people is everyone in the index, by name.
+    let people: [ListedPerson]
+    // model ties the pick.
+    let model: SearchModel
+    // done reloads the page after a tie.
+    let done: () -> Void
+    // dismiss closes the sheet.
+    @Environment(\.dismiss) private var dismiss
+    // filter is the text in the filter field.
+    @State private var filter = ""
+    // marked is the id of the row marked.
+    @State private var marked: String?
+    // confirming asks once more before the tie.
+    @State private var confirming = false
+
+    // body lays out the filter, the rows, and Cancel.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Pick your record").font(.system(size: 15, weight: .semibold))
+            TextField("Name, title, or team", text: $filter).textFieldStyle(.roundedBorder)
+            List(shown) { person in
+                HStack {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(person.name).font(.system(size: 13, weight: .semibold))
+                        let role = [person.title, person.team].filter { !$0.isEmpty }.joined(separator: ", ")
+                        if !role.isEmpty { Text(role).font(.system(size: 12)).foregroundStyle(.secondary) }
+                    }
+                    Spacer()
+                    if marked == person.id {
+                        Button("This Is Me") { confirming = true }.controlSize(.small)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { marked = person.id }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 480, height: 520)
+        .confirmationDialog("Tie this record to you?", isPresented: $confirming) {
+            Button("This Is Me") {
+                guard let id = marked else { return }
+                Task {
+                    await model.claimMe(id)
+                    done()
+                    dismiss()
+                }
+            }
+        } message: {
+            Text("You can pick only once. Only Reset changes it.")
+        }
+    }
+
+    // shown is the people whose name, title, or team has the filter's letters.
+    private var shown: [ListedPerson] {
+        let f = filter.trimmingCharacters(in: .whitespaces)
+        guard !f.isEmpty else { return people }
+        return people.filter { "\($0.name) \($0.title) \($0.team)".localizedCaseInsensitiveContains(f) }
+    }
+}
+
+// PlainFaceButton is the plain button of section 5.3: 28 tall, radius 7, the button face, a
+// 1-point control edge, and a text-color label.
+struct PlainFaceButton: ButtonStyle {
+    // makeBody draws the face, darkened by the text color at 8 percent while pressed.
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13))
+            .foregroundStyle(Palette.text.swiftUI)
+            .padding(.horizontal, 14)
+            .frame(height: 28)
+            .background(Palette.buttonFace.swiftUI, in: RoundedRectangle(cornerRadius: 7))
+            .overlay {
+                if configuration.isPressed {
+                    RoundedRectangle(cornerRadius: 7).fill(Palette.text.swiftUI.opacity(0.08))
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Palette.controlEdge.swiftUI, lineWidth: 1))
+    }
+}

@@ -61,7 +61,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     }
 
     // built is the sections whose pages exist. A row appears in the unit that builds its page.
-    static let built: Set<SidebarItem> = [.search, .people]
+    static let built: Set<SidebarItem> = [.search, .people, .myRecord]
 
     // groups is the sidebar's layout: the items with no group title, then each group, holding
     // only the sections that are built and leaving out a group with none.
@@ -89,6 +89,8 @@ struct MainWindowView: View {
     @StateObject private var person: SearchModel
     // search asks the questions the Search page shows.
     @StateObject private var search: SearchModel
+    // mine reads the user's own record for My record.
+    @StateObject private var mine: SearchModel
     // open is the section the window shows.
     @State private var open: SidebarItem = .search
     // selected is the list pane row the page shows.
@@ -104,6 +106,7 @@ struct MainWindowView: View {
         self.owl = owl
         _person = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
         _search = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
+        _mine = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
     }
 
     // body lays out the columns over the color the sidebar's glass takes its tone from.
@@ -114,6 +117,12 @@ struct MainWindowView: View {
                     sidebar
                 } detail: {
                     SearchPage(model: search, openPerson: openPerson).toolbar { toolbar }
+                }
+            } else if open == .myRecord {
+                NavigationSplitView {
+                    sidebar
+                } detail: {
+                    MyRecordPage(model: mine, people: people, core: settings.core).toolbar { toolbar }
                 }
             } else {
                 NavigationSplitView {
@@ -139,6 +148,7 @@ struct MainWindowView: View {
         .task {
             person.use(settings.core)
             search.use(settings.core)
+            mine.use(settings.core)
             search.sample = owl.sample
             search.empty = owl.empty
             await settings.loadPeople()
@@ -166,7 +176,7 @@ struct MainWindowView: View {
 
     // here is the page the window shows now.
     private var here: Place {
-        Place(section: open, person: open == .search || !people.indices.contains(selected) ? nil : people[selected].id)
+        Place(section: open, person: open != .people || !people.indices.contains(selected) ? nil : people[selected].id)
     }
 
     // go shows place and records the page it leaves, so Back returns to it.
