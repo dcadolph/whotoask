@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -479,10 +481,11 @@ func TestDirectoryAPI(t *testing.T) {
 	}
 }
 
-// TestDirectoryAPIPeopleCarryNoTopics verifies the page's directory names each
-// person by title, team, and org, and no people row says what the person is on
-// record for, while the topics list keeps its subjects.
-func TestDirectoryAPIPeopleCarryNoTopics(t *testing.T) {
+// TestDirectoryAPIPeopleRowKeys verifies each people row the page reads holds
+// exactly who the person is and where they sit, by name, and nothing about what
+// they are on record for, while the topics list keeps its subjects. Zoe is the
+// only holder of retries, and that stays off her row.
+func TestDirectoryAPIPeopleRowKeys(t *testing.T) {
 	t.Parallel()
 	ix := index.New()
 	ix.Build([]connector.Record{{
@@ -516,11 +519,12 @@ func TestDirectoryAPIPeopleCarryNoTopics(t *testing.T) {
 	tests := []struct {
 		Index    int
 		WantName string
-		WantOrg  any
-	}{{ // Test 0: People come by name, Al first.
-		Index: 0, WantName: "Al Ono", WantOrg: nil,
-	}, { // Test 1: Zoe's row carries her org.
-		Index: 1, WantName: "Zoe Lang", WantOrg: "Payments",
+		WantKeys []string
+	}{{ // Test 0: People come by name, Al first, with only who he is.
+		Index: 0, WantName: "Al Ono", WantKeys: []string{"email", "id", "name"},
+	}, { // Test 1: Zoe's row carries her title, team, and org.
+		Index: 1, WantName: "Zoe Lang",
+		WantKeys: []string{"email", "id", "name", "org", "team", "title"},
 	}}
 	if len(got.People) != len(tests) || len(got.Topics) == 0 {
 		t.Fatalf("directory = %d people and %d topics, want %d and some", len(got.People),
@@ -533,11 +537,8 @@ func TestDirectoryAPIPeopleCarryNoTopics(t *testing.T) {
 			if diff := cmp.Diff(test.WantName, row["name"]); diff != "" {
 				t.Errorf("name mismatch (-want +got):\n%s", diff)
 			}
-			if diff := cmp.Diff(test.WantOrg, row["org"]); diff != "" {
-				t.Errorf("org mismatch (-want +got):\n%s", diff)
-			}
-			if _, ok := row["topics"]; ok {
-				t.Errorf("people row carries topics: %v", row)
+			if diff := cmp.Diff(test.WantKeys, slices.Sorted(maps.Keys(row))); diff != "" {
+				t.Errorf("people row keys mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
@@ -1142,9 +1143,6 @@ func TestExposureViewHasSomewhereToShowEveryFinding(t *testing.T) {
 	}
 }
 
-// TestEveryDirectoryViewCanBeSortedAndExported checks each browsable view knows
-// how to order itself and what to put in a file.
-//
 // readStatic returns a shipped static file, so a test asserts against what the
 // browser is actually served rather than against a copy that can drift.
 func readStatic(t *testing.T, name string) string {
@@ -1166,11 +1164,13 @@ func readTemplate(t *testing.T, name string) string {
 	return string(b)
 }
 
-// Everything whotoask shows is on its way somewhere else: into a ticket, a channel,
-// a review document. A view that can only be looked at is half an answer, and the
-// failure is silent, since a missing entry here just means the button quietly
-// does not appear. This reads the shipped script rather than trusting a comment.
-func TestEveryDirectoryViewCanBeSortedAndExported(t *testing.T) {
+// TestDirectoryViewsSortAndExport checks each browsable view of channels, teams,
+// and topics knows how to order itself and what to put in a file, and that the
+// people view sorts by name only and exports nothing. A person is reached one at
+// a time, so a roster is alphabetical and never leaves the page as a file. A
+// missing entry here fails silently, since the control just does not appear, so
+// this reads the shipped script rather than trusting a comment.
+func TestDirectoryViewsSortAndExport(t *testing.T) {
 	t.Parallel()
 	app, err := assets.ReadFile("static/app.js")
 	if err != nil {
@@ -1210,12 +1210,30 @@ func TestEveryDirectoryViewCanBeSortedAndExported(t *testing.T) {
 			t.Errorf("%s is not a directory view any more; fix this test", view)
 			continue
 		}
+		if view == "people" {
+			continue
+		}
 		if !declares(sorts, view) {
 			t.Errorf("the %s view has no sort orders, so it can only be read one way", view)
 		}
 		if !declares(columns, view) {
 			t.Errorf("the %s view cannot be exported, so what it shows cannot leave the page", view)
 		}
+	}
+	// People sort by name and nothing else, and no people file is offered.
+	people := regexp.MustCompile(`(?s)\bpeople:\s*\[(.*?)\n\s*\],`).FindStringSubmatch(sorts)
+	if people == nil {
+		t.Fatal("the people view has no sort list, so its order is not fixed by name")
+	}
+	var keys []string
+	for _, m := range regexp.MustCompile(`\["(\w+)",`).FindAllStringSubmatch(people[1], -1) {
+		keys = append(keys, m[1])
+	}
+	if diff := cmp.Diff([]string{"name"}, keys); diff != "" {
+		t.Errorf("people sort orders mismatch (-want +got):\n%s", diff)
+	}
+	if declares(columns, "people") {
+		t.Error("the people view can be exported, so a roster leaves the page as a file")
 	}
 	// The mechanisms themselves have to be there for any of that to work. They
 	// live in portable.js because the org chart needs them too, and two copies
@@ -1250,36 +1268,36 @@ func TestEveryDirectoryViewCanBeSortedAndExported(t *testing.T) {
 	}
 }
 
-// TestTheOrgChartCanBeTakenWithYou checks the chart offers a way out: the seats
-// on screen as a spreadsheet, and a person as a block of text. The chart is
-// where the knowledge-risk finding surfaces, and a finding nobody can carry into
-// a meeting is a finding nobody acts on.
-func TestTheOrgChartCanBeTakenWithYou(t *testing.T) {
+// TestTheOrgChartShowsOnlyWhoSitsWhere checks the org chart draws who reports
+// to whom and nothing that rests on one person: no export of the seats, no mark
+// or filter for what a person holds alone or has gone quiet on, and no count
+// beside a name. A person can still be copied as a block of text, one at a time.
+func TestTheOrgChartShowsOnlyWhoSitsWhere(t *testing.T) {
 	t.Parallel()
 	js, tpl := readStatic(t, "orgchart.js"), readTemplate(t, "orgchart.html")
-
-	if !strings.Contains(tpl, `id="oc-export"`) {
-		t.Error("the org chart has no export control")
-	}
-	if !strings.Contains(js, `byId("oc-export"`) {
-		t.Error("the export control is not wired to anything")
-	}
-	if !strings.Contains(js, "function exportVisible(") {
-		t.Error("orgchart.js has no exportVisible")
-	}
-	// The export is only worth having if it carries the risk findings, which are
-	// the reason to draw this chart rather than any other org chart.
-	for _, col := range []string{"Only person on record for", "No recent activity on record", "Reports to"} {
-		if !strings.Contains(js, `"`+col+`"`) {
-			t.Errorf("the org chart export has no %q column", col)
-		}
-	}
-	// The panel has to say what the bar on the seat means, not leave it to a
-	// tooltip that never appears on a touch screen.
-	for _, want := range []string{"Only person on record for", "no recent activity on record"} {
-		if !strings.Contains(strings.ToLower(js), strings.ToLower(want)) {
-			t.Errorf("the detail panel never shows %q", want)
-		}
+	tests := []struct {
+		Src  string
+		Name string
+		Bad  *regexp.Regexp
+	}{{ // Test 0: The page has no export control.
+		Src: tpl, Name: "orgchart.html", Bad: regexp.MustCompile(`id="oc-export"`),
+	}, { // Test 1: The script writes no file of people.
+		Src: js, Name: "orgchart.js", Bad: regexp.MustCompile(`downloadCSV\(|exportVisible|oc-export`),
+	}, { // Test 2: The page has no at-risk filter and no key for seat marks.
+		Src: tpl, Name: "orgchart.html", Bad: regexp.MustCompile(`id="oc-risk"|oc-key`),
+	}, { // Test 3: The script reads no alone or quiet subjects off a person.
+		Src: js, Name: "orgchart.js", Bad: regexp.MustCompile(`\.(alone|quiet)\b|oc-risk`),
+	}, { // Test 4: No count of reports stands beside a name.
+		Src: js, Name: "orgchart.js",
+		Bad: regexp.MustCompile(`subtreeCount|oc-toggle-n|\+\s*reports\.length|\(n\.childIds \|\| \[\]\)\.length`),
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if got := test.Bad.FindString(test.Src); got != "" {
+				t.Errorf("%s holds %q", test.Name, got)
+			}
+		})
 	}
 	if !strings.Contains(js, "copyButton(") {
 		t.Error("a person in the org chart cannot be copied")

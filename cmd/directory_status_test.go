@@ -3,6 +3,8 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,10 +44,12 @@ func TestDirectoryLists(t *testing.T) {
 	}
 }
 
-// TestDirectoryPeopleCarryNoTopics verifies no people row the directory command
-// prints, alone or with the other sections, says what the person is on record
-// for, while the topics section still lists the subjects.
-func TestDirectoryPeopleCarryNoTopics(t *testing.T) {
+// TestDirectoryPeopleRowKeys verifies every people row the directory command
+// prints, alone or with the other sections, holds exactly who the person is and
+// where they sit, and nothing about what they are on record for, while the
+// topics section still lists the subjects. The one person in the sample holds
+// both subjects alone, and that stays off the row.
+func TestDirectoryPeopleRowKeys(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	csv := writeOrgCSV(t, dir)
@@ -81,9 +85,10 @@ func TestDirectoryPeopleCarryNoTopics(t *testing.T) {
 			if diff := cmp.Diff(test.WantTopics, len(got.Topics)); diff != "" {
 				t.Errorf("topics mismatch (-want +got):\n%s", diff)
 			}
+			want := []string{"email", "id", "name", "team", "title"}
 			for _, row := range got.People {
-				if _, ok := row["topics"]; ok {
-					t.Errorf("people row carries topics: %v", row)
+				if diff := cmp.Diff(want, slices.Sorted(maps.Keys(row))); diff != "" {
+					t.Errorf("people row keys mismatch (-want +got):\n%s", diff)
 				}
 			}
 		})

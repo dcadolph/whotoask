@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/index"
@@ -62,17 +61,22 @@ func TestBuildDirectory(t *testing.T) {
 
 // TestDirectoryPeopleRowsHoldNoSubjects checks a people row says who someone is
 // and nothing about what they are on record for: its JSON holds exactly the
-// keys below, so a subject list beside a name cannot come back unnoticed.
+// keys below, so a subject list beside a name cannot come back unnoticed. Zoe
+// is the only holder of retries and Cy has stopped working on ledger, and
+// neither reading reaches their rows.
 func TestDirectoryPeopleRowsHoldNoSubjects(t *testing.T) {
 	t.Parallel()
 	ix := index.New()
 	ix.Build([]connector.Record{{
 		Kind: connector.KindPerson, Email: "zoe@x.com", Name: "Zoe Lang",
-		Title: "Engineer", Team: "Billing", Org: "Payments",
+		Title: "Engineer", Team: "Billing", Org: "Payments", Manager: "al@x.com",
 		Topics: []string{"billing", "retries"}, Source: "t",
 	}, {
 		Kind: connector.KindPerson, Email: "al@x.com", Name: "Al Ono",
 		Topics: []string{"billing"}, Source: "t",
+	}, {
+		Kind: connector.KindPerson, Email: "cy@x.com", Name: "Cy Park",
+		Account: model.AccountDeactivated, Topics: []string{"ledger"}, Source: "t",
 	}})
 	rows := make(map[string]DirectoryPerson)
 	for _, p := range BuildDirectory(ix).People {
@@ -83,10 +87,13 @@ func TestDirectoryPeopleRowsHoldNoSubjects(t *testing.T) {
 		WantKeys []string
 	}{{ // Test 0: A full row names the person, their title, team, and org.
 		ID:       "zoe@x.com",
-		WantKeys: []string{"alone", "email", "id", "name", "org", "team", "title"},
+		WantKeys: []string{"email", "id", "managerId", "name", "org", "team", "title"},
 	}, { // Test 1: A bare row holds only who the person is.
 		ID:       "al@x.com",
 		WantKeys: []string{"email", "id", "name"},
+	}, { // Test 2: A closed account carries the deactivated mark and nothing more.
+		ID:       "cy@x.com",
+		WantKeys: []string{"deactivated", "email", "id", "name"},
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
@@ -107,66 +114,6 @@ func TestDirectoryPeopleRowsHoldNoSubjects(t *testing.T) {
 				t.Errorf("people row keys mismatch (-want +got):\n%s", diff)
 			}
 		})
-	}
-}
-
-// TestDirectoryMarksWhoHoldsSomethingAlone checks each person carries the two
-// readings that make an organization chart worth drawing: what nobody else
-// holds, and what they have stopped touching.
-//
-// Reporting lines are the part every company already has. Whether a seat is the
-// only one holding something is the part nobody can see, and it is what turns
-// the chart from a directory into a risk view.
-func TestDirectoryMarksWhoHoldsSomethingAlone(t *testing.T) {
-	t.Parallel()
-	ix := index.New()
-	ix.Graph.Topics = map[model.ID]*model.Topic{
-		"billing": {ID: "billing", Name: "billing", Curated: true},
-		"ledger":  {ID: "ledger", Name: "ledger", Curated: true},
-	}
-	ix.Graph.People = map[model.ID]*model.Person{
-		"ada@x.com": {
-			ID: "ada@x.com", Name: "Ada",
-			// Ada alone holds ledger, and has stopped working on it.
-			Topics: map[model.ID]float64{"billing": 5, "ledger": 4},
-			Recent: map[model.ID]float64{"billing": 2},
-		},
-		"bo@x.com": {
-			ID: "bo@x.com", Name: "Bo",
-			Topics: map[model.ID]float64{"billing": 3, "search": 2},
-			Recent: map[model.ID]float64{"billing": 3, "search": 2},
-		},
-		// Cy's account is closed, so Cy is no cover for Bo on search.
-		"cy@x.com": {
-			ID: "cy@x.com", Name: "Cy", Account: model.AccountDeactivated,
-			Topics: map[model.ID]float64{"search": 4},
-		},
-	}
-	ix.Graph.Topics["search"] = &model.Topic{ID: "search", Name: "search", Curated: true}
-	ix.Canonicalize()
-
-	d := BuildDirectory(ix)
-	byName := make(map[string]DirectoryPerson, len(d.People))
-	for _, p := range d.People {
-		byName[p.Name] = p
-	}
-	ada, bo := byName["Ada"], byName["Bo"]
-	if diff := cmp.Diff([]string{"ledger"}, ada.Alone, cmpopts.EquateEmpty()); diff != "" {
-		t.Errorf("Ada alone (-want +got):\n%s", diff)
-	}
-	if diff := cmp.Diff([]string{"ledger"}, ada.Quiet, cmpopts.EquateEmpty()); diff != "" {
-		t.Errorf("Ada quiet (-want +got):\n%s", diff)
-	}
-	// Two people hold billing, so neither holds it alone. The only other
-	// holder of search is deactivated, so Bo holds search alone and Cy does not.
-	if diff := cmp.Diff([]string{"search"}, bo.Alone, cmpopts.EquateEmpty()); diff != "" {
-		t.Errorf("Bo alone (-want +got):\n%s", diff)
-	}
-	if cy := byName["Cy"]; len(cy.Alone) != 0 {
-		t.Errorf("Cy alone = %v, want nothing: Bo is still active on search", cy.Alone)
-	}
-	if len(bo.Quiet) != 0 {
-		t.Errorf("Bo quiet = %v, want nothing: Bo is still working on billing", bo.Quiet)
 	}
 }
 
@@ -215,42 +162,41 @@ func TestDirectoryRoutesSquadsToTeams(t *testing.T) {
 	}
 }
 
-// TestDirectoryQuietAndActiveNeedEvidence checks the directory reads recency
-// by the same rule as risk: a person whose sources never said what was recent
-// is not called quiet, and a deactivated person is never counted as active.
-func TestDirectoryQuietAndActiveNeedEvidence(t *testing.T) {
+// TestDirectoryActiveNeedsEvidence checks a topic row counts a holder as
+// active only on recent work on that subject, and never counts a deactivated
+// person as active.
+func TestDirectoryActiveNeedsEvidence(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		WantQuiet  []string
 		WantActive int
 		Person     *model.Person
-	}{{ // Test 0: No recent record claims nothing either way.
+	}{{ // Test 0: No recent record claims nothing.
 		Person: &model.Person{
 			ID: "ann@x.com", Name: "Ann",
 			Topics: map[model.ID]float64{"ledger": 4},
 		},
-		WantQuiet: nil, WantActive: 0,
-	}, { // Test 1: Recent elsewhere and not here reads as quiet here.
+		WantActive: 0,
+	}, { // Test 1: Recent elsewhere and not here is not active here.
 		Person: &model.Person{
 			ID: "ann@x.com", Name: "Ann",
 			Topics: map[model.ID]float64{"ledger": 4, "billing": 2},
 			Recent: map[model.ID]float64{"billing": 1},
 		},
-		WantQuiet: []string{"ledger"}, WantActive: 0,
+		WantActive: 0,
 	}, { // Test 2: Recent here reads as active.
 		Person: &model.Person{
 			ID: "ann@x.com", Name: "Ann",
 			Topics: map[model.ID]float64{"ledger": 4},
 			Recent: map[model.ID]float64{"ledger": 1},
 		},
-		WantQuiet: nil, WantActive: 1,
-	}, { // Test 3: A deactivated person is quiet and never active.
+		WantActive: 1,
+	}, { // Test 3: A deactivated person is never active.
 		Person: &model.Person{
 			ID: "ann@x.com", Name: "Ann", Account: model.AccountDeactivated,
 			Topics: map[model.ID]float64{"ledger": 4},
 			Recent: map[model.ID]float64{"ledger": 1},
 		},
-		WantQuiet: []string{"ledger"}, WantActive: 0,
+		WantActive: 0,
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
@@ -266,9 +212,6 @@ func TestDirectoryQuietAndActiveNeedEvidence(t *testing.T) {
 			d := BuildDirectory(ix)
 			if len(d.People) != 1 {
 				t.Fatalf("people = %+v, want one", d.People)
-			}
-			if diff := cmp.Diff(test.WantQuiet, d.People[0].Quiet, cmpopts.EquateEmpty()); diff != "" {
-				t.Errorf("quiet mismatch (-want +got):\n%s", diff)
 			}
 			for _, topic := range d.Topics {
 				if topic.Name == "ledger" && topic.Active != test.WantActive {

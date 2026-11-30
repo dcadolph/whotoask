@@ -5,8 +5,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 // mcpReply is one tools/call response line.
@@ -76,25 +80,7 @@ func TestMCPTools(t *testing.T) {
 		fmt.Fprintf(&in, `{"jsonrpc":"2.0","id":%d,"method":"tools/call",`+
 			`"params":{"name":%q,"arguments":%s}}`+"\n", testNum, test.Tool, test.Args)
 	}
-	var out, errBuf bytes.Buffer
-	root := newRootCmd()
-	root.SetIn(strings.NewReader(in.String()))
-	root.SetOut(&out)
-	root.SetErr(&errBuf)
-	root.SetArgs([]string{"mcp", "--data-dir", dir})
-	if err := root.Execute(); err != nil {
-		t.Fatalf("mcp: %v\n%s", err, errBuf.String())
-	}
-	got := make(map[int]mcpReply)
-	sc := bufio.NewScanner(&out)
-	sc.Buffer(make([]byte, 0, 1<<20), 1<<24)
-	for sc.Scan() {
-		var r mcpReply
-		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
-			t.Fatalf("decode reply: %v\n%s", err, sc.Bytes())
-		}
-		got[r.ID] = r
-	}
+	got := runMCP(t, dir, in.String())
 	for testNum, test := range tests {
 		r, ok := got[testNum]
 		if !ok || len(r.Result.Content) == 0 {
@@ -114,4 +100,65 @@ func TestMCPTools(t *testing.T) {
 				r.Result.Content[0].Text)
 		}
 	}
+}
+
+// TestMCPDirectoryPeopleRowKeys verifies every people row the MCP directory
+// tool returns holds only who the person is and where they sit. In the sample
+// Heidi is the only holder of one subject and has stopped working on another,
+// and neither reaches her row.
+func TestMCPDirectoryPeopleRowKeys(t *testing.T) {
+	t.Parallel()
+	got := runMCP(t, savedDemo(t), `{"jsonrpc":"2.0","id":1,"method":"tools/call",`+
+		`"params":{"name":"whotoask_directory","arguments":{"kind":"people"}}}`+"\n")
+	r, ok := got[1]
+	if !ok || len(r.Result.Content) == 0 || r.Result.IsError {
+		t.Fatalf("whotoask_directory people: no answer: %+v", r)
+	}
+	var people []map[string]any
+	if err := json.Unmarshal([]byte(r.Result.Content[0].Text), &people); err != nil {
+		t.Fatalf("decode people: %v", err)
+	}
+	allowed := []string{"deactivated", "email", "id", "managerId", "name", "org", "team", "title"}
+	var heidi []string
+	for _, row := range people {
+		keys := slices.Sorted(maps.Keys(row))
+		for _, k := range keys {
+			if !slices.Contains(allowed, k) {
+				t.Errorf("people row %v carries %q", row["id"], k)
+			}
+		}
+		if row["id"] == "heidi@example.com" {
+			heidi = keys
+		}
+	}
+	want := []string{"email", "id", "managerId", "name", "team", "title"}
+	if diff := cmp.Diff(want, heidi); diff != "" {
+		t.Errorf("heidi row keys mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// runMCP feeds the request lines to the MCP server over stdio against the data
+// directory and returns each reply by its request id.
+func runMCP(t *testing.T, dir, requests string) map[int]mcpReply {
+	t.Helper()
+	var out, errBuf bytes.Buffer
+	root := newRootCmd()
+	root.SetIn(strings.NewReader(requests))
+	root.SetOut(&out)
+	root.SetErr(&errBuf)
+	root.SetArgs([]string{"mcp", "--data-dir", dir})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("mcp: %v\n%s", err, errBuf.String())
+	}
+	got := make(map[int]mcpReply)
+	sc := bufio.NewScanner(&out)
+	sc.Buffer(make([]byte, 0, 1<<20), 1<<24)
+	for sc.Scan() {
+		var r mcpReply
+		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+			t.Fatalf("decode reply: %v\n%s", err, sc.Bytes())
+		}
+		got[r.ID] = r
+	}
+	return got
 }

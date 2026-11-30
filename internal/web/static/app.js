@@ -860,13 +860,13 @@ async function renderDirectory(view) {
 }
 
 // DIR_SORTS are the orderings each view offers, first one being its default.
-// A list of a few hundred rows sorted one way answers one question; sorting is
-// what lets the same list answer "what is biggest", "what is alphabetical", and
-// "what has nobody left on it".
+// A list of subjects, teams, or channels sorted one way answers one question,
+// and sorting is what lets the same list answer "what is biggest", "what is
+// alphabetical", and "what has nobody left on it". People are listed by name and
+// in no other order, since a person is reached one at a time.
 const DIR_SORTS = {
   people: [
     ["name", "Name", (a, b) => cmpText(a.name, b.name)],
-    ["team", "Team", (a, b) => cmpText(a.team, b.team) || cmpText(a.name, b.name)],
   ],
   topics: [
     ["people", "Most people", (a, b) => b.people - a.people || cmpText(a.name, b.name)],
@@ -885,15 +885,9 @@ const DIR_SORTS = {
 };
 
 // DIR_COLUMNS are what each view exports, so a download is the table the reader
-// is looking at rather than a dump of the whole index.
+// is looking at rather than a dump of the whole index. The people view has no
+// entry, so no roster of people leaves the page as a file.
 const DIR_COLUMNS = {
-  people: [
-    ["Name", (r) => r.name || r.id],
-    ["Email", (r) => r.email],
-    ["Title", (r) => r.title],
-    ["Team", (r) => r.team],
-    ["Org", (r) => r.org],
-  ],
   topics: [
     ["Subject", (r) => r.name],
     ["People", (r) => r.people],
@@ -937,7 +931,7 @@ function fillSorts(view) {
 }
 
 // fillExport keeps one export button in the controls, pointed at whatever the
-// current view is showing right now.
+// current view is showing right now, and none on a view with no columns.
 function fillExport(view, rows) {
   if (!dirControls) return;
   const cols = DIR_COLUMNS[view];

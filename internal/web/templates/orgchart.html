@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>whotoask · org chart</title>
   <script src="/static/theme.js?v=18"></script>
-  <link rel="stylesheet" href="/static/orgchart.css?v=23">
+  <link rel="stylesheet" href="/static/orgchart.css?v=24">
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
 </head>
 <body class="oc-body" data-me="{{.Me}}">
@@ -26,8 +26,6 @@
     <select id="oc-team" class="oc-select" aria-label="Filter by team"><option value="">All teams</option></select>
 
     <button id="oc-myteam" class="oc-btn2" type="button" title="Jump to my part of the org">My team</button>
-    <button id="oc-risk" class="oc-btn2" type="button" aria-pressed="false" title="Show only the people who are the sole holder of something">At risk</button>
-    <button id="oc-export" class="oc-btn2" type="button" title="Download the seats now on screen, as a spreadsheet">Export</button>
 
     <div class="oc-grow"></div>
 
@@ -59,16 +57,12 @@
       <div id="oc-nodes" class="oc-nodes"></div>
     </div>
     <div class="oc-hint">Drag to pan · scroll to zoom · click anyone for detail</div>
-    <div class="oc-key" aria-label="What the marks on a seat mean">
-      <span class="oc-key-i"><i class="oc-key-bar oc-key-alone"></i>Only person on record</span>
-      <span class="oc-key-i"><i class="oc-key-bar oc-key-quiet"></i>No recent activity on record</span>
-    </div>
     <div id="oc-contact" class="oc-contact" hidden></div>
     <div id="oc-empty" class="oc-empty" hidden></div>
   </main>
 
   <aside id="oc-detail" class="oc-detail" hidden></aside>
   <script src="/static/portable.js?v=1"></script>
-  <script src="/static/orgchart.js?v=24"></script>
+  <script src="/static/orgchart.js?v=25"></script>
 </body>
 </html>

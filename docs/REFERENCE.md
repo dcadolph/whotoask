@@ -771,9 +771,16 @@ term from the question.
 
 List what has been indexed, a read-only inventory. It answers "who is in here?"
 without running a query. People are listed by name with their title, team, and
-org, and a people row says nothing about what the person is on record for. The
-topics section lists each subject with how many people are on record for it.
-The web UI's directory and the MCP tool `whotoask_directory` serve the same rows.
+org. A people row holds the person's id, name, email, title, team, org, the
+deactivated mark, and their manager's id, and says nothing about what the person
+is on record for. The topics section lists each subject with how many people are
+on record for it. The web UI's directory and the MCP tool `whotoask_directory`
+serve the same rows.
+
+In the web UI, people are listed by name and in no other order, and no list of
+people can be exported. The org chart draws who reports to whom with no count,
+mark, or filter beside a name, and exports nothing. What one person is on record
+for shows only on that person's own record, opened one at a time.
 
 ## whotoask status
 

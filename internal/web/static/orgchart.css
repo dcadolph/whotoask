@@ -191,8 +191,6 @@ html, body { margin: 0; }
 .oc-toggle:hover { border-color: var(--accent-2); background: var(--accent-soft); color: var(--accent-2); }
 .oc-chev { width: 14px; height: 14px; transition: transform .2s ease; }
 .oc-node.is-collapsed .oc-chev { transform: rotate(-90deg); }
-.oc-toggle-n { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
-.oc-toggle-n:empty { display: none; }
 
 .oc-empty { position: absolute; top: 42%; left: 50%; transform: translate(-50%, -50%); max-width: 440px; text-align: center; color: var(--muted); font-size: 15px; line-height: 1.55; }
 
@@ -228,17 +226,11 @@ html, body { margin: 0; }
 .d-person-ti { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .d-person-go { color: var(--muted); font-size: 18px; flex: 0 0 auto; }
 
-.d-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.d-chip { padding: 4px 11px; font-size: 12px; border-radius: 999px; background: var(--chip); color: var(--fg-2); }
-/* The two risk findings, carrying the same colours as the bar on the seat, so
-   the panel answers the question the bar raises. */
-.d-chip-alone { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
-.d-chip-quiet { background: transparent; color: var(--warn); border: 1px solid var(--warn); }
 
 @media (max-width: 820px) {
 	.oc-search { flex-basis: 140px; }
 	.oc-select { max-width: 110px; }
-	.oc-hint, .oc-key, .oc-crumbs, .oc-crumbs.on { display: none; }
+	.oc-hint, .oc-crumbs, .oc-crumbs.on { display: none; }
 	.oc-detail { width: 100%; }
 }
 
@@ -268,38 +260,7 @@ html, body { margin: 0; }
 .d-menu-list button { text-align: left; padding: 8px 11px; border: none; background: none; color: var(--fg); font: inherit; font-size: 13px; font-weight: 500; border-radius: 7px; cursor: pointer; }
 .d-menu-list button:hover { background: var(--accent-soft); color: var(--accent-2); }
 
-/* A seat holding knowledge nobody else has, and a seat whose knowledge has gone
-   still. The chart's whole reason to exist is that both are visible without
-   asking anyone, so they are marked on the node itself rather than behind a
-   click.
-
-   The mark is a filled bar rather than a coloured edge, and that is the whole
-   point of it. A chart of this size is read at around 40% zoom, where a 1px
-   border is under half a pixel and the browser thins it to nearly nothing: the
-   marks were legible held still at full size and vanished at the zoom anyone
-   would actually use. A bar is an area, so it loses width instead of presence.
-   Judged against the alternatives on a field of eighteen seats, in all three
-   themes, at four zoom levels. */
-.oc-node.oc-alone,
-.oc-node.oc-quiet { padding-left: 22px; }
-.oc-node.oc-alone::before,
-.oc-node.oc-quiet::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 7px;
-  /* One pixel inside the node's 15px corner, so the bar follows the card
-     rather than squaring it off. */
-  border-radius: 14px 0 0 14px;
-}
-/* Gone still is the softer finding, so it yields to being the only holder when
-   one person is both. */
-.oc-node.oc-quiet::before { background: var(--warn, #f5a524); }
-.oc-node.oc-alone::before { background: var(--danger, #e5484d); }
-
-/* Copy and export controls. The rule matches the app's so a button that does
+/* The copy control. The rule matches the app's so a button that does
    the same thing looks the same on both pages; this file stays self-contained
    because the org chart does not load the app's stylesheet. */
 .copy {
@@ -314,32 +275,3 @@ html, body { margin: 0; }
   transition: color 0.12s ease, border-color 0.12s ease;
 }
 .copy:hover { color: var(--accent-2); border-color: var(--accent-2); }
-
-/* A coloured bar on a seat says nothing on its own, so the chart states what
-   the two marks mean without anyone having to hover a node to find out. */
-.oc-key {
-  position: absolute;
-  bottom: 16px;
-  left: 16px;
-  display: flex;
-  gap: 14px;
-  padding: 6px 13px;
-  border-radius: 999px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 12px;
-  box-shadow: var(--shadow);
-  pointer-events: none;
-  z-index: 3;
-}
-.oc-key-i { display: inline-flex; align-items: center; gap: 6px; }
-.oc-key-bar { width: 4px; height: 13px; border-radius: 2px; }
-.oc-key-alone { background: var(--danger, #e5484d); }
-.oc-key-quiet { background: var(--warn, #f5a524); }
-
-/* The at-risk filter, on. */
-.oc-btn2.on {
-  border-color: var(--danger, #e5484d);
-  color: var(--danger, #e5484d);
-}

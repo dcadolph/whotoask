@@ -27,7 +27,9 @@ type Directory struct {
 	Topics []DirectoryTopic `json:"topics"`
 }
 
-// DirectoryPerson is one row of the people directory.
+// DirectoryPerson is one row of the people directory. It says who someone is
+// and where they sit, and nothing that rests on them: what a person alone holds
+// stays on that person's own page.
 type DirectoryPerson struct {
 	// ID is the person's canonical identifier.
 	ID string `json:"id"`
@@ -43,13 +45,6 @@ type DirectoryPerson struct {
 	Org string `json:"org,omitempty"`
 	// Deactivated marks a person whose every known account is deactivated.
 	Deactivated bool `json:"deactivated,omitempty"`
-	// Alone are the subjects this person is the only holder of. Those leave the
-	// organization the day they do, which is the finding a reporting chart
-	// cannot show and the reason to draw one at all.
-	Alone []string `json:"alone,omitempty"`
-	// Quiet are subjects they still hold and have stopped working on. Knowledge
-	// that has gone still is a sharper warning than knowledge held by few.
-	Quiet []string `json:"quiet,omitempty"`
 	// ManagerID is the person's manager's canonical id, empty for a root.
 	ManagerID string `json:"managerId,omitempty"`
 }
@@ -105,14 +100,10 @@ func BuildDirectory(ix *index.Index) Directory {
 
 	teamSize := make(map[model.ID]int)
 	topicSize := make(map[model.ID]int)
-	activeSize := make(map[model.ID]int)
 	// What each team's people work on, summed, so a team row can say what the
 	// team is about instead of only how many are in it.
 	teamWeight := make(map[model.ID]map[model.ID]float64)
 	var squads []DirectoryTeam
-	// held keeps each person's strongest subjects for the alone and quiet
-	// readings below. A people row carries no subjects of its own.
-	held := make(map[model.ID][]string)
 	// People run in ID order: a team's topic weights sum one share per member,
 	// and in map order those sums differ in their last digits between runs.
 	for _, id := range slices.Sorted(maps.Keys(g.People)) {
@@ -138,7 +129,6 @@ func BuildDirectory(ix *index.Index) Directory {
 			Deactivated: p.Deactivated(),
 			ManagerID:   string(p.ManagerID),
 		}
-		held[p.ID] = salientTopics(ix, p.Topics, 6)
 		if row.Name == "" {
 			row.Name = row.ID
 		}
@@ -161,35 +151,8 @@ func BuildDirectory(ix *index.Index) Directory {
 		}
 		for tid := range p.Topics {
 			topicSize[tid]++
-			if !p.Deactivated() {
-				activeSize[tid]++
-			}
 		}
 		d.People = append(d.People, row)
-	}
-	// Who is the only holder of something, and what has gone still, filled once
-	// every person has been counted. Both are per-person readings of the same
-	// counts the topic list is built from.
-	byID := make(map[string]*model.Person, len(g.People))
-	for _, p := range g.People {
-		byID[string(p.ID)] = p
-	}
-	for i := range d.People {
-		p := byID[d.People[i].ID]
-		if p == nil {
-			continue
-		}
-		for _, name := range held[p.ID] {
-			tid := model.ID(name)
-			// The same reading as risk's sole holder: a closed account is not
-			// cover, and when every holder is closed a lone one still holds it.
-			if topicSize[tid] == 1 || (!p.Deactivated() && activeSize[tid] == 1) {
-				d.People[i].Alone = append(d.People[i].Alone, name)
-			}
-			if hasMovedOn(ix, p.ID, tid) {
-				d.People[i].Quiet = append(d.People[i].Quiet, name)
-			}
-		}
 	}
 	sort.Slice(d.People, func(i, j int) bool {
 		if li, lj := strings.ToLower(d.People[i].Name), strings.ToLower(d.People[j].Name); li != lj {
