@@ -108,16 +108,18 @@ struct SearchPage: View {
     }
 
     // personRow is a name over a role on A and the reasons on B, muted when marked, opening the
-    // person's page on a click.
+    // person's page on a click. Under the pointer it lights at once: the muted fill with a link
+    // edge, the name in link color and underlined, and a larger chevron, by the owner's ask.
     private func personRow(_ person: AskPerson) -> some View {
         let marked = model.selected.map { model.people.indices.contains($0) && model.people[$0].id == person.id } ?? false
-        let lit = marked || hovered == person.id
+        let over = hovered == person.id
+        let lit = marked || over
         return HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(person.name)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Palette.text.swiftUI)
-                    .underline(hovered == person.id)
+                    .foregroundStyle(over ? Palette.link.swiftUI : Palette.text.swiftUI)
+                    .underline(over)
                 if !person.role.isEmpty {
                     Text(person.role).font(.system(size: 12)).foregroundStyle(Palette.secondText.swiftUI)
                         .frame(minHeight: 16, alignment: .leading)
@@ -128,8 +130,8 @@ struct SearchPage: View {
                 ReasonsFlow(reasons: person.reasons ?? [])
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: lit ? .bold : .regular))
-                    .foregroundStyle(lit ? Palette.text.swiftUI : Palette.secondText.swiftUI)
+                    .font(.system(size: over ? 12 : 10, weight: lit ? .bold : .regular))
+                    .foregroundStyle(over ? Palette.link.swiftUI : lit ? Palette.text.swiftUI : Palette.secondText.swiftUI)
                     .frame(width: 20, height: 16, alignment: .trailing)
             }
         }
@@ -138,24 +140,23 @@ struct SearchPage: View {
             if lit {
                 RoundedRectangle(cornerRadius: 6)
                     .fill(Palette.mutedFill.swiftUI)
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Palette.controlEdge.swiftUI, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(over ? Palette.link.swiftUI : Palette.controlEdge.swiftUI, lineWidth: over ? 1.5 : 1))
                     .padding(.horizontal, -8)
             }
         }
+        .transaction { $0.animation = nil }
         .overlay(alignment: .bottom) { Palette.rowRule.swiftUI.frame(height: 1) }
         .padding(.bottom, 1)
         .contentShape(Rectangle())
-        .onHover { inside in
-            if inside {
-                hovered = person.id
-                NSCursor.pointingHand.set()
-            } else if hovered == person.id {
-                hovered = nil
-                NSCursor.arrow.set()
+        .onContinuousHover { phase in
+            switch phase {
+            case .active: if hovered != person.id { hovered = person.id }
+            case .ended: if hovered == person.id { hovered = nil }
             }
         }
+        .pointerStyle(.link)
         .onTapGesture { openPerson(person.id) }
-        .help("Open \(person.name)'s page")
     }
 
     // channels is the table of channels to ask in, each a link with its topic.
