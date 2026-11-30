@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/dcadolph/whotoask/internal/index"
+	"github.com/dcadolph/whotoask/internal/model"
 )
 
 // SubjectCover is one subject that rests mainly on one person, with everyone
@@ -51,22 +52,45 @@ func AlsoOnRecord(ix *index.Index, findings []TopicRisk) []SubjectCover {
 		if restsOnID == "" {
 			restsOn, restsOnID = f.Experts[0].Name, f.Experts[0].ID
 		}
-		cover := SubjectCover{
-			Subject: f.Topic, RestsOn: restsOn, RestsOnID: restsOnID,
-			AlsoOnRecord: []CoverPerson{},
-		}
-		for _, id := range slices.Sorted(maps.Keys(holders[f.Topic])) {
-			if string(id) == restsOnID {
-				continue
-			}
-			cover.AlsoOnRecord = append(cover.AlsoOnRecord, CoverPerson{
-				ID: string(id), Name: personName(ix, id), Deactivated: isDeactivated(ix, id),
-			})
-		}
-		sort.SliceStable(cover.AlsoOnRecord, func(i, j int) bool {
-			return strings.ToLower(cover.AlsoOnRecord[i].Name) < strings.ToLower(cover.AlsoOnRecord[j].Name)
-		})
-		out = append(out, cover)
+		out = append(out, coverOf(ix, holders[f.Topic], f.Topic, restsOn, restsOnID))
 	}
 	return out
+}
+
+// AlsoOnRecordFor is the person form of AlsoOnRecord. It lists, for each subject
+// in the order given, everyone on record for it other than the person with id,
+// sorted by name. The subjects are ones the person leads, so the person is who
+// each rests on whatever its level, and nothing about the others picks who is
+// listed: everyone else on record is.
+func AlsoOnRecordFor(ix *index.Index, id string, subjects []string) []SubjectCover {
+	holders := subjectHolders(ix, topicGroups(ix))
+	name := personName(ix, model.ID(id))
+	out := make([]SubjectCover, 0, len(subjects))
+	for _, subject := range subjects {
+		out = append(out, coverOf(ix, holders[subject], subject, name, id))
+	}
+	return out
+}
+
+// coverOf builds the cover for subject from the people on record for it,
+// leaving out the person it rests on and sorting the rest by name.
+func coverOf(
+	ix *index.Index, onRecord map[model.ID]bool, subject, restsOn, restsOnID string,
+) SubjectCover {
+	cover := SubjectCover{
+		Subject: subject, RestsOn: restsOn, RestsOnID: restsOnID,
+		AlsoOnRecord: []CoverPerson{},
+	}
+	for _, id := range slices.Sorted(maps.Keys(onRecord)) {
+		if string(id) == restsOnID {
+			continue
+		}
+		cover.AlsoOnRecord = append(cover.AlsoOnRecord, CoverPerson{
+			ID: string(id), Name: personName(ix, id), Deactivated: isDeactivated(ix, id),
+		})
+	}
+	sort.SliceStable(cover.AlsoOnRecord, func(i, j int) bool {
+		return strings.ToLower(cover.AlsoOnRecord[i].Name) < strings.ToLower(cover.AlsoOnRecord[j].Name)
+	})
+	return cover
 }

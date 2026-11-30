@@ -228,6 +228,59 @@ extension ViewTests {
             }
         }
 
+        // Test 6: Opening a person reads what the record shows resting on them, the same answer
+        // the core gives risk for them, and going back or asking again takes it down.
+        @Test func personShowsRisk() async throws {
+            let search = try SearchWindow.open()
+            defer { search.close() }
+            await search.model.select("grace@example.com")
+            #expect(await waitFor { search.model.risk != nil })
+            let answer = try await search.core.departure("grace@example.com")
+            let risk = try #require(search.model.risk)
+            #expect(risk == PersonRisk(answer))
+            #expect(!risk.sole.isEmpty && !risk.led.isEmpty)
+            await search.hosted.steady()
+            search.hosted.press(.escape)
+            #expect(await waitFor(3) { search.model.detail == nil })
+            #expect(search.model.risk == nil)
+            await search.model.select("grace@example.com")
+            #expect(await waitFor { search.model.risk != nil })
+            #expect(await search.ask("billing", people: 3))
+            #expect(search.model.risk == nil)
+            search.hosted.expectUntouched()
+        }
+
+        // Test 7: The risk section draws a band of ink for every line it holds, both lists and the
+        // notice, so the full section draws exactly as many more bands as it has more lines, and a
+        // person who leads nothing gets a shorter section that still draws.
+        @Test func riskSectionDrawsEveryLine() async throws {
+            let full = PersonRisk(try Core.decode(fixture("departure")))
+            let none = PersonRisk(DepartureAnswer(person: "a@example.com", name: "A", sole: nil, top: nil, alsoOnRecord: nil))
+            var heights: [CGFloat] = []
+            var drawn: [Int] = []
+            for risk in [full, none] {
+                let hosted = host(RiskSection(risk: risk).frame(width: 336), size: NSSize(width: 336, height: 400))
+                defer { hosted.window.close() }
+                await hosted.steady()
+                let height = hosted.view.fittingSize.height
+                heights.append(height)
+                hosted.view.frame.size = NSSize(width: 336, height: height)
+                settle(0.1)
+                let rep = try hosted.render()
+                let inked = stride(from: CGFloat(0), to: height, by: 1).filter { y in
+                    stride(from: CGFloat(0), to: 336, by: 2).contains { ink(rep, x: $0, y: y) > 0.3 }
+                }
+                // Text rows are inked bands separated by blank space, one band per line drawn
+                // plus the divider.
+                let bands = zip(inked, inked.dropFirst()).filter { $1 - $0 > 1 }.count + (inked.isEmpty ? 0 : 1)
+                #expect(bands >= risk.lines.count + 1, "\(bands) bands for \(risk.lines.count) lines")
+                drawn.append(bands)
+                hosted.expectUntouched()
+            }
+            #expect(drawn[0] - drawn[1] == full.lines.count - none.lines.count, "\(drawn)")
+            #expect(heights[0] > heights[1] + 40, "\(heights)")
+        }
+
         // Test 5: Each arrow press that moves the mark hands VoiceOver the newly marked name, and a
         // press at either end hands it nothing.
         @Test func arrowsSpeakEachMove() async throws {

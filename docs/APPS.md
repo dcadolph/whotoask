@@ -32,6 +32,13 @@ person, or shows them when the index has no Slack link for them. Clicking a pers
 index has on record for them. Above the results it lists who and what joined or left since the menu last
 closed.
 
+A person's page also shows what `whotoask risk PERSON` prints, through the core's `Departure`
+call: the subjects where they are the only active person on record, and the subjects they lead
+where others are also on record, each with everyone else on record for it. Subjects and names are
+alphabetical, with no share, weight, level, or count beside a name, and the use notice sits under
+both lists. A name that matches several people is refused as the command line refuses it, and a
+team of record is refused because it is not a person.
+
 Settings holds the tokens, Jira and Confluence sites, and scopes for each source, and the
 git folder, org chart CSV, and CODEOWNERS file it reads. Tokens go to the app's Keychain
 under the same names the command line reads from the environment. Scopes and picked places

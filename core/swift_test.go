@@ -112,6 +112,10 @@ func TestSwiftFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open departed: %v", err)
 	}
+	risky, err := Open(newRiskDataDir(t), "")
+	if err != nil {
+		t.Fatalf("Open risk: %v", err)
+	}
 	calls := []struct {
 		Name string
 		Call func() (string, error)
@@ -122,6 +126,7 @@ func TestSwiftFixtures(t *testing.T) {
 		{"person_departed", func() (string, error) { return departed.Person("lena@example.com") }},
 		{"people_departed", func() (string, error) { return departed.People(0) }},
 		{"status_departed", func() (string, error) { return departed.Status(now.Unix()) }},
+		{"departure", func() (string, error) { return risky.Departure("rosa@example.com") }},
 		{"search", func() (string, error) { return h.Search("angela", 3) }},
 		{"person", func() (string, error) { return h.Person("angela@example.com") }},
 		{"people", func() (string, error) { return h.People(3) }},
@@ -201,6 +206,45 @@ func newDepartedDataDir(t *testing.T) string {
 		{Kind: connector.KindPerson, Source: "slack", PersonID: "slack:U2", Name: "Lena Gone",
 			Email: "lena@example.com", Title: "Engineer", Topics: []string{"ledgers", "ledgers"},
 			Link: "slack://user?team=T1&id=U2", Account: model.AccountDeactivated},
+	})
+	ix.Canonicalize()
+	dir := t.TempDir()
+	if err := engine.NewStore(engine.Dir(dir), nil).SaveIndex(ix); err != nil {
+		t.Fatalf("SaveIndex: %v", err)
+	}
+	return dir
+}
+
+// newRiskDataDir writes an index where Rosa Lead is the only person on record for two subjects
+// and leads two more that others are also on record for, one of them deactivated, beside a
+// CODEOWNERS team. Each list runs heaviest first and out of alphabetical order, so a view that
+// keeps the core's order is caught.
+func newRiskDataDir(t *testing.T) string {
+	t.Helper()
+	times := func(n int, topic string) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = topic
+		}
+		return out
+	}
+	var rosa []string
+	for _, part := range [][]string{
+		times(6, "zebra-ledger"), times(2, "alpha-queue"), times(8, "vault-rotation"), times(5, "audit-trail"),
+	} {
+		rosa = append(rosa, part...)
+	}
+	ix := index.New()
+	ix.Build([]connector.Record{
+		{Kind: connector.KindPerson, Source: "git", Name: "Rosa Lead", Email: "rosa@example.com", Topics: rosa},
+		{Kind: connector.KindPerson, Source: "git", Name: "Mia Other", Email: "mia@example.com",
+			Topics: []string{"vault-rotation", "vault-rotation", "audit-trail"}},
+		{Kind: connector.KindPerson, Source: "git", Name: "abe Other", Email: "abe@example.com",
+			Topics: []string{"vault-rotation"}},
+		{Kind: connector.KindPerson, Source: "slack", PersonID: "slack:U9", Name: "Lena Gone",
+			Email: "lena@example.com", Topics: []string{"audit-trail"}, Account: model.AccountDeactivated},
+		{Kind: connector.KindPerson, Source: "codeowners", Weight: 1, Name: "@acme/vault-squad",
+			PersonID: "codeowners:acme/vault-squad", Topics: []string{"vault-rotation"}},
 	})
 	ix.Canonicalize()
 	dir := t.TempDir()

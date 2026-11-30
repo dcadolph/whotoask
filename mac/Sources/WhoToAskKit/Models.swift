@@ -297,6 +297,142 @@ public struct PersonDetail: Codable, Sendable, Identifiable {
     public var role: String { Role.line(title: title, team: team, deactivated: isDeactivated) }
 }
 
+// CoverPerson is one person also on record for a subject.
+public struct CoverPerson: Codable, Hashable, Sendable, Identifiable {
+    // id is the person's canonical id.
+    public let id: String
+    // name is the person's display name.
+    public let name: String
+    // deactivated is true when every account the index knows for the person is deactivated,
+    // absent otherwise.
+    public var deactivated: Bool? = nil
+
+    // isDeactivated reports whether the person can no longer be reached.
+    public var isDeactivated: Bool { deactivated ?? false }
+}
+
+// SubjectCover is one subject a person leads, with everyone else on record for it.
+public struct SubjectCover: Codable, Hashable, Sendable {
+    // subject is the subject's name.
+    public let subject: String
+    // alsoOnRecord are the other people on record for the subject, by name.
+    public let alsoOnRecord: [CoverPerson]?
+}
+
+// DepartureAnswer is what the record shows resting on one person, the answer `whotoask risk
+// PERSON --json` prints, with who else is on record for each subject the person leads.
+public struct DepartureAnswer: Codable, Sendable {
+    // person is the person's canonical id.
+    public let person: String
+    // name is the person's display name.
+    public let name: String
+    // sole are the subjects nobody else still active is on record for, heaviest first.
+    public let sole: [String]?
+    // top are the subjects the person leads where somebody else active is also on record,
+    // heaviest first.
+    public let top: [String]?
+    // alsoOnRecord holds, for each subject under top, everyone else on record for it.
+    public let alsoOnRecord: [SubjectCover]?
+}
+
+// PersonRisk is the person form of the risk view as the window shows it. Subjects and names are
+// alphabetical and nothing stands beside a name, since the view describes the record and never
+// ranks the people in it.
+public struct PersonRisk: Equatable, Sendable {
+    // Led is one subject the person leads, with everyone else on record for it.
+    public struct Led: Equatable, Sendable, Identifiable {
+        // subject is the subject's name.
+        public let subject: String
+        // others are the other people on record for the subject, by name.
+        public let others: [CoverPerson]
+
+        // id is the subject, which is unique within one answer.
+        public var id: String { subject }
+
+        // text writes the subject, then everyone else on record for it, each deactivated person
+        // marked in words so VoiceOver reads the mark too.
+        public var text: String {
+            guard !others.isEmpty else { return subject }
+            let names = others.map { $0.isDeactivated ? "\($0.name) (deactivated)" : $0.name }
+            return "\(subject): \(names.joined(separator: ", "))"
+        }
+    }
+
+    // Line is one line the window draws for the risk view.
+    public struct Line: Hashable, Sendable {
+        // Kind says how a line is set.
+        public enum Kind: Hashable, Sendable {
+            // heading names the list below it.
+            case heading
+            // entry is a line of a list.
+            case entry
+            // notice is the use notice under the lists.
+            case notice
+        }
+
+        // kind says how the line is set.
+        public let kind: Kind
+        // text is what the line says.
+        public let text: String
+    }
+
+    // sole are the subjects the person is the only active person on record for, alphabetical.
+    public let sole: [String]
+    // led are the subjects the person leads with others also on record, alphabetical.
+    public let led: [Led]
+
+    // soleHeading heads the subjects resting on the person alone.
+    public static let soleHeading = "Only active person on record"
+    // ledHeading heads the subjects the person leads that others are also on record for.
+    public static let ledHeading = "Lead on record, others also on record"
+    // nothing says the person leads no subject.
+    public static let nothing = "Not the lead on record for any subject."
+    // notice is the use notice every surface that reports on people carries.
+    public static let notice = "WhoToAsk describes the record, not the person. Its findings must "
+        + "not be used for performance reviews, layoffs, or any other employment decision."
+
+    // init sorts answer's subjects and names alphabetically for the window.
+    public init(_ answer: DepartureAnswer) {
+        let covers = Dictionary((answer.alsoOnRecord ?? []).map { ($0.subject, $0.alsoOnRecord ?? []) },
+                                uniquingKeysWith: { first, _ in first })
+        sole = Self.alphabetical(answer.sole ?? [], by: { $0 })
+        led = Self.alphabetical(answer.top ?? [], by: { $0 }).map { subject in
+            Led(subject: subject, others: Self.alphabetical(covers[subject] ?? [], by: \.name))
+        }
+    }
+
+    // isEmpty reports whether the person leads no subject at all.
+    public var isEmpty: Bool { sole.isEmpty && led.isEmpty }
+
+    // lines are what the window draws, in order: each list under its heading, or a line saying
+    // the person leads nothing, then the notice.
+    public var lines: [Line] {
+        var out: [Line] = []
+        if isEmpty {
+            out.append(Line(kind: .entry, text: Self.nothing))
+        }
+        if !sole.isEmpty {
+            out.append(Line(kind: .heading, text: Self.soleHeading))
+            out.append(Line(kind: .entry, text: sole.joined(separator: ", ")))
+        }
+        if !led.isEmpty {
+            out.append(Line(kind: .heading, text: Self.ledHeading))
+            out += led.map { Line(kind: .entry, text: $0.text) }
+        }
+        out.append(Line(kind: .notice, text: Self.notice))
+        return out
+    }
+
+    // alphabetical sorts items by key, ignoring case, then by key exactly so the order is stable.
+    static func alphabetical<T>(_ items: [T], by key: (T) -> String) -> [T] {
+        items.sorted { a, b in
+            let (x, y) = (key(a), key(b))
+            let folded = x.localizedCaseInsensitiveCompare(y)
+            return folded == .orderedSame ? x < y : folded == .orderedAscending
+        }
+    }
+}
+
 // ListedPerson is one person in the list of everyone the index holds.
 public struct ListedPerson: Codable, Hashable, Sendable, Identifiable {
     // id is the person's canonical id, which Person takes.

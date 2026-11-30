@@ -31,8 +31,10 @@ import (
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/episode"
 	"github.com/dcadolph/whotoask/internal/index"
+	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/recall"
+	"github.com/dcadolph/whotoask/internal/resolve"
 	"github.com/dcadolph/whotoask/internal/vault"
 )
 
@@ -421,6 +423,53 @@ func (h *Handle) Person(id string) (out string, err error) {
 		return "", fmt.Errorf("core: unknown person: %s", id)
 	}
 	return toJSON(p)
+}
+
+// departureView is the JSON shape Departure returns: what `whotoask risk PERSON --json`
+// prints, with the people also on record for each subject the person leads.
+type departureView struct {
+	// DepartureImpact is the command line's answer, its fields at the top level.
+	resolve.DepartureImpact
+	// AlsoOnRecord lists, for each subject under Top and in the same order, everyone else on
+	// record for it, sorted by name, with no score or order of preference.
+	AlsoOnRecord []resolve.SubjectCover `json:"alsoOnRecord"`
+}
+
+// Departure reports what the record shows resting on person, an id, email, or name, as
+// `whotoask risk PERSON` does: the subjects where they are the only active person on record,
+// and the subjects they lead where others are also on record, with who those others are. A
+// person matching several people is refused as the command line refuses it, and a team of
+// record is refused because it is not a person.
+func (h *Handle) Departure(person string) (out string, err error) {
+	defer rescue("departure", &err)
+	l, err := h.built()
+	if err != nil {
+		return "", err
+	}
+	who := strings.TrimSpace(person)
+	if who == "" {
+		return "", errors.New("core: risk needs a person, such as an email or id")
+	}
+	ix := l.eng.Index()
+	imp := resolve.Departure(ix, who)
+	if len(imp.Candidates) > 0 {
+		names := make([]string, 0, len(imp.Candidates))
+		for _, c := range imp.Candidates {
+			names = append(names, fmt.Sprintf("%s (%s)", c.Name, c.ID))
+		}
+		return "", fmt.Errorf("core: %q matches %d people, name one by email or id: %s",
+			who, len(imp.Candidates), strings.Join(names, ", "))
+	}
+	if imp.Person == "" {
+		return "", fmt.Errorf("core: unknown person: %s", who)
+	}
+	if model.ID(imp.Person).IsTeam() {
+		return "", fmt.Errorf("core: %s is a team of record, not a person", cmp.Or(imp.Name, imp.Person))
+	}
+	return toJSON(departureView{
+		DepartureImpact: imp,
+		AlsoOnRecord:    resolve.AlsoOnRecordFor(ix, imp.Person, imp.Top),
+	})
 }
 
 // Recall finds past conversations about query that person took part in. person

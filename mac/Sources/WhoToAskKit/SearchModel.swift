@@ -19,6 +19,9 @@ public final class SearchModel: ObservableObject {
     @Published public private(set) var closest: [SearchResult] = []
     // detail is the person shown in place of the results, nil while the results show.
     @Published public private(set) var detail: PersonDetail?
+    // risk is what the record shows resting on the person shown, nil while it is read, when no
+    // person shows, or when it could not be read.
+    @Published public private(set) var risk: PersonRisk?
     // selected is the index into people of the row the arrow keys mark, nil when there is no one.
     // A new answer marks the first row.
     @Published public private(set) var selected: Int?
@@ -77,6 +80,7 @@ public final class SearchModel: ObservableObject {
         teams = []
         closest = []
         detail = nil
+        risk = nil
         selected = nil
         changes = []
         answered = ""
@@ -127,6 +131,7 @@ public final class SearchModel: ObservableObject {
         let mine = generation
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         detail = nil
+        risk = nil
         guard let core else { return }
         guard !trimmed.isEmpty else {
             show(people: [], channels: [], teams: [], message: nil, for: text)
@@ -278,6 +283,7 @@ public final class SearchModel: ObservableObject {
             return
         }
         show(person)
+        await showRisk(person.id, mine)
     }
 
     // select shows the person with id in place of the results, and marks their row when they are
@@ -289,12 +295,14 @@ public final class SearchModel: ObservableObject {
         let mine = nextGeneration()
         guard let person = await lookUp(id, mine), mine == generation else { return }
         show(person)
+        await showRisk(person.id, mine)
     }
 
     // back returns from a person to the results, and a lookup still running stays out of it.
     public func back() {
         generation += 1
         detail = nil
+        risk = nil
         message = nil
     }
 
@@ -345,10 +353,26 @@ public final class SearchModel: ObservableObject {
         }
     }
 
-    // show puts person in place of the results and clears any older message.
+    // show puts person in place of the results and clears any older message and risk.
     private func show(_ person: PersonDetail) {
         detail = person
+        risk = nil
         message = nil
+    }
+
+    // showRisk reads what the record shows resting on the person with id and shows it, if step
+    // mine is still current. The person stays shown either way, and a read that fails says why.
+    private func showRisk(_ id: String, _ mine: Int) async {
+        guard let core else { return }
+        do {
+            let answer = try await core.departure(id)
+            guard mine == generation else { return }
+            risk = PersonRisk(answer)
+        } catch {
+            if mine == generation {
+                message = Self.describe(error)
+            }
+        }
     }
 
     // show replaces the result list with the answer to text.

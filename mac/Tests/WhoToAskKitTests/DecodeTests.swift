@@ -72,6 +72,51 @@ struct DecodeTests {
         #expect(!plain.isDeactivated)
     }
 
+    // departure decodes both lists in the core's order, heaviest first, and everyone else on
+    // record for each subject the person leads, with the deactivated mark.
+    @Test func departure() throws {
+        let got: DepartureAnswer = try Core.decode(fixture("departure"))
+        #expect(got.person == "rosa@example.com")
+        #expect(got.name == "Rosa Lead")
+        #expect(got.sole == ["zebra-ledger", "alpha-queue"])
+        #expect(got.top == ["vault-rotation", "audit-trail"])
+        #expect(got.alsoOnRecord?.map(\.subject) == ["vault-rotation", "audit-trail"])
+        let audit = try #require(got.alsoOnRecord?.last?.alsoOnRecord)
+        #expect(audit.map(\.name) == ["Lena Gone", "Mia Other"])
+        #expect(audit.map(\.isDeactivated) == [true, false])
+        #expect(got.alsoOnRecord?.contains { $0.alsoOnRecord?.contains { $0.id.contains("codeowners") } == true } == false)
+    }
+
+    // personRisk puts both lists and every name in alphabetical order, whatever order the core
+    // gave, so nothing about a person decides where they show, and writes no percent and no
+    // number beside a name.
+    @Test func personRisk() throws {
+        let got = PersonRisk(try Core.decode(fixture("departure")))
+        #expect(got.sole == ["alpha-queue", "zebra-ledger"])
+        #expect(got.led.map(\.subject) == ["audit-trail", "vault-rotation"])
+        #expect(got.led.map { $0.others.map(\.name) } == [["Lena Gone", "Mia Other"], ["abe Other", "Mia Other"]])
+        #expect(got.lines == [
+            PersonRisk.Line(kind: .heading, text: "Only active person on record"),
+            PersonRisk.Line(kind: .entry, text: "alpha-queue, zebra-ledger"),
+            PersonRisk.Line(kind: .heading, text: "Lead on record, others also on record"),
+            PersonRisk.Line(kind: .entry, text: "audit-trail: Lena Gone (deactivated), Mia Other"),
+            PersonRisk.Line(kind: .entry, text: "vault-rotation: abe Other, Mia Other"),
+            PersonRisk.Line(kind: .notice, text: PersonRisk.notice),
+        ])
+        #expect(got.lines.allSatisfy { !$0.text.contains("%") })
+        #expect(got.lines.filter { $0.kind == .entry }.allSatisfy { $0.text.rangeOfCharacter(from: .decimalDigits) == nil })
+    }
+
+    // personRiskEmpty says a person who leads nothing leads nothing, and still carries the notice.
+    @Test func personRiskEmpty() {
+        let got = PersonRisk(DepartureAnswer(person: "a@example.com", name: "A", sole: nil, top: nil, alsoOnRecord: nil))
+        #expect(got.isEmpty)
+        #expect(got.lines == [
+            PersonRisk.Line(kind: .entry, text: PersonRisk.nothing),
+            PersonRisk.Line(kind: .notice, text: PersonRisk.notice),
+        ])
+    }
+
     // RoleCase is one role line built from a title, a team, and the deactivated mark.
     struct RoleCase: Sendable {
         // Title is the job title, nil when not known.

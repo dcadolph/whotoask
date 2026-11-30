@@ -1,0 +1,45 @@
+{
+  "alsoOnRecord": [
+    {
+      "alsoOnRecord": [
+        {
+          "id": "abe@example.com",
+          "name": "abe Other"
+        },
+        {
+          "id": "mia@example.com",
+          "name": "Mia Other"
+        }
+      ],
+      "restsOn": "Rosa Lead",
+      "restsOnId": "rosa@example.com",
+      "subject": "vault-rotation"
+    },
+    {
+      "alsoOnRecord": [
+        {
+          "deactivated": true,
+          "id": "lena@example.com",
+          "name": "Lena Gone"
+        },
+        {
+          "id": "mia@example.com",
+          "name": "Mia Other"
+        }
+      ],
+      "restsOn": "Rosa Lead",
+      "restsOnId": "rosa@example.com",
+      "subject": "audit-trail"
+    }
+  ],
+  "name": "Rosa Lead",
+  "person": "rosa@example.com",
+  "sole": [
+    "zebra-ledger",
+    "alpha-queue"
+  ],
+  "top": [
+    "vault-rotation",
+    "audit-trail"
+  ]
+}

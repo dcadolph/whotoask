@@ -32,6 +32,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/fakeapi"
 	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/policy"
+	"github.com/dcadolph/whotoask/internal/resolve"
 	"github.com/dcadolph/whotoask/internal/simorg"
 	"github.com/dcadolph/whotoask/internal/vault"
 )
@@ -225,6 +226,86 @@ func TestHandleCalls(t *testing.T) {
 	}
 }
 
+// TestHandleDeparture verifies Departure answers what risk PERSON prints, with everyone else on
+// record for each subject the person leads, by name and with no score, and refuses what the
+// command line refuses.
+func TestHandleDeparture(t *testing.T) {
+	t.Parallel()
+	h, err := Open(newRiskDataDir(t), "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	rosa := departureView{
+		DepartureImpact: resolve.DepartureImpact{
+			Person: "rosa@example.com", Name: "Rosa Lead",
+			Sole: []string{"zebra-ledger", "alpha-queue"},
+			Top:  []string{"vault-rotation", "audit-trail"},
+		},
+		AlsoOnRecord: []resolve.SubjectCover{{
+			Subject: "vault-rotation", RestsOn: "Rosa Lead", RestsOnID: "rosa@example.com",
+			AlsoOnRecord: []resolve.CoverPerson{
+				{ID: "abe@example.com", Name: "abe Other"}, {ID: "mia@example.com", Name: "Mia Other"},
+			},
+		}, {
+			Subject: "audit-trail", RestsOn: "Rosa Lead", RestsOnID: "rosa@example.com",
+			AlsoOnRecord: []resolve.CoverPerson{
+				{ID: "lena@example.com", Name: "Lena Gone", Deactivated: true},
+				{ID: "mia@example.com", Name: "Mia Other"},
+			},
+		}},
+	}
+	tests := []struct {
+		WantResult departureView
+		WantErr    string
+		In         string
+	}{{ // Test 0: By id, both lists with the others named under each subject led.
+		In: "rosa@example.com", WantResult: rosa,
+	}, { // Test 1: By full name, the same answer.
+		In: "  Rosa Lead ", WantResult: rosa,
+	}, { // Test 2: A team of record is refused.
+		In: "codeowners:acme/vault-squad", WantErr: "@acme/vault-squad is a team of record, not a person",
+	}, { // Test 3: A query matching several people is refused, naming each.
+		In: "other", WantErr: `"other" matches 2 people, name one by email or id: abe Other (abe@example.com), ` +
+			"Mia Other (mia@example.com)",
+	}, { // Test 4: Nobody matches.
+		In: "nobody@nowhere.example", WantErr: "unknown person",
+	}, { // Test 5: No person.
+		In: " ", WantErr: "needs a person",
+	}, { // Test 6: Someone who leads nothing gets empty lists.
+		In: "mia@example.com", WantResult: departureView{
+			DepartureImpact: resolve.DepartureImpact{Person: "mia@example.com", Name: "Mia Other"},
+		},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			raw, err := h.Departure(test.In)
+			if test.WantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.WantErr) {
+					t.Errorf("error = %v, want one containing %q", err, test.WantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Departure: %v", err)
+			}
+			if strings.Contains(raw, "%") {
+				t.Errorf("answer holds a percent: %s", raw)
+			}
+			// Unknown fields fail the decode, so a share, weight, or level beside a name does too.
+			dec := json.NewDecoder(strings.NewReader(raw))
+			dec.DisallowUnknownFields()
+			var got departureView
+			if err := dec.Decode(&got); err != nil {
+				t.Fatalf("decode %s: %v", raw, err)
+			}
+			if diff := cmp.Diff(test.WantResult, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // TestHandleStatus verifies age comes from the host clock and the counts and
 // seal flag reflect what was opened.
 func TestHandleStatus(t *testing.T) {
@@ -264,6 +345,7 @@ func TestUnopenedHandle(t *testing.T) {
 			func() (string, error) { return h.Search("billing", 5) },
 			func() (string, error) { return h.Person("angela@example.com") },
 			func() (string, error) { return h.Recall("angela@example.com", "billing", 5) },
+			func() (string, error) { return h.Departure("angela@example.com") },
 			func() (string, error) { return h.Status(0) },
 			func() (string, error) { return h.ChangesSince(0) },
 			func() (string, error) { return h.Index("org-csv", "--file=people.csv", 0) },
@@ -435,6 +517,7 @@ func TestUnbuiltHandle(t *testing.T) {
 		func() (string, error) { return h.Search("billing", 5) },
 		func() (string, error) { return h.Person("angela@example.com") },
 		func() (string, error) { return h.Recall("angela@example.com", "billing", 5) },
+		func() (string, error) { return h.Departure("angela@example.com") },
 	} {
 		if _, err := call(); !errors.Is(err, errNoIndex) {
 			t.Errorf("call %d = %v, want %v", i, err, errNoIndex)
@@ -1452,6 +1535,9 @@ func TestPanicBecomesError(t *testing.T) {
 	}, { // Test 7: People.
 		Handle: noEngine, WantMsg: "people: ",
 		Call: func(_ *testing.T, h *Handle) (string, error) { return h.People(0) },
+	}, { // Test 8: Departure.
+		Handle: noEngine, WantMsg: "departure: ",
+		Call: func(_ *testing.T, h *Handle) (string, error) { return h.Departure("a@example.com") },
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
@@ -1523,8 +1609,8 @@ func TestEveryExportedCallRescues(t *testing.T) {
 			t.Errorf("%s does not open with defer rescue", fn.Name.Name)
 		}
 	}
-	want := []string{"Open", "Ask", "Search", "People", "Person", "Recall", "Status", "ChangesSince", "Index", "Refresh",
-		"ForgetScopes", "ImportSample", "Wipe"}
+	want := []string{"Open", "Ask", "Search", "People", "Person", "Departure", "Recall", "Status", "ChangesSince", "Index",
+		"Refresh", "ForgetScopes", "ImportSample", "Wipe"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("exported calls mismatch (-want +got):\n%s", diff)
 	}

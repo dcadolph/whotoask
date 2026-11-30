@@ -78,6 +78,12 @@ public final class Core: @unchecked Sendable {
         try await run { self.handle.person(id, error: $0) }
     }
 
+    // departure returns what the record shows resting on the person with id, as `whotoask risk
+    // PERSON` prints it.
+    public func departure(_ id: String) async throws -> DepartureAnswer {
+        try await run { self.handle.departure(id, error: $0) }
+    }
+
     // people lists everyone the index holds sorted by name, up to limit, every one when limit is
     // zero.
     public func people(limit: Int = 0) async throws -> PeopleList {
