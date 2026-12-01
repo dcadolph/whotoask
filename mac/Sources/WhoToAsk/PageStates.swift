@@ -25,6 +25,7 @@ struct EmptySection: View {
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.text.swiftUI)
                 .fixedSize(horizontal: false, vertical: true)
+                .measured()
                 .padding(.top, 12)
             Button(link, action: action)
                 .buttonStyle(.plain)
@@ -65,6 +66,7 @@ struct FailedLines: View {
                 .foregroundStyle(Palette.secondText.swiftUI)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+                .measured()
             Button("Retry", action: retry)
                 .controlSize(.small)
                 .padding(.top, 8)
@@ -119,6 +121,7 @@ struct FailedSourceNote: View {
                         return .handled
                     })
             }
+            .measured()
             .padding(.top, 8)
         }
     }
@@ -152,7 +155,6 @@ struct FailedRead: View {
         FailedLines(error: error, retry: retry)
             .padding(.horizontal, 24)
         .padding(.top, 16)
-        .frame(maxWidth: 900, alignment: .leading)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Palette.page.swiftUI)
     }

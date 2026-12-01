@@ -2,25 +2,53 @@ import SwiftUI
 import WhoToAskKit
 
 // RecordPage is the frame every record page shares: one scroll view on the page color, the
-// content block 24 from the sides and at most 900 wide, and the rule at its leading edge.
+// content block 24 from each side at every width, and the rule at its leading edge. It reads its
+// own width and hands the page's grid to its parts and every view inside.
 struct RecordPage<Content: View>: View {
-    // content is the page's parts, top to bottom.
-    @ViewBuilder let content: () -> Content
+    // content is the page's parts, top to bottom, laid on the page's grid.
+    @ViewBuilder let content: (PageGrid) -> Content
+    // width is the width the page is given.
+    @State private var width = PageGrid.Kind.listPane.standard
 
     // body scrolls the content inside the block.
     var body: some View {
+        let grid = PageGrid(.listPane, width: width)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
-                content()
+                content(grid)
             }
             .padding(.horizontal, 24)
             .padding(.top, 16)
             .padding(.bottom, 24)
-            .frame(maxWidth: 900, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Palette.page.swiftUI)
         .overlay(alignment: .leading) { Palette.rowRule.swiftUI.frame(width: 1).ignoresSafeArea() }
+        .grid(grid, width: $width)
+    }
+}
+
+extension EnvironmentValues {
+    // pageGrid is the grid of the page a view sits on, set by the page from its own width.
+    @Entry var pageGrid = PageGrid(.listPane, width: PageGrid.Kind.listPane.standard)
+}
+
+extension PageGrid {
+    // a is track A, the first four columns of a page beside the list pane and of Search.
+    var a: CGFloat { track(from: 0, span: 4) }
+}
+
+extension View {
+    // grid hands grid to every view inside and keeps width at the width this view is given.
+    func grid(_ grid: PageGrid, width: Binding<CGFloat>) -> some View {
+        environment(\.pageGrid, grid)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width.wrappedValue = $0 }
+    }
+
+    // measured lets running text outside a table wrap at the 852-point measure, or at the
+    // block's edge where the block is narrower.
+    func measured() -> some View {
+        frame(maxWidth: PageGrid.measure, alignment: .leading)
     }
 }
 
@@ -42,14 +70,6 @@ struct PageTitle: View {
     }
 }
 
-// Tracks are the page grid's two tracks: A at 276, then B taking the rest, 12 apart.
-enum Tracks {
-    // a is track A's width.
-    static let a: CGFloat = 276
-    // gap is the space between the tracks.
-    static let gap: CGFloat = 12
-}
-
 // ColumnHead is a table's head over tracks A and B, closed by the control edge, on the page color
 // so it can stay pinned while rows scroll under it.
 struct ColumnHead: View {
@@ -57,11 +77,13 @@ struct ColumnHead: View {
     let a: String
     // b heads track B.
     let b: String
+    // grid is the page's grid.
+    @Environment(\.pageGrid) private var grid
 
     // body sets both heads.
     var body: some View {
-        HStack(spacing: Tracks.gap) {
-            Text(a).frame(width: Tracks.a, alignment: .leading).accessibilityAddTraits(.isHeader)
+        HStack(spacing: PageGrid.gap) {
+            Text(a).frame(width: grid.a, alignment: .leading).accessibilityAddTraits(.isHeader)
             Text(b).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
         }
         .font(.system(size: 11, weight: .semibold))
@@ -148,10 +170,12 @@ struct PersonTableRow: View {
     var reasons: [String] = []
     // open opens the person's page.
     let open: (String) -> Void
+    // grid is the page's grid.
+    @Environment(\.pageGrid) private var grid
 
     // body lays out the row and opens the person on a click.
     var body: some View {
-        HStack(alignment: .top, spacing: Tracks.gap) {
+        HStack(alignment: .top, spacing: PageGrid.gap) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(name)
                     .font(.system(size: 13, weight: .semibold))
@@ -161,7 +185,7 @@ struct PersonTableRow: View {
                         .frame(minHeight: 16, alignment: .leading)
                 }
             }
-            .frame(width: Tracks.a, alignment: .leading)
+            .frame(width: grid.a, alignment: .leading)
             HStack(alignment: .top, spacing: 0) {
                 ReasonsFlow(reasons: reasons).frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
@@ -242,21 +266,22 @@ struct SubjectPage: View {
 
     // body stacks the title, the heading, the facts, and the people.
     var body: some View {
-        RecordPage {
+        RecordPage { grid in
             PageTitle(text: subject.subject)
             Text(subject.heading.words)
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.secondText.swiftUI)
+                .measured()
                 .padding(.top, 4)
             FailedSourceNote(sources: failed, open: openSettings)
             markNote
-            HStack(alignment: .top, spacing: Tracks.gap) {
-                FactCell(label: "Where to ask") { channels }.frame(width: Tracks.a, alignment: .leading)
+            HStack(alignment: .top, spacing: PageGrid.gap) {
+                FactCell(label: "Where to ask") { channels }.frame(width: grid.a, alignment: .leading)
                 FactCell(label: "Declared owner") { owners }.frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.top, 16)
-            HStack(alignment: .top, spacing: Tracks.gap) {
-                FactCell(label: "Related subjects") { related }.frame(width: Tracks.a, alignment: .leading)
+            HStack(alignment: .top, spacing: PageGrid.gap) {
+                FactCell(label: "Related subjects") { related }.frame(width: grid.a, alignment: .leading)
                 FactCell(label: "Facts") { facts }.frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.top, 12)
@@ -275,6 +300,7 @@ struct SubjectPage: View {
             Text(markError)
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.text.swiftUI)
+                .measured()
                 .padding(.top, 8)
         } else if let marked = subject.marked, let line = RecordModel.markLine(marked) {
             HStack(spacing: 6) {
@@ -284,6 +310,7 @@ struct SubjectPage: View {
                 TextLink(text: "Undo", help: "Take the out-of-date mark off this subject", action: undo)
                     .font(.system(size: 13))
             }
+            .measured()
             .padding(.top, 8)
         }
     }
@@ -413,12 +440,13 @@ struct ChannelPage: View {
 
     // body stacks the title, the topic, the link, and the subjects.
     var body: some View {
-        RecordPage {
+        RecordPage { grid in
             PageTitle(text: "#\(channel.name)")
             Text(channel.topic.isEmpty ? "No topic set." : channel.topic)
                 .font(.system(size: 13))
                 .foregroundStyle(channel.topic.isEmpty ? Palette.secondText.swiftUI : Palette.text.swiftUI)
                 .fixedSize(horizontal: false, vertical: true)
+                .measured()
                 .padding(.top, 4)
             if slackFailed {
                 FailedSourceNote(sources: ["slack"], open: openSettings)
@@ -434,9 +462,9 @@ struct ChannelPage: View {
                     EmptyRow(text: "No subject matches this channel.")
                 }
                 ForEach(channel.subjects, id: \.self) { name in
-                    HStack(alignment: .firstTextBaseline, spacing: Tracks.gap) {
+                    HStack(alignment: .firstTextBaseline, spacing: PageGrid.gap) {
                         TextLink(text: name, help: "Open \(name)") { openSubject(name) }
-                            .frame(width: Tracks.a, alignment: .leading)
+                            .frame(width: grid.a, alignment: .leading)
                         Text(headings[name]?.words ?? "")
                             .font(.system(size: 13))
                             .foregroundStyle(Palette.secondText.swiftUI)
@@ -470,16 +498,17 @@ struct TeamPage: View {
 
     // body stacks the title, the kind, the members, and what is declared.
     var body: some View {
-        RecordPage {
+        RecordPage { grid in
             PageTitle(text: team.name)
             Text(kind)
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.secondText.swiftUI)
+                .measured()
                 .padding(.top, 4)
                 .help(Self.only)
                 .accessibilityHint(Self.only)
             Section {
-                members
+                members(grid)
             } header: {
                 ColumnHead(a: "Members, by name", b: "Role").padding(.top, 16)
             }
@@ -489,9 +518,9 @@ struct TeamPage: View {
                 }
                 ForEach(team.declared.indices, id: \.self) { i in
                     let item = team.declared[i]
-                    HStack(alignment: .firstTextBaseline, spacing: Tracks.gap) {
+                    HStack(alignment: .firstTextBaseline, spacing: PageGrid.gap) {
                         TextLink(text: item.subject, help: "Open \(item.subject)") { openSubject(item.subject) }
-                            .frame(width: Tracks.a, alignment: .leading)
+                            .frame(width: grid.a, alignment: .leading)
                         Text(item.by)
                             .font(.system(size: 13))
                             .foregroundStyle(Palette.text.swiftUI)
@@ -513,29 +542,29 @@ struct TeamPage: View {
         return team.org.isEmpty ? base : "\(base), \(team.org)"
     }
 
-    // members lists the members by name, the closed accounts as the last group.
-    @ViewBuilder private var members: some View {
+    // members lists the members by name on grid, the closed accounts as the last group.
+    @ViewBuilder private func members(_ grid: PageGrid) -> some View {
         let sorted = team.members.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         let open = sorted.filter { !$0.isDeactivated }
         let closed = sorted.filter(\.isDeactivated)
         if sorted.isEmpty {
             EmptyRow(text: "No members on record.")
         }
-        ForEach(open) { row($0) }
+        ForEach(open) { row($0, grid) }
         if !closed.isEmpty {
             GroupRow(text: "Account closed")
-            ForEach(closed) { row($0) }
+            ForEach(closed) { row($0, grid) }
         }
     }
 
-    // row is one member: the name in 13 semibold on A and the role in 12 second text on B.
-    private func row(_ person: CoverPerson) -> some View {
+    // row is one member on grid: the name in 13 semibold on A and the role in 12 second text on B.
+    private func row(_ person: CoverPerson, _ grid: PageGrid) -> some View {
         let role = roles[person.id] ?? ""
-        return HStack(alignment: .firstTextBaseline, spacing: Tracks.gap) {
+        return HStack(alignment: .firstTextBaseline, spacing: PageGrid.gap) {
             Text(person.name)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Palette.text.swiftUI)
-                .frame(width: Tracks.a, alignment: .leading)
+                .frame(width: grid.a, alignment: .leading)
             Text(role)
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.secondText.swiftUI)

@@ -13,6 +13,11 @@ struct AreasPage: View {
     let openSettings: () -> Void
     // openSubject opens a subject's page.
     let openSubject: (String) -> Void
+    // width is the width the page is given.
+    @State private var width = PageGrid.Kind.areas.standard
+
+    // grid is the page's grid at its width.
+    private var grid: PageGrid { PageGrid(.areas, width: width) }
 
     // body stacks the title, the sub line, the field, the note, the columns, and the notice.
     var body: some View {
@@ -25,6 +30,7 @@ struct AreasPage: View {
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.secondText.swiftUI)
                     .fixedSize(horizontal: false, vertical: true)
+                    .measured()
                     .padding(.top, 4)
                 FailedSourceNote(sources: failed, open: openSettings)
                 AreaField(model: model).padding(.top, 16)
@@ -33,6 +39,7 @@ struct AreasPage: View {
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.secondText.swiftUI)
                         .fixedSize(horizontal: false, vertical: true)
+                        .measured()
                         .padding(.top, 8)
                 }
                 if let error = model.error {
@@ -50,10 +57,10 @@ struct AreasPage: View {
             .padding(.horizontal, 24)
             .padding(.top, 16)
             .padding(.bottom, 24)
-            .frame(maxWidth: 900, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Palette.page.swiftUI)
+        .grid(grid, width: $width)
         .task { if model.choices.isEmpty { await model.loadChoices() } }
     }
 
@@ -88,7 +95,7 @@ struct AreasPage: View {
                 .padding(.top, 2)
             Palette.controlEdge.swiftUI.frame(height: 1).padding(.top, 8)
         }
-        .frame(minWidth: 159, maxWidth: 204, alignment: .leading)
+        .frame(width: track(heading), alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(count) \(count == 1 ? "subject" : "subjects") with \(Self.spoken(heading))")
         .accessibilityAddTraits(.isHeader)
@@ -134,7 +141,12 @@ struct AreasPage: View {
                 .padding(.top, 8)
             }
         }
-        .frame(minWidth: 159, maxWidth: 204, alignment: .leading)
+        .frame(width: track(heading), alignment: .leading)
+    }
+
+    // track is the width of heading's column, three lattice columns of the page's twelve.
+    private func track(_ heading: Heading) -> CGFloat {
+        grid.track(from: 3 * (Heading.all.firstIndex(of: heading) ?? 0), span: 3)
     }
 }
 

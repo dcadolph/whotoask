@@ -20,21 +20,28 @@ struct SearchPage: View {
     @State private var hovered: String?
     // fieldFocused says the caret is in the question field.
     @FocusState private var fieldFocused: Bool
+    // width is the width the page is given.
+    @State private var width = PageGrid.Kind.search.standard
+
+    // appWidth is the width of the app column, fixed at the end of track A in the channel table.
+    static let appWidth: CGFloat = 84
+
+    // grid is the page's grid at its width.
+    private var grid: PageGrid { PageGrid(.search, width: width) }
 
     // trackA is the width of the first track.
-    static let trackA: CGFloat = 276
-    // channelWidth and appWidth split track A in the channel table, so the topic still starts
-    // on track B's edge.
-    static let channelWidth: CGFloat = 180
-    // appWidth is the width of the app column.
-    static let appWidth: CGFloat = 84
+    private var trackA: CGFloat { grid.a }
+
+    // channelWidth is track A less the app column and its gap, so the topic still starts on
+    // track B's edge.
+    private var channelWidth: CGFloat { trackA - Self.appWidth - PageGrid.gap }
 
     // body stacks the field, the hint, and each table that has rows.
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 field
-                hint.padding(.top, 8)
+                hint.measured().padding(.top, 8)
                 FailedSourceNote(sources: failed, open: openSettings)
                 if let failure = model.failure {
                     FailedLines(error: failure) { Task { await model.ask(model.query) } }
@@ -44,6 +51,7 @@ struct SearchPage: View {
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.text.swiftUI)
                         .fixedSize(horizontal: false, vertical: true)
+                        .measured()
                         .padding(.top, 16)
                 }
                 if !model.closest.isEmpty { closest.padding(.top, 16) }
@@ -54,10 +62,10 @@ struct SearchPage: View {
             .padding(.horizontal, 24)
             .padding(.top, 16)
             .padding(.bottom, 24)
-            .frame(maxWidth: 900, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Palette.page.swiftUI)
+        .grid(grid, width: $width)
         .onAppear { fieldFocused = true }
         .onChange(of: askField) { fieldFocused = true }
     }
@@ -137,7 +145,7 @@ struct SearchPage: View {
                         .frame(minHeight: 16, alignment: .leading)
                 }
             }
-            .frame(width: Self.trackA, alignment: .leading)
+            .frame(width: trackA, alignment: .leading)
             HStack(alignment: .top, spacing: 0) {
                 ReasonsFlow(reasons: person.reasons ?? [])
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -181,7 +189,7 @@ struct SearchPage: View {
     private var channels: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                Text("Ask in").frame(width: Self.channelWidth, alignment: .leading).accessibilityAddTraits(.isHeader)
+                Text("Ask in").frame(width: channelWidth, alignment: .leading).accessibilityAddTraits(.isHeader)
                 Text("App").frame(width: Self.appWidth, alignment: .leading).accessibilityAddTraits(.isHeader)
                 Text("Topic").frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
             }
@@ -207,7 +215,7 @@ struct SearchPage: View {
                                 .help("No link on record for this channel.")
                         }
                     }
-                    .frame(width: Self.channelWidth, alignment: .leading)
+                    .frame(width: channelWidth, alignment: .leading)
                     Text(app)
                         .foregroundStyle(Palette.secondText.swiftUI)
                         .frame(width: Self.appWidth, alignment: .leading)
@@ -226,7 +234,7 @@ struct SearchPage: View {
             head("Teams of record", "Team in the org chart")
             ForEach(model.teams) { team in
                 ruled {
-                    Text(team.name).foregroundStyle(Palette.text.swiftUI).frame(width: Self.trackA, alignment: .leading)
+                    Text(team.name).foregroundStyle(Palette.text.swiftUI).frame(width: trackA, alignment: .leading)
                     Text(team.team ?? "").foregroundStyle(Palette.secondText.swiftUI)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -276,7 +284,7 @@ struct SearchPage: View {
     // head is a column head over tracks A and B.
     private func head(_ a: String, _ b: String) -> some View {
         HStack(spacing: 12) {
-            Text(a).frame(width: Self.trackA, alignment: .leading).accessibilityAddTraits(.isHeader)
+            Text(a).frame(width: trackA, alignment: .leading).accessibilityAddTraits(.isHeader)
             Text(b).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
         }
         .font(.system(size: 11, weight: .semibold))

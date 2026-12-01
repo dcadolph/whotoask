@@ -18,10 +18,16 @@ struct PersonPage: View {
     // openSettings opens where a failed source's link goes.
     var openSettings: () -> Void = {}
 
-    // trackA is the width of the first track.
-    static let trackA: CGFloat = 276
+    // width is the width the page is given.
+    @State private var width = PageGrid.Kind.listPane.standard
 
-    // body stacks the parts from the title down inside the 900-point content block.
+    // grid is the page's grid at its width.
+    private var grid: PageGrid { PageGrid(.listPane, width: width) }
+
+    // trackA is the width of the first track.
+    private var trackA: CGFloat { grid.a }
+
+    // body stacks the parts from the title down inside the content block, which fills the page.
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -47,16 +53,17 @@ struct PersonPage: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.secondText.swiftUI)
                     .fixedSize(horizontal: false, vertical: true)
+                    .measured()
                     .padding(.top, 16)
             }
             .padding(.horizontal, 24)
             .padding(.top, 16)
             .padding(.bottom, 24)
-            .frame(maxWidth: 900, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Palette.page.swiftUI)
         .overlay(alignment: .leading) { Palette.rowRule.swiftUI.frame(width: 1).ignoresSafeArea() }
+        .grid(grid, width: $width)
     }
 
     // roleLine is the title and team in second text, led by "Account closed." for a closed account.
@@ -98,7 +105,7 @@ struct PersonPage: View {
                 }
                 pair("Contact") { contact }
             }
-            .frame(width: Self.trackA, alignment: .leading)
+            .frame(width: trackA, alignment: .leading)
             pair("On record for") {
                 let topics = person.topics ?? []
                 Text(topics.isEmpty ? "No subject on record" : topics.joined(separator: ", "))
@@ -145,7 +152,7 @@ struct PersonPage: View {
     @ViewBuilder private var table: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                head("Subject").frame(width: Self.trackA, alignment: .leading)
+                head("Subject").frame(width: trackA, alignment: .leading)
                 head("Also on record, by name").frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.top, 8)
@@ -192,7 +199,7 @@ struct PersonPage: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(a)
                 .foregroundStyle(second ? Palette.secondText.swiftUI : Palette.text.swiftUI)
-                .frame(width: b == nil ? nil : Self.trackA, alignment: .leading)
+                .frame(width: b == nil ? nil : trackA, alignment: .leading)
                 .frame(maxWidth: b == nil ? .infinity : nil, alignment: .leading)
             if let b {
                 Text(b)

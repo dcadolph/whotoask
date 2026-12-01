@@ -22,11 +22,14 @@ struct MyRecordPage: View {
     @State private var picking = false
     // removing asks the user to confirm Remove Me.
     @State private var removing = false
+    // width is the width the page is given.
+    @State private var width = PageGrid.Kind.myRecord.standard
 
-    // keyWidth is the key track. valueWidth is the value track. rightWidth is the right half.
+    // keyWidth is the key track, fixed at the start of the left half.
     static let keyWidth: CGFloat = 132
-    // valueWidth is the value track's width at the default size.
-    static let valueWidth: CGFloat = 276
+
+    // grid is the page's grid at its width.
+    private var grid: PageGrid { PageGrid(.myRecord, width: width) }
 
     // body shows the tied record, the sentence for why none is tied, a failed read, or the late
     // spinner while the record is read.
@@ -44,6 +47,7 @@ struct MyRecordPage: View {
             }
         }
         .background(Palette.page.swiftUI)
+        .grid(grid, width: $width)
         .task { await load() }
         .sheet(isPresented: $picking) { PickSheet(people: people, model: model) { Task { await load() } } }
     }
@@ -68,7 +72,7 @@ struct MyRecordPage: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 6)
                     }
-                    .frame(width: Self.keyWidth + 12 + Self.valueWidth, alignment: .leading)
+                    .frame(width: grid.track(from: 0, span: 6), alignment: .leading)
                     VStack(alignment: .leading, spacing: 0) {
                         head("Your past conversations")
                         if conversations.isEmpty {
@@ -83,7 +87,6 @@ struct MyRecordPage: View {
             .padding(.horizontal, 24)
             .padding(.top, 16)
             .padding(.bottom, 24)
-            .frame(maxWidth: 900, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { footBar }
@@ -162,7 +165,6 @@ struct MyRecordPage: View {
         .padding(.horizontal, 24)
         .padding(.top, 16)
         .padding(.bottom, 24)
-        .frame(maxWidth: 900)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Palette.page.swiftUI)
         .overlay(alignment: .top) { Palette.rowRule.swiftUI.frame(height: 1) }
@@ -189,6 +191,7 @@ struct MyRecordPage: View {
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.text.swiftUI)
                     .fixedSize(horizontal: false, vertical: true)
+                    .measured()
                     .padding(.top, 4)
                 if me.canPick && (me.conflict ?? []).isEmpty {
                     Button("Pick My Record…") { picking = true }
@@ -199,7 +202,7 @@ struct MyRecordPage: View {
         }
         .padding(.horizontal, 24)
         .padding(.top, 16)
-        .frame(maxWidth: 900, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
