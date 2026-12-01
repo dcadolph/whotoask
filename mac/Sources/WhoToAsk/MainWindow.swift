@@ -60,6 +60,23 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         }
     }
 
+    // key is the item's shortcut with Command, from section 6.1 of the design note.
+    var key: KeyEquivalent {
+        switch self {
+        case .search: "f"
+        case .home: "1"
+        case .subjects: "2"
+        case .areas: "3"
+        case .channels: "4"
+        case .teams: "5"
+        case .people: "6"
+        case .pages: "7"
+        case .myRecord: "8"
+        case .history: "y"
+        case .sources: "9"
+        }
+    }
+
     // built is the sections whose pages exist. A row appears in the unit that builds its page.
     static let built: Set<SidebarItem> = [.search, .people, .myRecord]
 
@@ -71,6 +88,44 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         ("Yours", [.pages, .myRecord, .history]),
         ("This Mac", [.sources]),
     ].map { ($0.0, $0.1.filter(built.contains)) }.filter { !$0.1.isEmpty }
+
+    // shown is the built sections in sidebar order.
+    static let shown: [SidebarItem] = groups.flatMap(\.1)
+}
+
+// WindowKeys is what the Go menu acts on while the main window is in front.
+struct WindowKeys {
+    // open shows a section, and on Search puts the caret in the question field.
+    let open: (SidebarItem) -> Void
+    // filter puts the caret in the list pane's filter, nil when the page has no list pane.
+    let filter: (() -> Void)?
+}
+
+extension FocusedValues {
+    // windowKeys is the main window's keys, nil when another window is in front.
+    @Entry var windowKeys: WindowKeys?
+}
+
+// GoCommands is the Go menu: one item per built section with its key, then the filter key. Each
+// item is disabled while the main window is not in front, so its keys mean nothing elsewhere.
+struct GoCommands: Commands {
+    // keys acts on the main window when it is in front.
+    @FocusedValue(\.windowKeys) private var keys
+
+    // body lists the sections in sidebar order and the filter item under them.
+    var body: some Commands {
+        CommandMenu("Go") {
+            ForEach(SidebarItem.shown) { item in
+                Button(item.title) { keys?.open(item) }
+                    .keyboardShortcut(item.key, modifiers: .command)
+                    .disabled(keys == nil)
+            }
+            Divider()
+            Button("Filter the List") { keys?.filter?() }
+                .keyboardShortcut("f", modifiers: [.command, .option])
+                .disabled(keys?.filter == nil)
+        }
+    }
 }
 
 extension Token {
@@ -101,6 +156,10 @@ struct MainWindowView: View {
     @State private var history: [Place] = []
     // ahead holds the pages Back left, for Forward, the next one last.
     @State private var ahead: [Place] = []
+    // askField counts ⌘F presses, each of which puts the caret in the question field.
+    @State private var askField = 0
+    // filterField counts ⌥⌘F presses, each of which puts the caret in the list pane's filter.
+    @State private var filterField = 0
 
     // init reads people and answers through the core settings holds.
     init(settings: SettingsModel, owl: SearchModel, request: WindowRequest) {
@@ -119,7 +178,7 @@ struct MainWindowView: View {
                 NavigationSplitView {
                     sidebar
                 } detail: {
-                    SearchPage(model: search, openPerson: openPerson).toolbar { searchToolbar }
+                    SearchPage(model: search, openPerson: openPerson, askField: askField).toolbar { searchToolbar }
                 }
             } else if open == .myRecord {
                 NavigationSplitView {
@@ -131,7 +190,8 @@ struct MainWindowView: View {
                 NavigationSplitView {
                     sidebar
                 } content: {
-                    ListPane(rows: people.map(\.name), keys: people.map { [$0.name, $0.title, $0.team] }, selected: $selected)
+                    ListPane(rows: people.map(\.name), keys: people.map { [$0.name, $0.title, $0.team] },
+                             selected: $selected, filterField: filterField)
                         .navigationSplitViewColumnWidth(216)
                 } detail: {
                     Group {
@@ -146,6 +206,13 @@ struct MainWindowView: View {
             }
         }
         .navigationTitle(open.title)
+        .focusedSceneValue(\.windowKeys, WindowKeys(
+            open: { item in
+                if item == .search { askField += 1 }
+                if item != open { go(Place(section: item, person: nil)) }
+            },
+            filter: open == .search || open == .myRecord ? nil : { filterField += 1 }
+        ))
         .containerBackground(Palette.behindSidebar.swiftUI, for: .window)
         .frame(minWidth: 920, minHeight: 666)
         .task {
@@ -326,10 +393,18 @@ struct ListPane: View {
     let keys: [[String]]
     // selected is the index of the row the page shows.
     @Binding var selected: Int
+    // filterField counts ⌥⌘F presses, each of which puts the caret in the filter.
+    var filterField = 0
     // filter is the text in the filter field.
     @State private var filter = ""
     // focused says the keys are in the list.
     @FocusState private var focused: Bool
+    // filtering says the caret is in the filter.
+    @FocusState private var filtering: Bool
+    // typed is the letters typed into the list in a row, for jumping to a name.
+    @State private var typed = ""
+    // typedAt is when the last letter was typed, so a pause starts a new jump.
+    @State private var typedAt = Date.distantPast
     // active says the window is the key window.
     @Environment(\.appearsActive) private var active
 
@@ -354,14 +429,40 @@ struct ListPane: View {
             }
             .focusable()
             .focused($focused)
-            .onKeyPress(.upArrow) { move(-1, scroll) }
-            .onKeyPress(.downArrow) { move(1, scroll) }
+            .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                let down = press.key == .downArrow
+                return move(down ? 1 : -1, toEdge: press.modifiers.contains(.option), scroll)
+            }
+            .onKeyPress(characters: .alphanumerics) { press in
+                guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+                return jump(press.characters, scroll)
+            }
         }
         .safeAreaInset(edge: .top, spacing: 0) { filterBar }
         .background(Palette.listPane.swiftUI)
         .onChange(of: filter) {
             if let first = visible.first, !visible.contains(selected) { selected = first }
         }
+        .onChange(of: filterField) { filtering = true }
+    }
+
+    // jump selects the first shown row whose label starts with the letters typed in a row, a
+    // pause of a second starting over, and keeps it in view.
+    private func jump(_ letters: String, _ scroll: ScrollViewProxy) -> KeyPress.Result {
+        let now = Date()
+        typed = now.timeIntervalSince(typedAt) > 1 ? letters : typed + letters
+        typedAt = now
+        guard let row = Self.firstRow(startingWith: typed, in: visible.map { ($0, rows[$0]) }) else {
+            return .handled
+        }
+        selected = row
+        scroll.scrollTo(row)
+        return .handled
+    }
+
+    // firstRow returns the first row whose label starts with prefix, ignoring case and accents.
+    static func firstRow(startingWith prefix: String, in rows: [(Int, String)]) -> Int? {
+        rows.first { $0.1.range(of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil }?.0
     }
 
     // visible is the rows the filter lets through, in order: each row with a key that holds
@@ -409,12 +510,14 @@ struct ListPane: View {
             }
     }
 
-    // move steps the selection by delta and keeps the row in view.
-    private func move(_ delta: Int, _ scroll: ScrollViewProxy) -> KeyPress.Result {
+    // move steps the selection by delta, or to the last or first shown row when toEdge is set,
+    // and keeps the row in view.
+    private func move(_ delta: Int, toEdge: Bool = false, _ scroll: ScrollViewProxy) -> KeyPress.Result {
         let shown = visible
         guard !shown.isEmpty else { return .handled }
         let at = shown.firstIndex(of: selected) ?? (delta > 0 ? -1 : shown.count)
-        let next = shown[min(max(at + delta, 0), shown.count - 1)]
+        let step = toEdge ? (delta > 0 ? shown.count : -shown.count) : delta
+        let next = shown[min(max(at + step, 0), shown.count - 1)]
         Probe.note("B10 arrow", "from \(selected) to \(next)")
         selected = next
         scroll.scrollTo(next)
@@ -430,6 +533,17 @@ struct ListPane: View {
             TextField("Name, title, or team", text: $filter)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
+                .focused($filtering)
+                .onSubmit { focused = true }
+                .onKeyPress(.downArrow) {
+                    focused = true
+                    return .handled
+                }
+                .onKeyPress(.escape) {
+                    guard !filter.isEmpty else { return .ignored }
+                    filter = ""
+                    return .handled
+                }
         }
         .padding(.horizontal, 7)
         .frame(width: 192, height: 24)
@@ -501,6 +615,17 @@ enum DockPresence {
             NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(MainWindowID.main) == true }?
                 .makeKeyAndOrderFront(nil)
             Probe.note("B11 open", "policy \(NSApp.activationPolicy().rawValue), active \(NSApp.isActive), menus \(NSApp.mainMenu?.items.map(\.title) ?? [])")
+            Probe.note("keys", menuKeys(NSApp.mainMenu).joined(separator: "; "))
+        }
+    }
+
+    // menuKeys lists every menu item with a key as "Menu > Item = key", for the check that no
+    // window key collides with a menu key.
+    static func menuKeys(_ menu: NSMenu?, path: String = "") -> [String] {
+        (menu?.items ?? []).flatMap { item -> [String] in
+            let name = path.isEmpty ? item.title : "\(path) > \(item.title)"
+            let own = item.keyEquivalent.isEmpty ? [] : ["\(name) = \(item.keyEquivalentModifierMask.rawValue >> 17):\(item.keyEquivalent)"]
+            return own + menuKeys(item.submenu, path: name)
         }
     }
 

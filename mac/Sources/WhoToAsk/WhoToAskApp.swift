@@ -27,6 +27,7 @@ struct WhoToAskApp: App {
         .defaultSize(width: 1100, height: 720)
         .windowResizability(.contentMinSize)
         .defaultLaunchBehavior(.suppressed)
+        .commands { GoCommands() }
         Settings {
             SettingsView(model: app.settings)
         }

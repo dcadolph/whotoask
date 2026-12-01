@@ -10,6 +10,8 @@ struct SearchPage: View {
     @ObservedObject var model: SearchModel
     // openPerson opens a person's page in People.
     let openPerson: (String) -> Void
+    // askField counts ⌘F presses, each of which puts the caret in the question field.
+    var askField = 0
     // hovered is the person row under the pointer.
     @State private var hovered: String?
     // fieldFocused says the caret is in the question field.
@@ -49,6 +51,7 @@ struct SearchPage: View {
         }
         .background(Palette.page.swiftUI)
         .onAppear { fieldFocused = true }
+        .onChange(of: askField) { fieldFocused = true }
     }
 
     // field is the question field, 36 tall, with the magnifying glass and the focus ring.
