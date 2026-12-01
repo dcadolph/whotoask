@@ -145,6 +145,7 @@ struct SearchPage: View {
                     .font(.system(size: over ? 12 : 10, weight: lit ? .bold : .regular))
                     .foregroundStyle(over ? Palette.link.swiftUI : lit ? Palette.text.swiftUI : Palette.secondText.swiftUI)
                     .frame(width: 20, height: 16, alignment: .trailing)
+                    .accessibilityHidden(true)
             }
         }
         .padding(.vertical, 6)
@@ -169,15 +170,20 @@ struct SearchPage: View {
         }
         .pointerStyle(.link)
         .onTapGesture { openPerson(person.id) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SpokenText.person(name: person.name, role: person.groupedRole, closed: person.isDeactivated,
+                                          reasons: person.reasons ?? []))
+        .accessibilityAddTraits(marked ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { openPerson(person.id) }
     }
 
     // channels is the table of channels to ask in, each a link with its topic.
     private var channels: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                Text("Ask in").frame(width: Self.channelWidth, alignment: .leading)
-                Text("App").frame(width: Self.appWidth, alignment: .leading)
-                Text("Topic").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Ask in").frame(width: Self.channelWidth, alignment: .leading).accessibilityAddTraits(.isHeader)
+                Text("App").frame(width: Self.appWidth, alignment: .leading).accessibilityAddTraits(.isHeader)
+                Text("Topic").frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
             }
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(Palette.secondText.swiftUI)
@@ -194,6 +200,7 @@ struct SearchPage: View {
                                 .foregroundStyle(Palette.link.swiftUI)
                                 .pointerStyle(.link)
                                 .help("\(channel.topic.map { "\($0). " } ?? "")Opens in \(app).")
+                                .accessibilityLabel(SpokenText.link("Open in \(app)", to: channel.name))
                         } else {
                             Text("#\(channel.name)")
                                 .foregroundStyle(Palette.text.swiftUI)
@@ -244,6 +251,12 @@ struct SearchPage: View {
                 .contentShape(Rectangle())
                 .pointerStyle(.link)
                 .onTapGesture { openPerson(result.id) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(SpokenText.person(
+                    name: result.name, role: Role.line(title: result.title, team: result.team, deactivated: false),
+                    closed: result.isDeactivated))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { openPerson(result.id) }
             }
         }
     }
@@ -263,8 +276,8 @@ struct SearchPage: View {
     // head is a column head over tracks A and B.
     private func head(_ a: String, _ b: String) -> some View {
         HStack(spacing: 12) {
-            Text(a).frame(width: Self.trackA, alignment: .leading)
-            Text(b).frame(maxWidth: .infinity, alignment: .leading)
+            Text(a).frame(width: Self.trackA, alignment: .leading).accessibilityAddTraits(.isHeader)
+            Text(b).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
         }
         .font(.system(size: 11, weight: .semibold))
         .foregroundStyle(Palette.secondText.swiftUI)
@@ -282,6 +295,7 @@ struct SearchPage: View {
             .padding(.vertical, 6)
             .overlay(alignment: .bottom) { Palette.rowRule.swiftUI.frame(height: 1) }
             .padding(.bottom, 1)
+            .accessibilityAddTraits(.isHeader)
     }
 
     // ruled is one ruled table row of 13-point text.

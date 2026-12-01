@@ -32,6 +32,7 @@ struct PersonPage: View {
                     .foregroundStyle(Palette.text.swiftUI)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+                    .accessibilityAddTraits(.isHeader)
                 roleLine.padding(.top, 4)
                 if let email = person.email, !email.isEmpty {
                     Text(email)
@@ -83,6 +84,7 @@ struct PersonPage: View {
                                 Text(manager.name).foregroundStyle(Palette.text.swiftUI)
                                 Image(systemName: "chevron.right").font(.system(size: 10))
                                     .foregroundStyle(Palette.secondText.swiftUI)
+                                    .accessibilityHidden(true)
                             }
                         }
                         .buttonStyle(.plain)
@@ -133,6 +135,7 @@ struct PersonPage: View {
             Text(label)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Palette.secondText.swiftUI)
+                .accessibilityAddTraits(.isHeader)
             value().font(.system(size: 13))
         }
     }
@@ -172,6 +175,7 @@ struct PersonPage: View {
         Text(text)
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(Palette.secondText.swiftUI)
+            .accessibilityAddTraits(.isHeader)
     }
 
     // group is a group label row inside the table.

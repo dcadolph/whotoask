@@ -200,7 +200,8 @@ struct MainWindowView: View {
                 NavigationSplitView {
                     sidebar
                 } content: {
-                    ListPane(rows: people.map(\.name), keys: people.map { [$0.name, $0.title, $0.team] },
+                    ListPane(title: SidebarItem.people.title, rows: people.map(\.name),
+                             keys: people.map { [$0.name, $0.title, $0.team] },
                              selected: $selected, filterField: filterField, loading: !peopleRead,
                              retry: settings.peopleError == nil ? nil : { Task { await readPeople() } })
                         .navigationSplitViewColumnWidth(216)
@@ -426,6 +427,8 @@ struct SidebarView: View {
         }
         .buttonStyle(.plain)
         .help(item.help)
+        .accessibilityAddTraits(item == open ? .isSelected : [])
+        .accessibilityHint(SpokenText.hint(item.help))
         .listRowBackground(
             item == open
                 ? RoundedRectangle(cornerRadius: 6)
@@ -456,6 +459,8 @@ struct SidebarView: View {
 // ListPane is the list pane: a pinned filter bar, then one row per item, with the row the page
 // shows in rust.
 struct ListPane: View {
+    // title names the pane to VoiceOver, as in "People".
+    var title = ""
     // rows is the pane's labels, in order.
     let rows: [String]
     // keys holds the words each row is found by, such as a person's name, title, and team.
@@ -495,6 +500,8 @@ struct ListPane: View {
             }
             .focusable()
             .focused($focused)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(title)
             .onKeyPress(keys: [.upArrow, .downArrow]) { press in
                 let down = press.key == .downArrow
                 return move(down ? 1 : -1, toEdge: press.modifiers.contains(.option), scroll)
@@ -626,6 +633,8 @@ struct ListPane: View {
                 focused = true
                 Probe.note("B10 click", "row \(i), focused \(focused)")
             }
+            .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { selected = i }
     }
 
     // move steps the selection by delta, or to the last or first shown row when toEdge is set,

@@ -157,6 +157,7 @@ struct MyRecordPage: View {
             Button("Remove Me from This Index…") { removing = true }
                 .buttonStyle(PlainFaceButton())
                 .help("Remove your record from this index. Asks first")
+                .accessibilityHint("Asks before it removes anything")
         }
         .padding(.horizontal, 24)
         .padding(.top, 16)
@@ -221,6 +222,7 @@ struct MyRecordPage: View {
             .lineHeight(.exact(points: 32))
             .foregroundStyle(Palette.text.swiftUI)
             .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
     }
 
     // second is a line of 13-point second text.
@@ -237,6 +239,7 @@ struct MyRecordPage: View {
             .padding(.top, 8)
             .padding(.bottom, 7)
             .overlay(alignment: .bottom) { Palette.controlEdge.swiftUI.frame(height: 1) }
+            .accessibilityAddTraits(.isHeader)
     }
 
     // day writes a conversation's time as a date, such as "Nov 26, 2026".
@@ -306,6 +309,9 @@ struct PickSheet: View {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { marked = person.id }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(marked == person.id ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAction { marked = person.id }
             }
             HStack {
                 Spacer()

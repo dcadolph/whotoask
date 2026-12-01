@@ -441,6 +441,9 @@ struct PersonRow: View {
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SpokenText.person(name: person.name, role: person.groupedRole, closed: person.isDeactivated,
+                                          reasons: person.reasons ?? []))
     }
 }
 
@@ -463,6 +466,10 @@ struct ClosestRow: View {
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, minHeight: 43, alignment: .leading)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SpokenText.person(
+            name: hit.name, role: Role.line(title: hit.title, team: hit.team, deactivated: false),
+            closed: hit.isDeactivated))
     }
 }
 
@@ -483,7 +490,7 @@ struct ChannelRow: View {
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.link.swiftUI)
                     .pointerStyle(.link)
-                    .accessibilityLabel("Open in \(ChatApp.name(for: url)), \(channel.name)")
+                    .accessibilityLabel(SpokenText.link("Open in \(ChatApp.name(for: url))", to: channel.name))
                 Spacer(minLength: 8)
                 Text("Opens in \(ChatApp.name(for: url))")
                     .font(.system(size: 12))
