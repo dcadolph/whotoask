@@ -913,6 +913,8 @@ public struct SubjectAnswer: Codable, Sendable {
     public let related: [String]
     // facts are the recorded facts that name it.
     public let facts: [SubjectFact]
+    // marked is when the user marked it out of date on this Mac, RFC 3339, nil when unmarked.
+    public let marked: String?
 }
 
 // ListedChannel is one channel: its topic, the subjects it carries, and its link. It names no

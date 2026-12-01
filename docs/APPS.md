@@ -39,7 +39,9 @@ takes a question or a name and shows every reason a person is on record in full,
 first, with Copy as Text (⇧⌘C) for the answer. People lists everyone by name, with a filter
 (⌥⌘F) on name, title, and team, and opens one person's page at a time. A subject's page shows its
 heading, where to ask, its declared owners apart, related subjects, facts, and everyone on record
-by name with why. A channel's page shows its topic and the subjects it matches, and never its
+by name with why. Mark Out of Date in the toolbar marks the subject shown out of date on this
+Mac, and its page then says so with the day and an Undo link. Nothing else reads the mark. A
+channel's page shows its topic and the subjects it matches, and never its
 members. A team's page shows its members by name and what it is declared to own. Areas takes
 subjects and folders the index offers and files each subject under how many people with an open
 account are on record for it, the four counts the `risk --area` command prints. Back and Forward (⌘[ and

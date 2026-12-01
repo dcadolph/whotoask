@@ -89,6 +89,9 @@ public final class RecordModel: ObservableObject {
     @Published public private(set) var team: TeamAnswer?
     // pageError says why the page's subject or team could not be read, nil when it was.
     @Published public private(set) var pageError: String?
+    // markError says why the last mark or undo failed, nil when it did not. It clears when the
+    // page changes.
+    @Published public private(set) var markError: String?
     // core is the open index, nil when none is open.
     private var core: Core?
     // reads counts page reads, so only the newest one lands.
@@ -110,6 +113,7 @@ public final class RecordModel: ObservableObject {
         subject = nil
         team = nil
         pageError = nil
+        markError = nil
     }
 
     // headings maps each subject's name to its heading, for the rows that show one beside a
@@ -152,6 +156,7 @@ public final class RecordModel: ObservableObject {
         guard let core else { return }
         reads += 1
         let mine = reads
+        markError = nil
         do {
             let answer = try await core.subject(name)
             guard mine == reads else { return }
@@ -162,6 +167,37 @@ public final class RecordModel: ObservableObject {
             subject = nil
             pageError = SearchModel.describe(error)
         }
+    }
+
+    // toggleMark marks the subject the page shows out of date, or takes the mark off when it is
+    // marked, and lands the answer the core returns. A failure says why in markError.
+    public func toggleMark(now: Date = Date()) async {
+        guard let core, let shown = subject else { return }
+        reads += 1
+        let mine = reads
+        do {
+            let answer = shown.marked == nil
+                ? try await core.markSubject(shown.subject, now: now)
+                : try await core.unmarkSubject(shown.subject)
+            guard mine == reads else { return }
+            subject = answer
+            markError = nil
+        } catch {
+            guard mine == reads else { return }
+            markError = SearchModel.describe(error)
+        }
+    }
+
+    // markLine is the out-of-date line for a subject marked at marked, an RFC 3339 time, with the
+    // local day it was marked, such as "You marked this subject out of date on this Mac. Dec 1,
+    // 2026." It is nil for a time that does not read.
+    public static func markLine(_ marked: String, in zone: TimeZone = .current) -> String? {
+        let parse = ISO8601DateFormatter()
+        guard let date = parse.date(from: marked) else { return nil }
+        var style = Date.FormatStyle().month(.abbreviated).day().year()
+        style.timeZone = zone
+        style.locale = Locale(identifier: "en_US_POSIX")
+        return "You marked this subject out of date on this Mac. \(date.formatted(style))."
     }
 
     // showTeam reads the team with id into the page.

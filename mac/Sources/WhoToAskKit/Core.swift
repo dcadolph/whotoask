@@ -95,6 +95,18 @@ public final class Core: @unchecked Sendable {
         try await run { self.handle.subject(name, error: $0) }
     }
 
+    // markSubject marks the subject called name out of date on this Mac at now and returns its
+    // answer. A subject already marked keeps its first time. The mark is kept on this Mac and no
+    // answer but the subject's own reads it.
+    public func markSubject(_ name: String, now: Date = Date()) async throws -> SubjectAnswer {
+        try await run(on: writes) { self.handle.markSubject(name, nowUnix: Self.unix(now), error: $0) }
+    }
+
+    // unmarkSubject takes the out-of-date mark off the subject called name and returns its answer.
+    public func unmarkSubject(_ name: String) async throws -> SubjectAnswer {
+        try await run(on: writes) { self.handle.unmarkSubject(name, error: $0) }
+    }
+
     // channels lists every channel with its topic, subjects, and link, sorted by name.
     public func channels() async throws -> ChannelList {
         try await run { self.handle.channels($0) }

@@ -733,7 +733,7 @@ them.
 Delete everything whotoask stored on this machine: every file it writes under
 the data directory (the index and its sources sidecar, `index.state.json`,
 `episodes.json` with any archive, `feedback.json`, `facts.json`,
-`changes.json`, `refresh.json`, `excluded.json`, `attest.key`, and their lock and
+`changes.json`, `refresh.json`, `excluded.json`, `self.json`, `stale.json`, `attest.key`, and their lock and
 temporary files) and every credential `whotoask connect` saved in the OS keychain. It lists what it will
 remove and asks you to type `wipe`; `--yes` skips the question for scripts.
 Anything else declines and leaves every file in place.
@@ -1128,3 +1128,4 @@ Everything lives under `--data-dir` (default `~/.whotoask`):
 | `refresh.json` | The flags each source and scope was last indexed with, when each last ran, and why its last try failed, so a refresh replays them. Encrypted with the same key as the index. |
 | `excluded.json` | The people `forget` removed, as HMAC-SHA256 hashes of each identifier under a random per-install salt, so every index leaves them out. Encrypted with the same key as the index. |
 | `self.json` | Which record in the index is yours: the person a GitHub, Jira, or Confluence token named on its last index run, and any record picked by hand in the app, with when. Encrypted with the same key as the index. |
+| `stale.json` | The subjects you marked out of date in the app, each with when. It holds subject names only, and only that subject's own page reads it. No ranking, count, command, or export does. Encrypted with the same key as the index. |

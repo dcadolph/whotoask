@@ -534,6 +534,8 @@ type subjectView struct {
 	Related []string `json:"related"`
 	// Facts are the recorded facts that name it.
 	Facts []factRow `json:"facts"`
+	// Marked is when the user marked it out of date on this Mac, RFC 3339, absent when unmarked.
+	Marked string `json:"marked,omitempty"`
 }
 
 // placeRow is one channel a subject answer says to ask in.
@@ -592,32 +594,26 @@ func (h *Handle) Subject(name string) (out string, err error) {
 	if err != nil {
 		return "", err
 	}
-	key := index.CanonicalTopic(strings.TrimSpace(name))
-	if key == "" {
-		return "", errors.New("core: subject needs a name")
-	}
 	ix := l.eng.Index()
-	all := resolve.Risk(ix, 0)
-	alias := subjectAliases(all)
-	topic, ok := alias[key]
-	if !ok {
-		return "", fmt.Errorf("core: unknown subject: %s", name)
-	}
-	var t resolve.TopicRisk
-	for _, r := range all {
-		if r.Topic == topic {
-			t = r
-			break
-		}
+	t, alias, err := findSubject(ix, name)
+	if err != nil {
+		return "", err
 	}
 	facts, err := h.store.LoadFacts()
 	if err != nil {
 		return "", fmt.Errorf("core: subject: facts: %w", err)
 	}
+	marks, err := h.store.LoadStale()
+	if err != nil {
+		return "", fmt.Errorf("core: subject: marks: %w", err)
+	}
 	v := subjectView{
 		Subject: t.Topic, Heading: resolve.HeadingOf(t), People: resolve.OnRecord(ix, t),
 		Channels: []placeRow{}, Declared: declaredFor(ix, t), Related: []string{},
 		Facts: factsFor(ix, t, facts.List(fact.Filter{})),
+	}
+	if at, ok := marks.Marked(subjectNames(t)); ok {
+		v.Marked = at.UTC().Format(time.RFC3339)
 	}
 	for _, ch := range sortedChannels(ix) {
 		if reasons := channelHits(newChannelTerms(ch), t); len(reasons) > 0 {
@@ -635,6 +631,90 @@ func (h *Handle) Subject(name string) (out string, err error) {
 	}
 	slices.Sort(v.Related)
 	return toJSON(v)
+}
+
+// findSubject returns the scored subject in ix that name names, by its own name or any name
+// folded into it, with the map from every subject name to its subject.
+func findSubject(ix *index.Index, name string) (resolve.TopicRisk, map[string]string, error) {
+	key := index.CanonicalTopic(strings.TrimSpace(name))
+	if key == "" {
+		return resolve.TopicRisk{}, nil, errors.New("core: subject needs a name")
+	}
+	all := resolve.Risk(ix, 0)
+	alias := subjectAliases(all)
+	topic, ok := alias[key]
+	if !ok {
+		return resolve.TopicRisk{}, nil, fmt.Errorf("core: unknown subject: %s", name)
+	}
+	for _, r := range all {
+		if r.Topic == topic {
+			return r, alias, nil
+		}
+	}
+	return resolve.TopicRisk{}, nil, fmt.Errorf("core: unknown subject: %s", name)
+}
+
+// subjectNames returns t's own name and every name folded into it.
+func subjectNames(t resolve.TopicRisk) []string {
+	return append([]string{t.Topic}, t.Includes...)
+}
+
+// MarkSubject marks the subject name names out of date on this Mac at nowUnix, the host's clock
+// in seconds since the Unix epoch, and returns what Subject returns. A subject already marked
+// keeps its first time. The mark holds the subject's name and the time, and no ranking, count,
+// command, or export reads it. It refuses a name the index does not hold and a subject whose name
+// names a person.
+func (h *Handle) MarkSubject(name string, nowUnix int64) (out string, err error) {
+	defer rescue("mark subject", &err)
+	err = h.changeMark(name, func(t resolve.TopicRisk) error {
+		return h.store.MarkStale(t.Topic, time.Unix(nowUnix, 0))
+	})
+	if err != nil {
+		return "", err
+	}
+	return h.Subject(name)
+}
+
+// UnmarkSubject takes the out-of-date mark off the subject name names, under its own name and
+// every name folded into it, and returns what Subject returns. An unmarked subject changes
+// nothing.
+func (h *Handle) UnmarkSubject(name string) (out string, err error) {
+	defer rescue("unmark subject", &err)
+	err = h.changeMark(name, func(t resolve.TopicRisk) error {
+		return h.store.ClearStale(subjectNames(t))
+	})
+	if err != nil {
+		return "", err
+	}
+	return h.Subject(name)
+}
+
+// changeMark resolves name to its subject, refuses one whose name names a person, and runs change
+// under the index lock.
+func (h *Handle) changeMark(name string, change func(resolve.TopicRisk) error) error {
+	l, err := h.built()
+	if err != nil {
+		return err
+	}
+	ix := l.eng.Index()
+	t, _, err := findSubject(ix, name)
+	if err != nil {
+		return err
+	}
+	if namesPerson(ix, t.Topic) {
+		return fmt.Errorf("core: %s names a person, and a mark is kept on subjects only", t.Topic)
+	}
+	h.writeMu.Lock()
+	defer h.writeMu.Unlock()
+	unlock, err := util.LockFile(h.store.Dir().Index() + util.LockSuffix)
+	if err != nil {
+		return fmt.Errorf("core: mark: %w", err)
+	}
+	defer unlock()
+	if err := change(t); err != nil {
+		return fmt.Errorf("core: mark: %w", err)
+	}
+	return nil
 }
 
 // subjectAliases maps every name of every scored subject in all, its own and each folded into

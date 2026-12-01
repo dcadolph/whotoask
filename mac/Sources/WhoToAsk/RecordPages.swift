@@ -235,6 +235,10 @@ struct SubjectPage: View {
     let openChannel: (String) -> Void
     // openTeam opens a team's page.
     let openTeam: (String) -> Void
+    // markError says why the last mark or undo failed, nil when it did not.
+    var markError: String? = nil
+    // undo takes the out-of-date mark off the subject.
+    var undo: () -> Void = {}
 
     // body stacks the title, the heading, the facts, and the people.
     var body: some View {
@@ -245,6 +249,7 @@ struct SubjectPage: View {
                 .foregroundStyle(Palette.secondText.swiftUI)
                 .padding(.top, 4)
             FailedSourceNote(sources: failed, open: openSettings)
+            markNote
             HStack(alignment: .top, spacing: Tracks.gap) {
                 FactCell(label: "Where to ask") { channels }.frame(width: Tracks.a, alignment: .leading)
                 FactCell(label: "Declared owner") { owners }.frame(maxWidth: .infinity, alignment: .leading)
@@ -260,6 +265,26 @@ struct SubjectPage: View {
             } header: {
                 ColumnHead(a: "On record, by name", b: "Why on record").padding(.top, 16)
             }
+        }
+    }
+
+    // markNote is the out-of-date line with Undo while the subject is marked, or why the last
+    // mark or undo failed. It shows nothing otherwise.
+    @ViewBuilder private var markNote: some View {
+        if let markError {
+            Text(markError)
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.text.swiftUI)
+                .padding(.top, 8)
+        } else if let marked = subject.marked, let line = RecordModel.markLine(marked) {
+            HStack(spacing: 6) {
+                Text(line)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.secondText.swiftUI)
+                TextLink(text: "Undo", help: "Take the out-of-date mark off this subject", action: undo)
+                    .font(.system(size: 13))
+            }
+            .padding(.top, 8)
         }
     }
 

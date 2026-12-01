@@ -114,4 +114,39 @@ struct RecordModelTests {
             == "Also 1 on record with a closed account")
         #expect(AreaModel.closedLine(AreaSubject(subject: "a", heading: .one)) == nil)
     }
+
+    // Test 6: Mark Out of Date marks the subject shown, a second core on the same directory sees
+    // the mark, the people stay the same, and a second click takes it off.
+    @Test func markToggles() async throws {
+        let (core, dir) = try Self.open()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = RecordModel(core: core)
+        await model.loadLists()
+        let first = try #require(model.subjects.first)
+        await model.showSubject(first.name)
+        let before = try #require(model.subject)
+        #expect(before.marked == nil)
+        await model.toggleMark(now: Date(timeIntervalSince1970: 1_764_576_000))
+        #expect(model.markError == nil)
+        #expect(model.subject?.marked == "2025-12-01T08:00:00Z")
+        #expect(model.subject?.people.map(\.id) == before.people.map(\.id))
+        let again = RecordModel(core: try Core.open(dir: dir, key: "", secrets: CoreMemorySecrets(MemorySecrets())))
+        await again.loadLists()
+        await again.showSubject(first.name)
+        #expect(again.subject?.marked == "2025-12-01T08:00:00Z")
+        await model.toggleMark()
+        #expect(model.markError == nil)
+        #expect(model.subject?.marked == nil)
+    }
+
+    // Test 7: The out-of-date line names the local day the mark was set, and a time that does not
+    // read gives no line.
+    @Test func markLine() throws {
+        let chicago = try #require(TimeZone(identifier: "America/Chicago"))
+        #expect(RecordModel.markLine("2026-12-01T13:00:00Z", in: chicago)
+            == "You marked this subject out of date on this Mac. Dec 1, 2026.")
+        #expect(RecordModel.markLine("2026-12-01T03:00:00Z", in: chicago)
+            == "You marked this subject out of date on this Mac. Nov 30, 2026.")
+        #expect(RecordModel.markLine("not a time") == nil)
+    }
 }

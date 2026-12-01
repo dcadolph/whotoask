@@ -1628,7 +1628,7 @@ func TestEveryExportedCallRescues(t *testing.T) {
 			t.Errorf("%s does not open with defer rescue", fn.Name.Name)
 		}
 	}
-	want := []string{"Open", "Ask", "Search", "People", "Person", "Departure", "Subjects", "Subject",
+	want := []string{"Open", "Ask", "Search", "People", "Person", "Departure", "Subjects", "Subject", "MarkSubject", "UnmarkSubject",
 		"Channels", "Channel", "Teams", "Team", "Coverage", "AreaChoices", "MyRecord", "ClaimSelf",
 		"ForgetPerson", "Recall", "Status", "ChangesSince", "Index",
 		"Refresh", "ForgetScopes", "ImportSample", "Wipe"}
@@ -2601,6 +2601,100 @@ func TestHandleSubject(t *testing.T) {
 	if diff := cmp.Diff([]factRow{{Subject: "service:search", Relation: "runs_on", Object: "service:index-db",
 		Time: "2026-10-01T09:00:00Z"}}, search.Facts); diff != "" {
 		t.Errorf("search facts mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestHandleMarkSubject verifies a mark shows on its subject's answer by any of its names, keeps
+// its first time, comes off with Undo, survives a second handle on the same directory, refuses
+// a name the index does not hold, and changes no other answer.
+func TestHandleMarkSubject(t *testing.T) {
+	t.Parallel()
+	dir := newTestDataDir(t, nil)
+	h, err := Open(dir, "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	var folded resolve.TopicRisk
+	for _, tr := range resolve.Risk(h.current().eng.Index(), 0) {
+		if len(tr.Includes) > 0 {
+			folded = tr
+			break
+		}
+	}
+	if folded.Topic == "" {
+		t.Fatal("the sample holds no subject with a folded name")
+	}
+	others := func() []string {
+		t.Helper()
+		var out []string
+		for _, call := range []func() (string, error){
+			func() (string, error) { return h.Ask(folded.Topic, 5) },
+			func() (string, error) { return h.Search(folded.Topic, 5) },
+			h.Subjects,
+			func() (string, error) { return h.People(0) },
+		} {
+			raw, err := call()
+			if err != nil {
+				t.Fatalf("answer: %v", err)
+			}
+			out = append(out, raw)
+		}
+		return out
+	}
+	marked := func(raw string) string {
+		t.Helper()
+		var v subjectView
+		decodeStrict(t, raw, &v)
+		return v.Marked
+	}
+	before := others()
+	first := time.Date(2026, 12, 1, 7, 0, 0, 0, time.UTC)
+	raw, err := h.MarkSubject(folded.Includes[0], first.Unix())
+	if err != nil {
+		t.Fatalf("MarkSubject by a folded name: %v", err)
+	}
+	want := first.Format(time.RFC3339)
+	if got := marked(raw); got != want {
+		t.Errorf("marked = %q, want %q", got, want)
+	}
+	if raw, err = h.MarkSubject(folded.Topic, first.Add(time.Hour).Unix()); err != nil {
+		t.Fatalf("MarkSubject again: %v", err)
+	}
+	if got := marked(raw); got != want {
+		t.Errorf("marked again = %q, want the first time %q", got, want)
+	}
+	if diff := cmp.Diff(before, others()); diff != "" {
+		t.Errorf("a mark changed another answer (-before +after):\n%s", diff)
+	}
+	if _, err := os.Stat(engine.Dir(dir).Feedback()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a mark wrote the feedback store: %v", err)
+	}
+	second, err := Open(dir, "")
+	if err != nil {
+		t.Fatalf("Open again: %v", err)
+	}
+	if raw, err = second.Subject(folded.Topic); err != nil {
+		t.Fatalf("Subject on a second handle: %v", err)
+	}
+	if got := marked(raw); got != want {
+		t.Errorf("second handle marked = %q, want %q", got, want)
+	}
+	if raw, err = h.UnmarkSubject(folded.Includes[0]); err != nil {
+		t.Fatalf("UnmarkSubject: %v", err)
+	}
+	if got := marked(raw); got != "" {
+		t.Errorf("marked after undo = %q, want none", got)
+	}
+	empty := newTestDataDir(t, nil)
+	h2, err := Open(empty, "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := h2.MarkSubject("nosuchsubject", first.Unix()); err == nil || !strings.Contains(err.Error(), "unknown subject") {
+		t.Errorf("MarkSubject unknown error = %v, want unknown subject", err)
+	}
+	if _, err := os.Stat(engine.Dir(empty).Stale()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a refused mark wrote the file: %v", err)
 	}
 }
 

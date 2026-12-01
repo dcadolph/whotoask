@@ -38,7 +38,8 @@ type ForgetReport struct {
 // ForgetPerson purges p from everything whotoask stores in the directory: the
 // index ix, which the caller loaded with its sources, the conversations eps,
 // or the stored ones when eps is nil, the recorded facts, the change log, the
-// feedback votes, and the record tied to the user. Every identifier p was known
+// feedback votes, the record tied to the user, and any out-of-date mark keyed by
+// one of their labels. Every identifier p was known
 // by goes on the exclusion list first, so a purge that stops partway still
 // keeps them out of the next index, which finishes the job. It refuses with
 // ErrSample on sample data. The caller holds the index lock.
@@ -77,7 +78,10 @@ func (s *Store) ForgetPerson(ix *index.Index, p *model.Person, eps *episode.Stor
 	if rep.Votes, err = s.ForgetVotes(purgeIDs); err != nil {
 		return rep, err
 	}
-	rep.Self, err = s.ForgetSelf(purgeIDs)
+	if rep.Self, err = s.ForgetSelf(purgeIDs); err != nil {
+		return rep, err
+	}
+	_, err = s.ForgetStale(labels)
 	return rep, err
 }
 

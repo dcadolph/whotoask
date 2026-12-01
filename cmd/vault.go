@@ -108,6 +108,7 @@ func vaultStores(opts *options) []vaultStore {
 		{label: "refresh", path: opts.dir().Refresh(), absent: "none recorded yet"},
 		{label: "watermarks", path: opts.dir().State(), absent: "none recorded yet"},
 		{label: "exclusions", path: opts.dir().Excluded(), absent: "nobody excluded yet"},
+		{label: "marks", path: opts.dir().Stale(), absent: "no subject marked yet"},
 	}
 }
 
@@ -312,9 +313,10 @@ func rewriteChanges(opts *options, w io.Writer, codec vault.Codec, already strin
 }
 
 // rewriteRecords re-persists the refresh config, the watermarks, the exclusion list,
-// and the record tied to the user under codec, each under the lock its own writes
-// take. The first two name the repositories, projects, and sites a person reads, the
-// list says who asked to be left out, and the last says who sits at this Mac, so an
+// the record tied to the user, and the out-of-date marks under codec, each under the
+// lock its own writes take. The first two name the repositories, projects, and sites a
+// person reads, the list says who asked to be left out, the record says who sits at
+// this Mac, and the marks say what subjects that person reads about, so an
 // encrypt that skipped them would leave them in plaintext, and a decrypt that skipped
 // them would strand them sealed and fail the next index.
 func rewriteRecords(opts *options, w io.Writer, codec vault.Codec, already string) error {
@@ -322,8 +324,8 @@ func rewriteRecords(opts *options, w io.Writer, codec vault.Codec, already strin
 	if err != nil {
 		return err
 	}
-	// The exclusion list and the own record are written under the index lock,
-	// since forget and every fold read and write them while holding that lock.
+	// The exclusion list, the own record, and the marks are written under the index
+	// lock, since forget and every fold read and write them while holding that lock.
 	for _, rec := range []struct {
 		path    string
 		lock    string
@@ -333,6 +335,7 @@ func rewriteRecords(opts *options, w io.Writer, codec vault.Codec, already strin
 		{opts.dir().State(), opts.dir().State(), st.RewriteState},
 		{opts.dir().Excluded(), opts.indexPath(), st.RewriteExclusions},
 		{opts.dir().Self(), opts.indexPath(), st.RewriteSelf},
+		{opts.dir().Stale(), opts.indexPath(), st.RewriteStale},
 	} {
 		enc, err := isEncryptedOnDisk(rec.path)
 		if errors.Is(err, fs.ErrNotExist) {

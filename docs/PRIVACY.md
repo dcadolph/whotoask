@@ -42,6 +42,11 @@ guarantees in one place.
   you pick your record by hand once, and only a reset changes the pick. The file
   holds the person each source named and when, and nothing else. It is a view of
   your own machine and gives nobody else a view of anything.
+- The subjects you mark out of date in the app live at `~/.whotoask/stale.json`,
+  same permissions, sealed with the same key as the index. A mark holds a subject's
+  name and when you set it, and never a person. Only that subject's own page reads
+  it. No answer, ranking, count, command, or export does, and it never leaves your
+  Mac.
 - Credentials are read from the OS keychain, when `whotoask connect` saved them
   there, or from the environment, never from a flag, and nothing is logged. The
   keychain keeps a token out of your shell profile and history; an environment
@@ -152,8 +157,9 @@ Three things to know:
 - The vault covers the index, its per-source sidecar, the conversations,
   `feedback.json` (your queries and votes), `facts.json`, `changes.json`, `refresh.json`
   (the flags each source was indexed with), `index.state.json` (per-source re-index
-  timestamps and scope names), `excluded.json` (the hashed exclusion list), and
-  `self.json` (which record is yours).
+  timestamps and scope names), `excluded.json` (the hashed exclusion list),
+  `self.json` (which record is yours), and `stale.json` (the subjects you marked out
+  of date).
   `sample.json` holds only the time a sample company was loaded, and `attest.key`
   holds only a signing seed, so both stay plain.
 

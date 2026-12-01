@@ -222,7 +222,7 @@ struct MainWindowView: View {
                 } content: {
                     listPane.navigationSplitViewColumnWidth(216)
                 } detail: {
-                    detailPage.toolbar { toolbar }
+                    detailPage.toolbar { open == .subjects ? subjectToolbar : toolbar }
                 }
             }
         }
@@ -332,7 +332,8 @@ struct MainWindowView: View {
             }
         } else if open == .subjects, let subject = record.subject {
             SubjectPage(subject: subject, roles: roles, failed: settings.failedSources, openSettings: showSettings,
-                        openPerson: openPerson, openSubject: openSubject, openChannel: openChannel, openTeam: openTeam)
+                        openPerson: openPerson, openSubject: openSubject, openChannel: openChannel, openTeam: openTeam,
+                        markError: record.markError, undo: { Task { await record.toggleMark() } })
         } else if open == .teams, let team = record.team {
             TeamPage(team: team, roles: roles, openPerson: openPerson, openSubject: openSubject)
         } else {
@@ -420,6 +421,17 @@ struct MainWindowView: View {
             back: history.isEmpty ? nil : { step(from: &history, to: &ahead) },
             forward: ahead.isEmpty ? nil : { step(from: &ahead, to: &history) }
         )
+    }
+
+    // subjectToolbar is the toolbar with Mark Out of Date on the subject the page shows, disabled
+    // while no subject is on the page.
+    private var subjectToolbar: WindowToolbar {
+        var bar = toolbar
+        let shown = record.listError == nil && record.pageError == nil ? record.subject : nil
+        bar.mark = MarkItem(marked: shown?.marked != nil, enabled: shown != nil) {
+            Task { await record.toggleMark() }
+        }
+        return bar
     }
 
     // searchToolbar is the toolbar with Copy as Text copying the answer Search shows.
@@ -902,6 +914,8 @@ struct WindowToolbar: ToolbarContent {
     // copyText is the page's text for Copy as Text: absent on a page without the item, and an
     // empty answer when the page has the item and nothing to copy yet.
     var copyText: (() -> String?)? = nil
+    // mark is Mark Out of Date on the Subjects page, absent on every other page.
+    var mark: MarkItem? = nil
 
     // body lays out the items. An item with nothing to act on is disabled, never hidden.
     var body: some ToolbarContent {
@@ -925,12 +939,46 @@ struct WindowToolbar: ToolbarContent {
                 .help("Copy this answer as plain text (⇧⌘C)")
             }
         }
+        if let mark {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(MarkItem.name, systemImage: mark.symbol) { mark.toggle() }
+                    .disabled(!mark.enabled)
+                    .help(mark.help)
+                    .accessibilityLabel(MarkItem.name)
+                    .accessibilityValue(mark.marked ? "Marked" : "")
+            }
+        }
     }
 
     // copy puts text on the general pasteboard as plain text, in place of what was there.
     static func copy(_ text: String, to board: NSPasteboard = .general) {
         board.clearContents()
         board.setString(text, forType: .string)
+    }
+}
+
+// MarkItem is Mark Out of Date: its state on the subject shown and what a click does. It has no
+// key, so a stray key never writes a mark.
+struct MarkItem {
+    // name is the item's name, the same marked or not.
+    static let name = "Mark Out of Date"
+    // marked says the subject shown is marked.
+    let marked: Bool
+    // enabled says a subject is on the page to mark.
+    let enabled: Bool
+    // toggle marks the subject, or takes the mark off when it is marked.
+    let toggle: () -> Void
+
+    // symbol is the clock with a badge, filled while the subject is marked.
+    var symbol: String {
+        marked ? "clock.badge.exclamationmark.fill" : "clock.badge.exclamationmark"
+    }
+
+    // help is the tooltip for the item's state.
+    var help: String {
+        marked
+            ? "You marked this subject out of date. Click to undo. Kept on this Mac"
+            : "Say this subject's record is out of date. Kept on this Mac"
     }
 }
 

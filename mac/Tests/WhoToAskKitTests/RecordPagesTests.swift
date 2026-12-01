@@ -47,5 +47,42 @@ extension ViewTests {
                 hosted.expectUntouched()
             }
         }
+
+        // Test 1: Mark Out of Date keeps its name, fills its symbol and changes its tooltip while
+        // the subject is marked, and both symbols load.
+        @Test func markItem() {
+            let off = MarkItem(marked: false, enabled: true) {}
+            let on = MarkItem(marked: true, enabled: true) {}
+            #expect(MarkItem.name == "Mark Out of Date")
+            #expect(off.symbol == "clock.badge.exclamationmark")
+            #expect(on.symbol == "clock.badge.exclamationmark.fill")
+            #expect(off.help == "Say this subject's record is out of date. Kept on this Mac")
+            #expect(on.help == "You marked this subject out of date. Click to undo. Kept on this Mac")
+            for symbol in [off.symbol, on.symbol] {
+                #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "\(symbol)")
+            }
+        }
+
+        // Test 2: A marked subject's page draws with its line and nothing reaching the screen.
+        @Test func markedPageDraws() async throws {
+            let (core, dir) = try RecordModelTests.open()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let record = RecordModel(core: core)
+            await record.loadLists()
+            let subject = try #require(record.subjects.first { $0.heading != .nobody })
+            await record.showSubject(subject.name)
+            await record.toggleMark()
+            let answer = try #require(record.subject)
+            #expect(answer.marked != nil)
+            let page = SubjectPage(subject: answer, roles: [:], failed: [], openSettings: {},
+                                   openPerson: { _ in }, openSubject: { _ in }, openChannel: { _ in },
+                                   openTeam: { _ in }, undo: {})
+            let hosted = host(page, size: NSSize(width: 700, height: 600))
+            defer { hosted.window.close() }
+            await hosted.steady()
+            let rep = try hosted.render()
+            #expect(rep.pixelsWide > 0)
+            hosted.expectUntouched()
+        }
     }
 }

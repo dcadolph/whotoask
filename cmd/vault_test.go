@@ -440,8 +440,9 @@ func TestKeyModeFileRefusesPassphrasePrompt(t *testing.T) {
 	}
 }
 
-// TestVaultCoversRefreshAndWatermarks verifies encrypt seals the refresh config and the
-// watermarks, status reports both, decrypt opens them, and a run with no key then replays.
+// TestVaultCoversRefreshAndWatermarks verifies encrypt seals the refresh config, the
+// watermarks, and the out-of-date marks, status reports each, decrypt opens them, and a run
+// with no key then replays.
 func TestVaultCoversRefreshAndWatermarks(t *testing.T) {
 	dir := t.TempDir()
 	csv := filepath.Join(t.TempDir(), "people.csv")
@@ -459,6 +460,10 @@ func TestVaultCoversRefreshAndWatermarks(t *testing.T) {
 	if err := wm.Save(statePath, nil); err != nil {
 		t.Fatal(err)
 	}
+	stalePath := engine.Dir(dir).Stale()
+	if err := engine.NewStore(engine.Dir(dir), nil).MarkStale("plantedsubject", time.Unix(1000, 0)); err != nil {
+		t.Fatal(err)
+	}
 
 	key, _ := keyring.GenerateKey()
 	t.Setenv(keyring.EnvKey, key)
@@ -471,11 +476,14 @@ func TestVaultCoversRefreshAndWatermarks(t *testing.T) {
 	if raw, _ := os.ReadFile(statePath); !vault.IsEncrypted(raw) || bytes.Contains(raw, []byte("PLANTED")) {
 		t.Errorf("watermarks not sealed after encrypt: %s", raw)
 	}
+	if raw, _ := os.ReadFile(stalePath); !vault.IsEncrypted(raw) || bytes.Contains(raw, []byte("plantedsubject")) {
+		t.Errorf("marks not sealed after encrypt: %s", raw)
+	}
 	out, _, err := runCmd(t, "vault", "status", "--human", "--data-dir", dir)
 	if err != nil {
 		t.Fatalf("status: %v", err)
 	}
-	for _, re := range []string{`(?m)^refresh:\s+encrypted`, `(?m)^watermarks:\s+encrypted`} {
+	for _, re := range []string{`(?m)^refresh:\s+encrypted`, `(?m)^watermarks:\s+encrypted`, `(?m)^marks:\s+encrypted`} {
 		if !regexp.MustCompile(re).Match(out) {
 			t.Errorf("status does not match %s:\n%s", re, out)
 		}
@@ -493,6 +501,9 @@ func TestVaultCoversRefreshAndWatermarks(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(statePath); vault.IsEncrypted(raw) || !bytes.Contains(raw, []byte("PLANTED")) {
 		t.Errorf("watermarks not plain after decrypt: %s", raw)
+	}
+	if raw, _ := os.ReadFile(stalePath); vault.IsEncrypted(raw) || !bytes.Contains(raw, []byte("plantedsubject")) {
+		t.Errorf("marks not plain after decrypt: %s", raw)
 	}
 	if _, _, err := runCmd(t, "refresh", "--data-dir", dir); err != nil {
 		t.Fatalf("refresh with no key after decrypt: %v", err)
