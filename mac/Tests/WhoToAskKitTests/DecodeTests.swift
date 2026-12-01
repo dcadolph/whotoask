@@ -95,26 +95,18 @@ struct DecodeTests {
         #expect(got.sole == ["alpha-queue", "zebra-ledger"])
         #expect(got.led.map(\.subject) == ["audit-trail", "vault-rotation"])
         #expect(got.led.map { $0.others.map(\.name) } == [["Lena Gone", "Mia Other"], ["abe Other", "Mia Other"]])
-        #expect(got.lines == [
-            PersonRisk.Line(kind: .heading, text: "Only active person on record"),
-            PersonRisk.Line(kind: .entry, text: "alpha-queue, zebra-ledger"),
-            PersonRisk.Line(kind: .heading, text: "Lead on record, others also on record"),
-            PersonRisk.Line(kind: .entry, text: "audit-trail: Lena Gone (account closed), Mia Other"),
-            PersonRisk.Line(kind: .entry, text: "vault-rotation: abe Other, Mia Other"),
-            PersonRisk.Line(kind: .notice, text: PersonRisk.notice),
-        ])
-        #expect(got.lines.allSatisfy { !$0.text.contains("%") })
-        #expect(got.lines.filter { $0.kind == .entry }.allSatisfy { $0.text.rangeOfCharacter(from: .decimalDigits) == nil })
+        #expect(got.led.map(\.names) == ["Lena Gone (account closed), Mia Other", "abe Other, Mia Other"])
+        #expect(!got.isEmpty)
+        let shown = got.sole + got.led.map(\.subject) + got.led.map(\.names)
+        #expect(shown.allSatisfy { !$0.contains("%") })
+        #expect(got.led.map(\.names).allSatisfy { $0.rangeOfCharacter(from: .decimalDigits) == nil })
     }
 
-    // personRiskEmpty says a person who leads nothing leads nothing, and still carries the notice.
+    // personRiskEmpty says a person who leads nothing leads nothing.
     @Test func personRiskEmpty() {
         let got = PersonRisk(DepartureAnswer(person: "a@example.com", name: "A", sole: nil, top: nil, alsoOnRecord: nil))
         #expect(got.isEmpty)
-        #expect(got.lines == [
-            PersonRisk.Line(kind: .entry, text: PersonRisk.nothing),
-            PersonRisk.Line(kind: .notice, text: PersonRisk.notice),
-        ])
+        #expect(got.sole.isEmpty && got.led.isEmpty)
     }
 
     // RoleCase is one role line built from a title, a team, and the deactivated mark.
@@ -160,7 +152,7 @@ struct DecodeTests {
         #expect(Role.split("", deactivated: false) == (nil, ""))
     }
 
-    // peopleDeparted decodes the mark on the People sheet and writes it into the role line.
+    // peopleDeparted decodes the mark on the People list and writes it into the role line.
     @Test func peopleDeparted() throws {
         let got: PeopleList = try Core.decode(fixture("people_departed"))
         let lena = try #require(got.people.first { $0.name == "Lena Gone" })
@@ -396,7 +388,7 @@ struct DecodeTests {
     }
 }
 
-// MyRecordDecodeTests decode the own record answers and check the one line the People sheet shows.
+// MyRecordDecodeTests decode the own record answers and check the one line My record shows.
 struct MyRecordDecodeTests {
     // myRecord decodes a record picked by hand and one with nothing tied.
     @Test func myRecord() throws {

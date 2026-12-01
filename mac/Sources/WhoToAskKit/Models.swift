@@ -388,31 +388,11 @@ public struct PersonRisk: Equatable, Sendable {
         // id is the subject, which is unique within one answer.
         public var id: String { subject }
 
-        // text writes the subject, then everyone else on record for it, each closed account
+        // names writes everyone else on record for the subject, with commas, each closed account
         // marked in words so VoiceOver reads the mark too.
-        public var text: String {
-            guard !others.isEmpty else { return subject }
-            let names = others.map { $0.isDeactivated ? "\($0.name) (account closed)" : $0.name }
-            return "\(subject): \(names.joined(separator: ", "))"
+        public var names: String {
+            others.map { $0.isDeactivated ? "\($0.name) (account closed)" : $0.name }.joined(separator: ", ")
         }
-    }
-
-    // Line is one line the window draws for the risk view.
-    public struct Line: Hashable, Sendable {
-        // Kind says how a line is set.
-        public enum Kind: Hashable, Sendable {
-            // heading names the list below it.
-            case heading
-            // entry is a line of a list.
-            case entry
-            // notice is the use notice under the lists.
-            case notice
-        }
-
-        // kind says how the line is set.
-        public let kind: Kind
-        // text is what the line says.
-        public let text: String
     }
 
     // sole are the subjects the person is the only active person on record for, alphabetical.
@@ -442,25 +422,6 @@ public struct PersonRisk: Equatable, Sendable {
 
     // isEmpty reports whether the person leads no subject at all.
     public var isEmpty: Bool { sole.isEmpty && led.isEmpty }
-
-    // lines are what the window draws, in order: each list under its heading, or a line saying
-    // the person leads nothing, then the notice.
-    public var lines: [Line] {
-        var out: [Line] = []
-        if isEmpty {
-            out.append(Line(kind: .entry, text: Self.nothing))
-        }
-        if !sole.isEmpty {
-            out.append(Line(kind: .heading, text: Self.soleHeading))
-            out.append(Line(kind: .entry, text: sole.joined(separator: ", ")))
-        }
-        if !led.isEmpty {
-            out.append(Line(kind: .heading, text: Self.ledHeading))
-            out += led.map { Line(kind: .entry, text: $0.text) }
-        }
-        out.append(Line(kind: .notice, text: Self.notice))
-        return out
-    }
 
     // alphabetical sorts items by key, ignoring case, then by key exactly so the order is stable.
     static func alphabetical<T>(_ items: [T], by key: (T) -> String) -> [T] {

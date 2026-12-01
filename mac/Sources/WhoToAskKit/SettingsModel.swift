@@ -884,14 +884,7 @@ public final class SettingsModel: ObservableObject {
         return "\(counts) Indexed \(Age.words(s.ageSeconds)).\(sealed)"
     }
 
-    // peopleWords is the people count as the summary writes it, such as "6 people", nil when the
-    // index holds no one.
-    public var peopleWords: String? {
-        guard let s = status, s.builtAt != nil, s.people > 0 else { return nil }
-        return Count.words(s.people, "person", "people")
-    }
-
-    // loadPeople reads everyone the index holds, for the People sheet.
+    // loadPeople reads everyone the index holds, for the window's People list.
     public func loadPeople() async {
         guard let core else {
             people = []

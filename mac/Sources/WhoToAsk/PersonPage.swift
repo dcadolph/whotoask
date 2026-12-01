@@ -113,13 +113,18 @@ struct PersonPage: View {
         if person.isDeactivated {
             Text("None. The account is closed.").foregroundStyle(Palette.text.swiftUI)
         } else if let link = links.first {
-            Button(PersonView.title(link)) { model.openLink(link) }
+            Button(Self.title(link)) { model.openLink(link) }
                 .buttonStyle(.plain)
                 .foregroundStyle(Palette.link.swiftUI)
                 .pointerStyle(.link)
         } else {
             Text("No link on record").foregroundStyle(Palette.secondText.swiftUI)
         }
+    }
+
+    // title names the app a link opens.
+    static func title(_ link: String) -> String {
+        link.hasPrefix("slack:") ? "Message in Slack" : "Open \(URL(string: link)?.scheme ?? "link")"
     }
 
     // pair is a label in 11 semibold second text over its value in 13.
@@ -153,10 +158,7 @@ struct PersonPage: View {
                     }
                     if !risk.led.isEmpty {
                         group(PersonRisk.ledHeading)
-                        ForEach(risk.led) { led in
-                            let names = led.others.map { $0.isDeactivated ? "\($0.name) (account closed)" : $0.name }
-                            row(led.subject, names.joined(separator: ", "), second: false)
-                        }
+                        ForEach(risk.led) { row($0.subject, $0.names, second: false) }
                     }
                 }
             } else {

@@ -463,8 +463,8 @@ struct SettingsTests {
         #expect(SettingsModel.summary(nil, canLoadSample: false) == "The index is not open.")
     }
 
-    // Test 21: The People sheet lists everyone the real core holds after an index, and the
-    // headline's count matches it.
+    // Test 21: The People list holds everyone the real core holds after an index, and the
+    // summary's count matches it.
     @Test func loadPeople() async throws {
         let repo = try gitRepo()
         let dir = tempDir("whotoask-data")
@@ -476,12 +476,10 @@ struct SettingsTests {
         let model = SettingsModel(dir: dir, open: { try Core.open(dir: dir, key: "", secrets: KeychainSecrets()) },
                                   secrets: MemorySecrets(), places: MemoryPlaces(), defaults: defaults)
         await model.loadStatus()
-        #expect(model.peopleWords == nil)
         await model.pick(repo, as: .git)
         await model.loadPeople()
         #expect(model.peopleError == nil)
         #expect(model.people.map(\.name) == ["Jane Doe"])
-        #expect(model.peopleWords == "1 person")
         #expect(model.summary.hasPrefix("1 person."))
     }
 

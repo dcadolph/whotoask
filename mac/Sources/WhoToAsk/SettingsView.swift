@@ -58,8 +58,6 @@ struct SettingsView: View {
     @State private var confirmingClear = false
     // confirmingReset shows the Reset WhoToAsk confirmation.
     @State private var confirmingReset = false
-    // showingPeople shows the People sheet.
-    @State private var showingPeople = false
     // sourceTitle is the title of the card the Sources tab shows, the first card until one is picked.
     @State private var sourceTitle = SourceCard.all[0].title
     // unsaved holds what is typed and not yet saved in the fields that are not secure, such as a
@@ -86,7 +84,6 @@ struct SettingsView: View {
         .frame(width: 640, height: 600)
         .background(WindowReader())
         .task { await model.loadStatus() }
-        .sheet(isPresented: $showingPeople) { PeopleView(model: model) }
         .confirmationDialog("Clear the index?", isPresented: $confirmingClear) {
             Button("Clear Index", role: .destructive) { Task { await model.clearIndex() } }
         } message: {
@@ -247,7 +244,7 @@ struct SettingsView: View {
     private var index: some View {
         Form {
             Section {
-                headline
+                Text(model.summary).fixedSize(horizontal: false, vertical: true)
                 ForEach(model.sourceAges) { row in
                     HStack(alignment: .firstTextBaseline) {
                         Text(row.label)
@@ -280,29 +277,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-    }
-
-    // headline is the summary sentence with its people count as a link that opens the People sheet.
-    private var headline: some View {
-        Text(Self.linked(model.summary, model.peopleWords))
-            .fixedSize(horizontal: false, vertical: true)
-            .environment(\.openURL, OpenURLAction { url in
-                guard url == Self.peopleURL else { return .systemAction }
-                showingPeople = true
-                return .handled
-            })
-    }
-
-    // peopleURL is the link the people count carries. It never leaves the window.
-    private static let peopleURL = URL(string: "whotoask-settings:people") ?? URL(fileURLWithPath: "/")
-
-    // linked returns summary with the first count matching words made a link to the People sheet.
-    private static func linked(_ summary: String, _ words: String?) -> AttributedString {
-        var text = AttributedString(summary)
-        if let words, let range = text.range(of: words) {
-            text[range].link = peopleURL
-        }
-        return text
     }
 
     // privacy says how the index is kept and holds the actions that remove what WhoToAsk keeps.
