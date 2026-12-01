@@ -131,7 +131,7 @@ struct MainWindowView: View {
                 NavigationSplitView {
                     sidebar
                 } content: {
-                    ListPane(rows: people.map(\.name), selected: $selected)
+                    ListPane(rows: people.map(\.name), keys: people.map { [$0.name, $0.title, $0.team] }, selected: $selected)
                         .navigationSplitViewColumnWidth(216)
                 } detail: {
                     Group {
@@ -315,6 +315,8 @@ struct SidebarView: View {
 struct ListPane: View {
     // rows is the pane's labels, in order.
     let rows: [String]
+    // keys holds the words each row is found by, such as a person's name, title, and team.
+    let keys: [[String]]
     // selected is the index of the row the page shows.
     @Binding var selected: Int
     // filter is the text in the filter field.
@@ -329,11 +331,19 @@ struct ListPane: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(rows.indices, id: \.self) { i in
+                    ForEach(visible, id: \.self) { i in
                         row(i).id(i)
                     }
                 }
                 .padding(.bottom, 8)
+                if visible.isEmpty {
+                    Text("No one matches.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.secondText.swiftUI)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 4)
+                }
             }
             .focusable()
             .focused($focused)
@@ -342,6 +352,23 @@ struct ListPane: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { filterBar }
         .background(Palette.listPane.swiftUI)
+        .onChange(of: filter) {
+            if let first = visible.first, !visible.contains(selected) { selected = first }
+        }
+    }
+
+    // visible is the rows the filter lets through, in order: each row with a key that holds
+    // every word typed, ignoring case and accents.
+    private var visible: [Int] {
+        rows.indices.filter { Self.matches(keys.indices.contains($0) ? keys[$0] : [rows[$0]], filter) }
+    }
+
+    // matches reports whether keys hold every word of filter, ignoring case and accents. An empty
+    // filter matches every row.
+    static func matches(_ keys: [String], _ filter: String) -> Bool {
+        filter.split(separator: " ").allSatisfy { word in
+            keys.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
     }
 
     // row is one label in its fill: rust when it is the page's row in an active window, the
@@ -377,7 +404,10 @@ struct ListPane: View {
 
     // move steps the selection by delta and keeps the row in view.
     private func move(_ delta: Int, _ scroll: ScrollViewProxy) -> KeyPress.Result {
-        let next = min(max(selected + delta, 0), rows.count - 1)
+        let shown = visible
+        guard !shown.isEmpty else { return .handled }
+        let at = shown.firstIndex(of: selected) ?? (delta > 0 ? -1 : shown.count)
+        let next = shown[min(max(at + delta, 0), shown.count - 1)]
         Probe.note("B10 arrow", "from \(selected) to \(next)")
         selected = next
         scroll.scrollTo(next)
