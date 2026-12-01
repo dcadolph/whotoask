@@ -36,6 +36,8 @@ echo "$short" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || fail "'$short' is not thre
 value CFBundleVersion | grep -Eqx '[0-9]+' || fail "CFBundleVersion is not an integer"
 value LSApplicationCategoryType | grep -q '^public\.app-category\.' || fail "no LSApplicationCategoryType"
 value NSHumanReadableCopyright | grep -q '^Copyright' || fail "no NSHumanReadableCopyright"
+[ "$(value NSAccentColorName)" = AccentColor ] || fail "NSAccentColorName is not AccentColor"
+[ -f "$app/Contents/Resources/Assets.car" ] || fail "no Assets.car holding the accent color"
 codesign --verify --strict "$app" 2>/dev/null || fail "$app does not verify as signed"
 
 # A shipped binary must not name the machine it was built on: home folder paths leak through Go

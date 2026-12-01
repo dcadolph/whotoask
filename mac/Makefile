@@ -58,6 +58,7 @@ app: build $(ICNS)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	$(call fat,WhoToAsk,$(APP)/Contents/MacOS/WhoToAsk)
 	cp Sources/WhoToAsk/Info.plist $(APP)/Contents/Info.plist
+	xcrun actool Assets.xcassets --compile $(APP)/Contents/Resources --platform macosx --minimum-deployment-target $(MACOS_MIN) --accent-color AccentColor --output-partial-info-plist .build/assets.plist >/dev/null
 	plutil -replace CFBundleShortVersionString -string "$(VERSION)" $(APP)/Contents/Info.plist
 	cp $(ICNS) $(APP)/Contents/Resources/AppIcon.icns
 	sips -s format png --resampleHeight 116 ../site/logo.svg --out $(APP)/Contents/Resources/Owl.png >/dev/null
@@ -104,6 +105,9 @@ appstore:
 # no binary art is committed.
 # The owl panel's color owl is site/logo.svg rendered the same way by app, at four times its 22 by
 # 29 point size.
+# The app's accent is the one color the system reads itself, so it ships as the AccentColor set in
+# Assets.xcassets, compiled by actool into Assets.car and named by NSAccentColorName in Info.plist.
+# Every other color is code in the kit's Palette, and a test holds the set to Palette.accent.
 $(ICNS): ../site/favicon.svg
 	rm -rf $(ICONSET)
 	mkdir -p $(ICONSET)

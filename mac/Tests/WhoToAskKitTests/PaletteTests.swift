@@ -18,6 +18,29 @@ struct PaletteTests {
         #expect(Palette.failure.value(dark: false, more: true) == 0x7A0A1C)
     }
 
+    // accentCatalog holds the AccentColor set the build compiles to Palette.accent, in all four
+    // appearances, since the system reads the accent from the catalog and the window from code.
+    @Test func accentCatalog() throws {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Assets.xcassets/AccentColor.colorset/Contents.json")
+        let json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let colors = try #require(json["colors"] as? [[String: Any]])
+        var found: [String: UInt32] = [:]
+        for entry in colors {
+            let looks = (entry["appearances"] as? [[String: String]] ?? []).compactMap { $0["value"] }
+            let parts = try #require((entry["color"] as? [String: Any])?["components"] as? [String: String])
+            let hex = ["red", "green", "blue"].map { UInt32((parts[$0] ?? "").dropFirst(2), radix: 16) ?? 0x1000000 }
+            found[looks.sorted().joined(separator: "+")] = hex[0] << 16 | hex[1] << 8 | hex[2]
+        }
+        #expect(found == [
+            "": Palette.accent.value(dark: false, more: false),
+            "dark": Palette.accent.value(dark: true, more: false),
+            "high": Palette.accent.value(dark: false, more: true),
+            "dark+high": Palette.accent.value(dark: true, more: true),
+        ])
+    }
+
     // pairs holds every pair in section 2.3 that has a floor to the worst value the note
     // measured, in all four appearances.
     @Test func pairs() {
