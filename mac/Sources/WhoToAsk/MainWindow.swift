@@ -119,7 +119,7 @@ struct MainWindowView: View {
                 NavigationSplitView {
                     sidebar
                 } detail: {
-                    SearchPage(model: search, openPerson: openPerson).toolbar { toolbar }
+                    SearchPage(model: search, openPerson: openPerson).toolbar { searchToolbar }
                 }
             } else if open == .myRecord {
                 NavigationSplitView {
@@ -177,6 +177,13 @@ struct MainWindowView: View {
             back: history.isEmpty ? nil : { step(from: &history, to: &ahead) },
             forward: ahead.isEmpty ? nil : { step(from: &ahead, to: &history) }
         )
+    }
+
+    // searchToolbar is the toolbar with Copy as Text copying the answer Search shows.
+    private var searchToolbar: WindowToolbar {
+        var bar = toolbar
+        bar.copyText = { search.answerText }
+        return bar
     }
 
     // here is the page the window shows now.
@@ -437,14 +444,18 @@ struct ListPane: View {
 }
 
 // WindowToolbar is the toolbar: Back and Forward on the leading side, the page's items on the
-// trailing side.
+// trailing side. An item appears only on the pages section 8.2 of the design note names, and only
+// once its unit builds it, so Pin and Add to Page wait for Home and Pages.
 struct WindowToolbar: ToolbarContent {
     // back returns to the last page shown, nil when there is none.
     let back: (() -> Void)?
     // forward goes to the page Back left, nil when there is none.
     let forward: (() -> Void)?
+    // copyText is the page's text for Copy as Text: absent on a page without the item, and an
+    // empty answer when the page has the item and nothing to copy yet.
+    var copyText: (() -> String?)? = nil
 
-    // body lays out the items. Back and Forward are disabled, never hidden, with nowhere to go.
+    // body lays out the items. An item with nothing to act on is disabled, never hidden.
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             Button("Back", systemImage: "chevron.left") { back?() }
@@ -456,11 +467,22 @@ struct WindowToolbar: ToolbarContent {
                 .keyboardShortcut("]", modifiers: .command)
                 .help("Go forward again (⌘])")
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button("Copy as Text", systemImage: "doc.on.doc") {}.help("Copy this answer as plain text (⇧⌘C)")
-            Button("Pin", systemImage: "pin") {}.help("Pin this to Home and the owl (⌘D)")
-            Button("Add to Page", systemImage: "rectangle.stack.badge.plus") {}.help("Add this to one of your pages")
+        if let copyText {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("Copy as Text", systemImage: "doc.on.doc") {
+                    if let text = copyText() { Self.copy(text) }
+                }
+                .disabled(copyText() == nil)
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .help("Copy this answer as plain text (⇧⌘C)")
+            }
         }
+    }
+
+    // copy puts text on the general pasteboard as plain text, in place of what was there.
+    static func copy(_ text: String, to board: NSPasteboard = .general) {
+        board.clearContents()
+        board.setString(text, forType: .string)
     }
 }
 

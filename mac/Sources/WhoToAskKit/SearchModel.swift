@@ -256,6 +256,60 @@ public final class SearchModel: ObservableObject {
         await open(target.id)
     }
 
+    // answerText is the shown answer as plain text, in the order and under the headings the
+    // Search page uses, or nil when no answer is shown.
+    public var answerText: String? {
+        Self.text(question: answered, people: people, channels: channels, teams: teams, closest: closest)
+    }
+
+    // text writes an answer as plain text: the question, then each table that has rows. A person
+    // is a name, a role, and the reasons, the same as the page, with no number of the app's own.
+    // It returns nil when every table is empty.
+    static func text(question: String, people: [AskPerson], channels: [AskChannel], teams: [AskTeam],
+                     closest: [SearchResult]) -> String? {
+        guard !(people.isEmpty && channels.isEmpty && teams.isEmpty && closest.isEmpty) else { return nil }
+        var blocks = ["Who to ask: \(question.trimmingCharacters(in: .whitespacesAndNewlines))"]
+        if !closest.isEmpty {
+            let rows = closest.map { result in
+                line(result.name, [result.title, result.team].compactMap { $0 }.filter { !$0.isEmpty }
+                    .joined(separator: ", "))
+            }
+            blocks.append((["Closest by name"] + rows).joined(separator: "\n"))
+        }
+        let open = people.filter { !$0.isDeactivated }
+        let closed = people.filter(\.isDeactivated)
+        if !open.isEmpty {
+            blocks.append((["People, best match first"] + open.map(personLines)).joined(separator: "\n"))
+        }
+        if !closed.isEmpty {
+            blocks.append((["Account closed"] + closed.map(personLines)).joined(separator: "\n"))
+        }
+        if !channels.isEmpty {
+            let rows = channels.map { channel in
+                let head = "#\(channel.name) (\(ChatApp.name(for: channel.url)))"
+                let topic = channel.topic.map { "\(head): \($0)" } ?? head
+                return channel.url.map { "\(topic)\n  \($0)" } ?? topic
+            }
+            blocks.append((["Ask in"] + rows).joined(separator: "\n"))
+        }
+        if !teams.isEmpty {
+            blocks.append((["Teams of record"] + teams.map { line($0.name, $0.team ?? "") }).joined(separator: "\n"))
+        }
+        return blocks.joined(separator: "\n\n") + "\n"
+    }
+
+    // personLines is a person's name and role on one line and the reasons indented under it.
+    private static func personLines(_ person: AskPerson) -> String {
+        let head = line(person.name, person.role)
+        let reasons = person.reasons ?? []
+        return reasons.isEmpty ? head : "\(head)\n  \(reasons.joined(separator: " · "))"
+    }
+
+    // line joins a name and its second text with a comma, or gives the name alone.
+    private static func line(_ name: String, _ second: String) -> String {
+        second.isEmpty ? name : "\(name), \(second)"
+    }
+
     // marked is the person the marked row shows, nil when there is no one to mark.
     public var marked: AskPerson? {
         guard let selected, people.indices.contains(selected) else { return nil }
