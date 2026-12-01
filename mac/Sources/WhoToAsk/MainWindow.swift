@@ -160,6 +160,12 @@ struct MainWindowView: View {
     @State private var askField = 0
     // filterField counts ⌥⌘F presses, each of which puts the caret in the list pane's filter.
     @State private var filterField = 0
+    // peopleRead says the people list has been read once, so an empty list means an empty index.
+    @State private var peopleRead = false
+    // personError says why the selected person could not be read, nil when they were.
+    @State private var personError: String?
+    // openSettings opens the settings window.
+    @Environment(\.openSettings) private var openSettings
 
     // init reads people and answers through the core settings holds.
     init(settings: SettingsModel, owl: SearchModel, request: WindowRequest) {
@@ -194,14 +200,7 @@ struct MainWindowView: View {
                              selected: $selected, filterField: filterField)
                         .navigationSplitViewColumnWidth(216)
                 } detail: {
-                    Group {
-                        if let detail = person.detail {
-                            PersonPage(person: detail, risk: person.risk, model: person, openPerson: openPerson)
-                        } else {
-                            CheckPage(title: settings.peopleError ?? "People")
-                        }
-                    }
-                    .toolbar { toolbar }
+                    peoplePage.toolbar { toolbar }
                 }
             }
         }
@@ -222,16 +221,42 @@ struct MainWindowView: View {
             search.sample = owl.sample
             search.empty = owl.empty
             if settings.status == nil { await settings.loadStatus() }
-            await settings.loadPeople()
-            Probe.note("people", "\(settings.people.count) loaded")
-            await show(selected)
+            await readPeople()
             take()
         }
         .onChange(of: selected) { _, row in Task { await show(row) } }
         .onChange(of: request.pending) { _, ask in if ask != nil { take() } }
-        .background(CheckWindowReader())
         .onAppear { DockPresence.windowOpened() }
         .onDisappear { DockPresence.windowClosed() }
+    }
+
+    // peoplePage is the People page: the person selected, or the state of section 11 that stands
+    // in its place while there is no person to show.
+    @ViewBuilder private var peoplePage: some View {
+        switch PeopleState.pick(listError: settings.peopleError, listRead: peopleRead, count: people.count,
+                                personError: personError, shown: person.detail != nil) {
+        case .listFailed(let error):
+            FailedRead(error: error) { Task { await readPeople() } }
+        case .empty:
+            EmptySection(symbol: SidebarItem.people.symbol, sentence: "Nobody is in the index yet.",
+                         link: "Open Settings") { SettingsWindow.open(openSettings) }
+        case .personFailed(let error):
+            FailedRead(error: error) { Task { await show(selected) } }
+        case .person:
+            if let detail = person.detail {
+                PersonPage(person: detail, risk: person.risk, model: person, openPerson: openPerson)
+            }
+        case .loading:
+            LoadingPage()
+        }
+    }
+
+    // readPeople reads everyone in the index into the list pane, then the selected person.
+    private func readPeople() async {
+        await settings.loadPeople()
+        peopleRead = true
+        Probe.note("people", "\(settings.people.count) loaded")
+        await show(selected)
     }
 
     // sidebar is the sidebar column at its fixed width.
@@ -287,10 +312,14 @@ struct MainWindowView: View {
         settings.people.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    // show reads the person on row into the page.
+    // show reads the person on row into the page, and records why when they could not be read.
+    // A read that a newer selection overtook changes nothing.
     private func show(_ row: Int) async {
         guard people.indices.contains(row) else { return }
-        await person.select(people[row].id)
+        let id = people[row].id
+        await person.select(id)
+        guard people.indices.contains(selected), people[selected].id == id else { return }
+        personError = person.detail?.id == id ? nil : (person.message ?? "The person could not be read.")
     }
 
     // take shows the page the owl asked for, if it asked for one. Search asks the owl's question
@@ -311,6 +340,30 @@ struct MainWindowView: View {
     // openPerson opens People on the person with id, so Back returns to the answer.
     private func openPerson(_ id: String) {
         go(Place(section: .people, person: id))
+    }
+}
+
+// PeopleState is what the People page shows, from what has been read so far.
+enum PeopleState: Equatable {
+    // listFailed is the people list that could not be read, with why.
+    case listFailed(String)
+    // empty is an index with nobody in it.
+    case empty
+    // personFailed is the selected person who could not be read, with why.
+    case personFailed(String)
+    // person is the selected person, read.
+    case person
+    // loading is a list or a person still being read.
+    case loading
+
+    // pick chooses the state. A failed list comes first, since no person can show without it,
+    // then an empty index, then a failed person, and the person last read stays shown while the
+    // next one loads.
+    static func pick(listError: String?, listRead: Bool, count: Int, personError: String?, shown: Bool) -> PeopleState {
+        if let listError { return .listFailed(listError) }
+        if listRead && count == 0 { return .empty }
+        if let personError { return .personFailed(personError) }
+        return shown ? .person : .loading
     }
 }
 
