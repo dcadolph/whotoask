@@ -220,7 +220,7 @@ struct PersonRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack {
-                NameText(name: person.name, deactivated: person.isDeactivated).font(.body.weight(.medium))
+                Text(person.name).font(.body.weight(.medium))
                 Spacer()
             }
             if !person.role.isEmpty {
@@ -236,7 +236,7 @@ struct PersonRow: View {
 }
 
 // ClosestRow is one person the name search found when the answer named no one: name and role,
-// with the Deactivated mark for a person who can no longer be reached.
+// led by "Account closed" for a person who can no longer be reached.
 struct ClosestRow: View {
     // hit is the person found.
     let hit: SearchResult
@@ -244,7 +244,7 @@ struct ClosestRow: View {
     // body shows the name with the role line under it.
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            NameText(name: hit.name, deactivated: hit.isDeactivated).font(.body.weight(.medium))
+            Text(hit.name).font(.body.weight(.medium))
             if !hit.role.isEmpty {
                 RoleText(line: hit.role, deactivated: hit.isDeactivated).font(.caption)
             }
@@ -255,33 +255,21 @@ struct ClosestRow: View {
     }
 }
 
-// NameText is a person's name, crossed out and dimmed when they can no longer be reached.
-struct NameText: View {
-    // name is the person's name.
-    let name: String
-    // deactivated reports whether the person can no longer be reached.
-    let deactivated: Bool
-
-    // body draws the name, struck through in gray for a deactivated person.
-    var body: some View {
-        Text(name).strikethrough(deactivated).foregroundStyle(deactivated ? .secondary : .primary)
-    }
-}
-
-// RoleText is the line under a person's name, gray, with the Deactivated mark in orange so a
-// person who can no longer be reached stands out.
+// RoleText is the line under a person's name in second text, led by "Account closed" in
+// semibold text color for a person who can no longer be reached. The name keeps full strength,
+// with no strikethrough, fade, or orange.
 struct RoleText: View {
     // line is the person's role line, led by the mark when deactivated.
     let line: String
     // deactivated reports whether the person can no longer be reached.
     let deactivated: Bool
 
-    // body draws the mark in semibold orange and the rest of the line in gray.
+    // body draws the mark in semibold text color and the rest of the line in second text.
     var body: some View {
         let parts = Role.split(line, deactivated: deactivated)
         let rest = Text(parts.rest).foregroundStyle(.secondary)
         if let mark = parts.mark {
-            Text("\(Text(mark).fontWeight(.semibold).foregroundStyle(.orange))\(rest)")
+            Text("\(Text(mark).fontWeight(.semibold).foregroundStyle(.primary))\(rest)")
         } else {
             rest
         }

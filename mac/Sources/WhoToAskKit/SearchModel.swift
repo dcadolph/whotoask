@@ -322,9 +322,10 @@ public final class SearchModel: ObservableObject {
         return blocks.joined(separator: "\n\n") + "\n"
     }
 
-    // personLines is a person's name and role on one line and the reasons indented under it.
+    // personLines is a person's name and role on one line and the reasons indented under it. A
+    // closed account is already under its group's label, so its role carries no mark.
     private static func personLines(_ person: AskPerson) -> String {
-        let head = line(person.name, person.role)
+        let head = line(person.name, person.groupedRole)
         let reasons = person.reasons ?? []
         return reasons.isEmpty ? head : "\(head)\n  \(reasons.joined(separator: " · "))"
     }

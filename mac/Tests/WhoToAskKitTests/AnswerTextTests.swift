@@ -34,7 +34,7 @@ struct AnswerTextTests {
               Wrote the refunds code · Reviewed the ledger
 
             Account closed
-            Bo Park, Deactivated, Engineer, Payments
+            Bo Park, Engineer, Payments
               Wrote the refunds code · Reviewed the ledger
 
             Ask in

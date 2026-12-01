@@ -16,7 +16,7 @@ struct PersonView: View {
         VStack(alignment: .leading, spacing: 6) {
             Button { model.back() } label: { Label(backTitle, systemImage: "chevron.left") }
                 .buttonStyle(.link)
-            NameText(name: person.name, deactivated: person.isDeactivated).font(.title3.weight(.semibold))
+            Text(person.name).font(.title3.weight(.semibold))
             if !person.role.isEmpty {
                 RoleText(line: person.role, deactivated: person.isDeactivated)
             }

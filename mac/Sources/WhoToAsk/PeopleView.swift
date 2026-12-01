@@ -108,7 +108,7 @@ struct PeopleView: View {
     private func row(_ person: ListedPerson) -> some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                NameText(name: person.name, deactivated: person.isDeactivated)
+                Text(person.name)
                 if !person.role.isEmpty {
                     RoleText(line: person.role, deactivated: person.isDeactivated).font(.caption)
                 }

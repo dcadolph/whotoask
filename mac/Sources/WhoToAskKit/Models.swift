@@ -186,12 +186,15 @@ public struct AskPerson: Codable, Hashable, Sendable, Identifiable {
 
     // role is the person's role line, empty when there is nothing to show.
     public var role: String { Role.line(title: title, team: team, deactivated: isDeactivated) }
+    // groupedRole is the role line with no mark, for a row already under the "Account closed"
+    // label, which says it once for the whole group.
+    public var groupedRole: String { Role.line(title: title, team: team, deactivated: false) }
 }
 
 // Role builds the line under a person's name.
 public enum Role {
-    // mark is the word that leads the line for a person who can no longer be reached.
-    public static let mark = "Deactivated"
+    // mark is the words that lead the line for a person who can no longer be reached.
+    public static let mark = "Account closed"
 
     // line joins title and team, led by mark for a person who can no longer be reached so a
     // narrow window cuts the role and never the mark. It is empty when none of those apply.
@@ -287,7 +290,7 @@ public struct SearchResult: Codable, Hashable, Sendable, Identifiable {
     // isDeactivated reports whether the person can no longer be reached.
     public var isDeactivated: Bool { deactivated ?? false }
 
-    // role is the person's role line, led by the Deactivated mark for a departed person, empty
+    // role is the person's role line, led by "Account closed" for a departed person, empty
     // when there is nothing to show.
     public var role: String { Role.line(title: title, team: team, deactivated: isDeactivated) }
 }
@@ -385,11 +388,11 @@ public struct PersonRisk: Equatable, Sendable {
         // id is the subject, which is unique within one answer.
         public var id: String { subject }
 
-        // text writes the subject, then everyone else on record for it, each deactivated person
+        // text writes the subject, then everyone else on record for it, each closed account
         // marked in words so VoiceOver reads the mark too.
         public var text: String {
             guard !others.isEmpty else { return subject }
-            let names = others.map { $0.isDeactivated ? "\($0.name) (deactivated)" : $0.name }
+            let names = others.map { $0.isDeactivated ? "\($0.name) (account closed)" : $0.name }
             return "\(subject): \(names.joined(separator: ", "))"
         }
     }

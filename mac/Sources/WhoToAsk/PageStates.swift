@@ -72,6 +72,24 @@ struct FailedLines: View {
     }
 }
 
+// ClosedMark sets a role line for one row by section 11.5 of the design note: a closed account's
+// line leads with "Account closed" in semibold text color and the rest in second text. The name
+// above it keeps full strength, with no strikethrough, fade, or orange.
+enum ClosedMark {
+    // words sets line at size, with the mark apart when closed.
+    static func words(_ line: String, closed: Bool, size: CGFloat) -> AttributedString {
+        let parts = Role.split(line, deactivated: closed)
+        var rest = AttributedString(parts.rest)
+        rest.font = .system(size: size)
+        rest.foregroundColor = Palette.secondText.swiftUI
+        guard let mark = parts.mark else { return rest }
+        var lead = AttributedString(mark)
+        lead.font = .system(size: size, weight: .semibold)
+        lead.foregroundColor = Palette.text.swiftUI
+        return lead + rest
+    }
+}
+
 // FailedSourceNote is the line of section 11.3 under a page's sub line when sources failed their
 // last run: the failure symbol and the sources' names with "failed" in crimson, then what may be
 // out of date in text color, and a link to where to see why. It shows nothing when none failed.

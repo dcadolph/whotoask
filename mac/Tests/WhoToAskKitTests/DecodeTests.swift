@@ -40,8 +40,8 @@ struct DecodeTests {
         #expect(got.people?.first?.isDeactivated == false)
         #expect(got.departed?.map(\.name) == ["Lena Gone"])
         #expect(got.departed?.first?.isDeactivated == true)
-        #expect(got.departed?.first?.role.hasPrefix("Deactivated, ") == true)
-        #expect(got.people?.first?.role.contains("Deactivated") == false)
+        #expect(got.departed?.first?.role.hasPrefix("Account closed, ") == true)
+        #expect(got.people?.first?.role.contains("Account closed") == false)
         let plain: AskAnswer = try Core.decode(fixture("ask"))
         #expect(plain.departed == nil)
         #expect(plain.people?.contains { $0.isDeactivated } == false)
@@ -64,7 +64,7 @@ struct DecodeTests {
     @Test @MainActor func personDeparted() throws {
         let got: PersonDetail = try Core.decode(fixture("person_departed"))
         #expect(got.isDeactivated)
-        #expect(got.role.hasPrefix("Deactivated, "))
+        #expect(got.role.hasPrefix("Account closed, "))
         #expect(got.links?.contains { $0.hasPrefix("slack:") } == true)
         #expect(SearchModel.contactLinks(got.links ?? [], deactivated: got.isDeactivated).isEmpty)
         #expect(SearchModel.contactLinks(got.links ?? [], deactivated: false) == got.links)
@@ -99,7 +99,7 @@ struct DecodeTests {
             PersonRisk.Line(kind: .heading, text: "Only active person on record"),
             PersonRisk.Line(kind: .entry, text: "alpha-queue, zebra-ledger"),
             PersonRisk.Line(kind: .heading, text: "Lead on record, others also on record"),
-            PersonRisk.Line(kind: .entry, text: "audit-trail: Lena Gone (deactivated), Mia Other"),
+            PersonRisk.Line(kind: .entry, text: "audit-trail: Lena Gone (account closed), Mia Other"),
             PersonRisk.Line(kind: .entry, text: "vault-rotation: abe Other, Mia Other"),
             PersonRisk.Line(kind: .notice, text: PersonRisk.notice),
         ])
@@ -129,16 +129,16 @@ struct DecodeTests {
         let WantRole: String
     }
 
-    // roleLine leads with Deactivated so a narrow window never cuts the mark, and skips what
+    // roleLine leads with Account closed so a narrow window never cuts the mark, and skips what
     // is missing or empty.
     @Test(arguments: [
         // Test 0: Active with title and team.
         RoleCase(Title: "Staff Engineer", Team: "Payments", Deactivated: false, WantRole: "Staff Engineer, Payments"),
-        // Test 1: Deactivated leads.
+        // Test 1: Account closed leads.
         RoleCase(Title: "Senior Software Engineer", Team: "Data", Deactivated: true,
-                 WantRole: "Deactivated, Senior Software Engineer, Data"),
-        // Test 2: Deactivated with nothing else known.
-        RoleCase(Title: nil, Team: "", Deactivated: true, WantRole: "Deactivated"),
+                 WantRole: "Account closed, Senior Software Engineer, Data"),
+        // Test 2: A closed account with nothing else known.
+        RoleCase(Title: nil, Team: "", Deactivated: true, WantRole: "Account closed"),
         // Test 3: Empty title skipped.
         RoleCase(Title: "", Team: "Payments", Deactivated: false, WantRole: "Payments"),
         // Test 4: Nothing to show.
@@ -148,14 +148,14 @@ struct DecodeTests {
         #expect(Role.line(title: test.Title, team: test.Team, deactivated: test.Deactivated) == test.WantRole)
     }
 
-    // roleSplit hands back the mark apart from the rest, so only the mark is colored.
+    // roleSplit hands back the mark apart from the rest, so only the mark is set in semibold.
     @Test func roleSplit() {
-        // Test 0: Deactivated with a role.
-        #expect(Role.split("Deactivated, Staff Engineer, Data", deactivated: true) == ("Deactivated", ", Staff Engineer, Data"))
-        // Test 1: Deactivated with nothing else known.
-        #expect(Role.split("Deactivated", deactivated: true) == ("Deactivated", ""))
+        // Test 0: A closed account with a role.
+        #expect(Role.split("Account closed, Staff Engineer, Data", deactivated: true) == ("Account closed", ", Staff Engineer, Data"))
+        // Test 1: A closed account with nothing else known.
+        #expect(Role.split("Account closed", deactivated: true) == ("Account closed", ""))
         // Test 2: Active keeps the whole line, even one that starts with the same word.
-        #expect(Role.split("Deactivated Systems Lead", deactivated: false) == (nil, "Deactivated Systems Lead"))
+        #expect(Role.split("Account closed Systems Lead", deactivated: false) == (nil, "Account closed Systems Lead"))
         // Test 3: Active with nothing to show.
         #expect(Role.split("", deactivated: false) == (nil, ""))
     }
@@ -165,8 +165,8 @@ struct DecodeTests {
         let got: PeopleList = try Core.decode(fixture("people_departed"))
         let lena = try #require(got.people.first { $0.name == "Lena Gone" })
         let nora = try #require(got.people.first { $0.name == "Nora Here" })
-        #expect(lena.isDeactivated && lena.role.hasPrefix("Deactivated, "))
-        #expect(!nora.isDeactivated && !nora.role.contains("Deactivated"))
+        #expect(lena.isDeactivated && lena.role.hasPrefix("Account closed, "))
+        #expect(!nora.isDeactivated && !nora.role.contains("Account closed"))
     }
 
     // statusDeparted decodes the deactivated count, absent when nobody is.
@@ -392,7 +392,7 @@ struct DecodeTests {
         let got: SearchAnswer = try Core.decode(json)
         let hits = try #require(got.results)
         #expect(hits.map(\.isDeactivated) == [true, false])
-        #expect(hits.map(\.role) == ["Deactivated, SRE", "Billing"])
+        #expect(hits.map(\.role) == ["Account closed, SRE", "Billing"])
     }
 }
 

@@ -132,8 +132,8 @@ struct SearchPage: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(over ? Palette.link.swiftUI : Palette.text.swiftUI)
                     .underline(over)
-                if !person.role.isEmpty {
-                    Text(person.role).font(.system(size: 12)).foregroundStyle(Palette.secondText.swiftUI)
+                if !person.groupedRole.isEmpty {
+                    Text(person.groupedRole).font(.system(size: 12)).foregroundStyle(Palette.secondText.swiftUI)
                         .frame(minHeight: 16, alignment: .leading)
                 }
             }
@@ -235,9 +235,8 @@ struct SearchPage: View {
                 ruled {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(result.name).fontWeight(.semibold).foregroundStyle(Palette.text.swiftUI)
-                        let role = [result.title, result.team].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-                        if !role.isEmpty {
-                            Text(role).font(.system(size: 12)).foregroundStyle(Palette.secondText.swiftUI)
+                        if !result.role.isEmpty {
+                            Text(ClosedMark.words(result.role, closed: result.isDeactivated, size: 12))
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
