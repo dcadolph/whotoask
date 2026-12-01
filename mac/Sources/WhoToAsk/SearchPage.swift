@@ -80,7 +80,7 @@ struct SearchPage: View {
                     .padding(-3)
             }
         }
-        .help("Return asks. Down moves to the first person (⌘F)")
+        .help("Return opens the marked person. Up and Down move the mark (⌘F)")
     }
 
     // hint says what the field takes, or that the sample company is loaded.
@@ -178,13 +178,19 @@ struct SearchPage: View {
             ForEach(model.channels, id: \.name) { channel in
                 let app = ChatApp.name(for: channel.url)
                 ruled {
-                    Button("#\(channel.name)") {
-                        if let url = channel.url.flatMap(URL.init(string:)) { NSWorkspace.shared.open(url) }
+                    Group {
+                        if let link = channel.url, SearchModel.openable(link) != nil {
+                            Button("#\(channel.name)") { model.openLink(link) }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(Palette.link.swiftUI)
+                                .pointerStyle(.link)
+                                .help("\(channel.topic.map { "\($0). " } ?? "")Opens in \(app).")
+                        } else {
+                            Text("#\(channel.name)")
+                                .foregroundStyle(Palette.text.swiftUI)
+                                .help("No link on record for this channel.")
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Palette.link.swiftUI)
-                    .onHover { inside in (inside ? NSCursor.pointingHand : NSCursor.arrow).set() }
-                    .help("\(channel.topic.map { "\($0). " } ?? "")Opens in \(app).")
                     .frame(width: Self.channelWidth, alignment: .leading)
                     Text(app)
                         .foregroundStyle(Palette.secondText.swiftUI)
