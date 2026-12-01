@@ -185,11 +185,12 @@ struct DecodeTests {
         #expect(got.results?.first?.kind.isEmpty == false)
     }
 
-    // person decodes the manager and the Slack link.
+    // person decodes the manager with the id that opens their page, and the Slack link.
     @Test func person() throws {
         let got: PersonDetail = try Core.decode(fixture("person"))
         #expect(got.name == "Angela Malone")
         #expect(got.manager?.name.isEmpty == false)
+        #expect(got.manager?.id == "oscar@example.com")
         #expect(got.links?.first?.hasPrefix("slack://user?") == true)
     }
 

@@ -231,3 +231,42 @@ func TestViewStrengthFollowsOrder(t *testing.T) {
 		})
 	}
 }
+
+// TestProfileViewManagerID verifies the profile JSON gives the manager's canonical id, so the
+// app can open the manager's page, and that a channel member carries no id.
+func TestProfileViewManagerID(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Build([]connector.Record{
+		{Kind: connector.KindPerson, Source: "graph", Name: "Jane Roe", Email: "jane@corp.com", Manager: "al@corp.com"},
+		{Kind: connector.KindPerson, Source: "graph", Name: "Al Boss", Email: "al@corp.com"},
+	})
+	ix.Canonicalize()
+	tests := []struct {
+		ID          string
+		WantManager *JSONMember
+	}{{ // Test 0: A person with a manager on record.
+		ID: "jane@corp.com", WantManager: &JSONMember{ID: "al@corp.com", Name: "Al Boss", Email: "al@corp.com"},
+	}, { // Test 1: A person with no manager.
+		ID: "al@corp.com",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			profile, ok := ix.Profile(model.ID(test.ID))
+			if !ok {
+				t.Fatalf("profile %s not found", test.ID)
+			}
+			if diff := cmp.Diff(test.WantManager, ProfileView(ix, profile).Manager); diff != "" {
+				t.Errorf("manager mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+	raw, err := json.Marshal(JSONMember{Name: "Member"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(raw), `"id"`) {
+		t.Errorf("a member with no id still has the field: %s", raw)
+	}
+}

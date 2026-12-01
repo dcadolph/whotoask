@@ -196,7 +196,7 @@ struct MainWindowView: View {
                 } detail: {
                     Group {
                         if let detail = person.detail {
-                            PersonPage(person: detail, risk: person.risk, model: person)
+                            PersonPage(person: detail, risk: person.risk, model: person, openPerson: openPerson)
                         } else {
                             CheckPage(title: settings.peopleError ?? "People")
                         }

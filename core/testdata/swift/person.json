@@ -15,6 +15,7 @@
   ],
   "manager": {
     "email": "oscar@example.com",
+    "id": "oscar@example.com",
     "name": "Oscar Scott"
   },
   "name": "Angela Malone",

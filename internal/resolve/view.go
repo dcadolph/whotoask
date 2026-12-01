@@ -156,6 +156,9 @@ type JSONChannel struct {
 
 // JSONMember is one active channel member.
 type JSONMember struct {
+	// ID is the member's canonical id, set for a manager so the app can open their page and
+	// left out for a channel member.
+	ID string `json:"id,omitempty"`
 	// Name is the member's display name.
 	Name string `json:"name"`
 	// Email is the member's work email.
@@ -230,7 +233,7 @@ func ProfileView(ix *index.Index, p index.Profile) JSONProfile {
 		out.Org = p.Org.Name
 	}
 	if p.Manager != nil {
-		out.Manager = &JSONMember{Name: p.Manager.Name, Email: p.Manager.Email}
+		out.Manager = &JSONMember{ID: string(p.Manager.ID), Name: p.Manager.Name, Email: p.Manager.Email}
 	}
 	for _, ch := range p.Channels {
 		out.Channels = append(out.Channels, ch.Name)

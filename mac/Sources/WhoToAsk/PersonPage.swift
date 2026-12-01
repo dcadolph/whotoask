@@ -11,6 +11,8 @@ struct PersonPage: View {
     let risk: PersonRisk?
     // model opens the contact link.
     let model: SearchModel
+    // openPerson opens another person's page, such as the manager's.
+    var openPerson: (String) -> Void = { _ in }
 
     // trackA is the width of the first track.
     static let trackA: CGFloat = 276
@@ -70,12 +72,19 @@ struct PersonPage: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 12) {
                 pair("Manager") {
-                    if let manager = person.manager {
-                        HStack(spacing: 4) {
-                            Text(manager.name).foregroundStyle(Palette.text.swiftUI)
-                            Image(systemName: "chevron.right").font(.system(size: 10))
-                                .foregroundStyle(Palette.secondText.swiftUI)
+                    if let manager = person.manager, let id = manager.id {
+                        Button { openPerson(id) } label: {
+                            HStack(spacing: 4) {
+                                Text(manager.name).foregroundStyle(Palette.text.swiftUI)
+                                Image(systemName: "chevron.right").font(.system(size: 10))
+                                    .foregroundStyle(Palette.secondText.swiftUI)
+                            }
                         }
+                        .buttonStyle(.plain)
+                        .pointerStyle(.link)
+                        .help("Open \(manager.name)'s page")
+                    } else if let manager = person.manager {
+                        Text(manager.name).foregroundStyle(Palette.text.swiftUI)
                     } else {
                         Text("None on record").foregroundStyle(Palette.secondText.swiftUI)
                     }
@@ -102,7 +111,7 @@ struct PersonPage: View {
             Button(PersonView.title(link)) { model.openLink(link) }
                 .buttonStyle(.plain)
                 .foregroundStyle(Palette.link.swiftUI)
-                .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+                .pointerStyle(.link)
         } else {
             Text("No link on record").foregroundStyle(Palette.secondText.swiftUI)
         }

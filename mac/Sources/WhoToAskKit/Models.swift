@@ -113,6 +113,9 @@ public struct Member: Codable, Hashable, Sendable {
     public let name: String
     // email is the person's address, when known.
     public let email: String?
+    // id is the person's canonical id, given for a manager so their page can open, absent for a
+    // channel member.
+    public var id: String? = nil
 }
 
 // AskPerson is one person an Ask answer suggests talking to.
