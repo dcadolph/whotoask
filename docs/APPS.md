@@ -62,11 +62,20 @@ Command Return shows a short card for the marked person, and Command O opens the
 same question or person. When the index changed since the panel was last open, one line says so
 and names nobody.
 
-A person's page in the window also shows what `whotoask risk PERSON` prints, through the core's
+A person's page in the window shows their manager and team, each opening its own page, and
+how to reach them. Under that is what `whotoask risk PERSON` prints, through the core's
 `Departure` call: the subjects where they are the only active person on record, and the subjects
-they lead where others are also on record, each with everyone else on record for it. Subjects and
-names are alphabetical, with no share, weight, level, or count beside a name, and the use notice
-sits under both lists. A name that matches several people is refused as the command line refuses
+they lead where others are also on record. A third group holds the subjects they are on record
+for without being the lead. Each subject lists everyone else on record for it. A person with
+direct reports also gets a list of them by name. Subjects and names are alphabetical, with no
+share, weight, level, or count beside a name, and the use notice sits under the lists. People
+opens first on the first person by name who is on record for a subject. A name that matches
+several people is refused as the command line refuses it, and a team of record is refused
+because it is not a person. The owl's card never shows these lists.
+
+Every page fills the window's width. Past the default size its columns widen together, so a wide
+window shows wider tables rather than empty space. Only sentences that stand outside a table keep
+a reading width. A name that matches several people is refused as the command line refuses
 it, and a team of record is refused because it is not a person. The owl's card never shows these
 lists.
 
