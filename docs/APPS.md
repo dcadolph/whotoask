@@ -10,7 +10,7 @@ handle. `make core-deps` fails if the core ever links the command line or a keyc
 `mac/` is one Swift package. `WhoToAskKit` is the library both apps share: the Keychain,
 security-scoped bookmarks, the `CoreSecrets` that reads the Keychain, and `Core`, which
 runs every core call off the main thread and decodes its JSON into Swift types. `Host` is
-the test host below. `WhoToAsk` is the menu bar app. The `WhoToAskKitTests` decode one saved
+the test host below. `WhoToAsk` is the Mac app. The `WhoToAskKitTests` decode one saved
 answer per core call from `core/testdata/swift`, which the Go test `TestSwiftFixtures`
 writes and checks, so a field renamed in Go fails in Go first and then in Swift:
 
@@ -23,21 +23,44 @@ The two apps share nothing at run time. Each keeps its Keychain items under its 
 id and its index in its own container, and neither can read the command line's
 `~/.whotoask`.
 
-## The menu bar app
+## The Mac app
 
-`mac/Sources/WhoToAsk` is the Mac app, an owl in the menu bar with no Dock icon. The owl is
-Socrates. It is a template image drawn from the site's mark, so macOS paints it to suit the menu
-bar. Typing in its search field asks who to talk to, and Enter opens a Slack DM with the first
-person, or shows them when the index has no Slack link for them. Clicking a person shows what the
-index has on record for them. Above the results it lists who and what joined or left since the menu last
-closed.
+`mac/Sources/WhoToAsk` is the Mac app. It runs on macOS 26 and later and draws the system's glass
+sidebar and toolbar. Anyone on macOS 14 or 15 keeps v4.4.1, the last release that ran there. The
+app is an owl in the menu bar and a main window. The owl is Socrates. In the menu bar it is a
+template image drawn from the site's mark, so macOS paints it to suit the bar.
 
-A person's page also shows what `whotoask risk PERSON` prints, through the core's `Departure`
-call: the subjects where they are the only active person on record, and the subjects they lead
-where others are also on record, each with everyone else on record for it. Subjects and names are
-alphabetical, with no share, weight, level, or count beside a name, and the use notice sits under
-both lists. A name that matches several people is refused as the command line refuses it, and a
-team of record is refused because it is not a person.
+Opening the app from Finder or Spotlight opens the main window. A launch at login leaves it shut.
+While the window is open the app shows in the Dock and Command Tab, and it leaves both when the
+window closes. The window is a sidebar, a list pane on sections that list things, and the page.
+Its sections today are Search (⌘F), People (⌘6), and My record (⌘8), each in the Go menu. Search
+takes a question or a name and shows every reason a person is on record in full, best match
+first, with Copy as Text (⇧⌘C) for the answer. People lists everyone by name, with a filter
+(⌥⌘F) on name, title, and team, and opens one person's page at a time. Back and Forward (⌘[ and
+⌘]) walk the pages shown. A closed account is marked "Account closed" in ink beside a name that
+keeps its full strength. A source that failed its last run is named in crimson with a symbol
+near the top of each page, and a read that fails shows why with Retry.
+
+The window's colors are WhoToAsk's warm browns and oranges, in light and dark and with Increase
+Contrast. They are code in the kit's `Palette`, held to their values and contrast floors by a
+test. The accent is the one color the system reads itself, so it also ships as the `AccentColor`
+set in `mac/Assets.xcassets`, which `make -C mac app` compiles with `actool`.
+
+Clicking the owl opens its panel, 400 points wide: a brown band holding the color owl, rendered
+from `site/logo.svg` when the app is built, and the question, then the answer on the page color,
+then the keys that act on it. Typing asks who to talk to. Return opens a Slack DM with the marked
+person, or shows them when the index has no Slack link for them, and Up and Down move the mark.
+Command Return shows a short card for the marked person, and Command O opens the window on the
+same question or person. When the index changed since the panel was last open, one line says so
+and names nobody.
+
+A person's page in the window also shows what `whotoask risk PERSON` prints, through the core's
+`Departure` call: the subjects where they are the only active person on record, and the subjects
+they lead where others are also on record, each with everyone else on record for it. Subjects and
+names are alphabetical, with no share, weight, level, or count beside a name, and the use notice
+sits under both lists. A name that matches several people is refused as the command line refuses
+it, and a team of record is refused because it is not a person. The owl's card never shows these
+lists.
 
 My record is its own section in the main window's sidebar: the one record in the index that is
 the user's own. The core's `MyRecord` call says which it is and how that is known. An index run of GitHub, Jira, or
@@ -66,17 +89,17 @@ again picks the source back up.
 
 Settings also shows, per source, when it last indexed and why its last try failed, if it did.
 
-With an empty index, Settings offers Load Sample Company: a simulated company of 223 people
-across eight sources, so every part of the app can be tried without a token. `make mac` builds
+With an empty index, Settings offers Load Sample Company: a simulated company of 220 people and
+three code owner groups across eight sources, so every part of the app can be tried without a token. `make mac` builds
 it with `whotoask demo --big --save-index` and bundles only `index.json` and `episodes.json` in
 the app as data, so the core links none of the simulator, which `make core-deps` enforces.
-Loading seals it under the app's key and writes a `sample.json` marker. Settings and the menu
-both say it is sample data. Index and Refresh refuse while it is there, automatic refresh skips
+Loading seals it under the app's key and writes a `sample.json` marker. Settings, the owl, and
+Search all say it is sample data. Index and Refresh refuse while it is there, automatic refresh skips
 it, and Wipe removes it like any index. A load never replaces real data.
 
 The app refreshes on its own when the index is older than six hours: when the menu opens,
-when the Mac wakes, and on a timer while it runs. The menu says which sources failed their last
-try until one works again, leaving out a source whose token was forgotten. A failed refresh waits a full interval
+when the Mac wakes, and on a timer while it runs. The owl's panel and the window say which sources
+failed their last try until one works again, leaving out a source whose token was forgotten. A failed refresh waits a full interval
 before it runs again. The interval is a default in seconds:
 
 ```sh
@@ -162,7 +185,7 @@ make mac
 This binds the core into `mac/Frameworks/` and builds `mac/.build/Host.app` and
 `mac/.build/WhoToAsk.app`, signed with the personal Developer ID so Keychain items keep their
 access across rebuilds. `make host` is the same target. Pass `SIGN_ID=-` to `make -C mac host
-app` for an ad hoc build; Keychain checks need the Developer ID build.
+app` for an ad hoc build. Keychain checks need the Developer ID build.
 
 ## Run the checks
 
