@@ -1,0 +1,536 @@
+import SwiftUI
+import WhoToAskKit
+
+// RecordPage is the frame every record page shares: one scroll view on the page color, the
+// content block 24 from the sides and at most 900 wide, and the rule at its leading edge.
+struct RecordPage<Content: View>: View {
+    // content is the page's parts, top to bottom.
+    @ViewBuilder let content: () -> Content
+
+    // body scrolls the content inside the block.
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                content()
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 900, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Palette.page.swiftUI)
+        .overlay(alignment: .leading) { Palette.rowRule.swiftUI.frame(width: 1).ignoresSafeArea() }
+    }
+}
+
+// PageTitle is a page's serif title, 32 a line.
+struct PageTitle: View {
+    // text is the title.
+    let text: String
+
+    // body sets the title.
+    var body: some View {
+        Text(text)
+            .font(.system(size: 26, weight: .bold, design: .serif))
+            .tracking(-0.3)
+            .lineHeight(.exact(points: 32))
+            .foregroundStyle(Palette.text.swiftUI)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// Tracks are the page grid's two tracks: A at 276, then B taking the rest, 12 apart.
+enum Tracks {
+    // a is track A's width.
+    static let a: CGFloat = 276
+    // gap is the space between the tracks.
+    static let gap: CGFloat = 12
+}
+
+// ColumnHead is a table's head over tracks A and B, closed by the control edge, on the page color
+// so it can stay pinned while rows scroll under it.
+struct ColumnHead: View {
+    // a heads track A.
+    let a: String
+    // b heads track B.
+    let b: String
+
+    // body sets both heads.
+    var body: some View {
+        HStack(spacing: Tracks.gap) {
+            Text(a).frame(width: Tracks.a, alignment: .leading).accessibilityAddTraits(.isHeader)
+            Text(b).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(Palette.secondText.swiftUI)
+        .padding(.top, 8)
+        .padding(.bottom, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.page.swiftUI)
+        .overlay(alignment: .bottom) { Palette.controlEdge.swiftUI.frame(height: 1) }
+    }
+}
+
+// GroupRow is a group label row inside a table, such as "Account closed".
+struct GroupRow: View {
+    // text is the label.
+    let text: String
+
+    // body sets the label over a row rule.
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Palette.secondText.swiftUI)
+            .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
+            .padding(.vertical, 6)
+            .overlay(alignment: .bottom) { Palette.rowRule.swiftUI.frame(height: 1) }
+            .padding(.bottom, 1)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// EmptyRow is the one row of second text a table with nothing in it shows.
+struct EmptyRow: View {
+    // text says what is missing.
+    let text: String
+
+    // body sets the text in a ruled row.
+    var body: some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(Palette.secondText.swiftUI)
+            .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
+            .padding(.vertical, 6)
+            .overlay(alignment: .bottom) { Palette.rowRule.swiftUI.frame(height: 1) }
+            .padding(.bottom, 1)
+    }
+}
+
+// TextLink is text that opens something in the window, in link color, underlined only with
+// Differentiate Without Color on, since it stands alone as a value.
+struct TextLink: View {
+    // text is the link's words.
+    let text: String
+    // help is the tooltip.
+    var help = ""
+    // action opens what the link names.
+    let action: () -> Void
+    // plainColor says Differentiate Without Color is off.
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var noColor
+
+    // body draws the link.
+    var body: some View {
+        Button(action: action) {
+            Text(text).underline(noColor)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Palette.link.swiftUI)
+        .pointerStyle(.link)
+        .help(help)
+    }
+}
+
+// PersonTableRow is one person in a table: name over role on A, and on B the reasons when there
+// are any, with the chevron. A click opens the person's page.
+struct PersonTableRow: View {
+    // id is the person's id.
+    let id: String
+    // name is the person's name.
+    let name: String
+    // role is the title and team joined from the people list, empty when not known.
+    let role: String
+    // closed says the account is closed.
+    let closed: Bool
+    // reasons are why the person is on record, empty where the table gives none.
+    var reasons: [String] = []
+    // open opens the person's page.
+    let open: (String) -> Void
+
+    // body lays out the row and opens the person on a click.
+    var body: some View {
+        HStack(alignment: .top, spacing: Tracks.gap) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.text.swiftUI)
+                if !role.isEmpty {
+                    Text(role).font(.system(size: 12)).foregroundStyle(Palette.secondText.swiftUI)
+                        .frame(minHeight: 16, alignment: .leading)
+                }
+            }
+            .frame(width: Tracks.a, alignment: .leading)
+            HStack(alignment: .top, spacing: 0) {
+                ReasonsFlow(reasons: reasons).frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Palette.secondText.swiftUI)
+                    .frame(width: 20, height: 16, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { Palette.rowRule.swiftUI.frame(height: 1) }
+        .padding(.bottom, 1)
+        .contentShape(Rectangle())
+        .pointerStyle(.link)
+        .onTapGesture { open(id) }
+        .help("Open \(name)'s page")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SpokenText.person(name: name, role: role, closed: closed, reasons: reasons))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { open(id) }
+    }
+}
+
+// FactCell is one cell of a page's fact rows: an 11 semibold label, 4, then its value in 13.
+struct FactCell<Value: View>: View {
+    // label names the fact.
+    let label: String
+    // value is what the record holds for it.
+    @ViewBuilder let value: () -> Value
+
+    // body stacks the label over the value.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Palette.secondText.swiftUI)
+                .accessibilityAddTraits(.isHeader)
+            value().font(.system(size: 13))
+        }
+    }
+}
+
+// SecondLine is a line of 13 second text, for a value the record does not hold.
+struct SecondLine: View {
+    // text is the line.
+    let text: String
+
+    // body sets the line.
+    var body: some View {
+        Text(text).font(.system(size: 13)).foregroundStyle(Palette.secondText.swiftUI)
+    }
+}
+
+// SubjectPage is one subject by section 9.3 of the design note: the heading, where to ask, the
+// declared owners apart, related subjects, facts, and everyone on record by name with why.
+struct SubjectPage: View {
+    // subject is what the record holds about the subject.
+    let subject: SubjectAnswer
+    // roles maps a person's id to their title and team.
+    let roles: [String: String]
+    // failed are the sources that failed their last run.
+    let failed: [String]
+    // openSettings opens where a failure is explained.
+    let openSettings: () -> Void
+    // openPerson opens a person's page.
+    let openPerson: (String) -> Void
+    // openSubject opens another subject's page.
+    let openSubject: (String) -> Void
+    // openChannel opens a channel's page.
+    let openChannel: (String) -> Void
+    // openTeam opens a team's page.
+    let openTeam: (String) -> Void
+
+    // body stacks the title, the heading, the facts, and the people.
+    var body: some View {
+        RecordPage {
+            PageTitle(text: subject.subject)
+            Text(subject.heading.words)
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.secondText.swiftUI)
+                .padding(.top, 4)
+            FailedSourceNote(sources: failed, open: openSettings)
+            HStack(alignment: .top, spacing: Tracks.gap) {
+                FactCell(label: "Where to ask") { channels }.frame(width: Tracks.a, alignment: .leading)
+                FactCell(label: "Declared owner") { owners }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.top, 16)
+            HStack(alignment: .top, spacing: Tracks.gap) {
+                FactCell(label: "Related subjects") { related }.frame(width: Tracks.a, alignment: .leading)
+                FactCell(label: "Facts") { facts }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.top, 12)
+            Section {
+                people
+            } header: {
+                ColumnHead(a: "On record, by name", b: "Why on record").padding(.top, 16)
+            }
+        }
+    }
+
+    // channels lists where to ask, one channel link a line.
+    @ViewBuilder private var channels: some View {
+        if subject.channels.isEmpty {
+            SecondLine(text: "No channel matches.")
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(subject.channels) { channel in
+                    TextLink(text: "#\(channel.name)", help: "Open the #\(channel.name) page") {
+                        openChannel(channel.id)
+                    }
+                    .frame(minHeight: 16)
+                }
+            }
+        }
+    }
+
+    // owners lists the declared owners: a person in text color with a chevron, a group as a link
+    // to its team page. No word judges an owner.
+    @ViewBuilder private var owners: some View {
+        if subject.declared.isEmpty {
+            SecondLine(text: "None declared.")
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(subject.declared) { owner in
+                    if owner.isGroup {
+                        TextLink(text: owner.name, help: "Open the \(owner.name) team page") { openTeam(owner.id) }
+                            .frame(minHeight: 16)
+                    } else {
+                        Button { openPerson(owner.id) } label: {
+                            HStack(spacing: 4) {
+                                Text(owner.name).foregroundStyle(Palette.text.swiftUI)
+                                Image(systemName: "chevron.right").font(.system(size: 10))
+                                    .foregroundStyle(Palette.secondText.swiftUI)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .pointerStyle(.link)
+                        .help("Open \(owner.name)'s page")
+                        .frame(minHeight: 16)
+                    }
+                }
+            }
+        }
+    }
+
+    // related lists the related subjects as links with commas, wrapping between names.
+    @ViewBuilder private var related: some View {
+        if subject.related.isEmpty {
+            SecondLine(text: "None on record.")
+        } else {
+            FlowLayout(spacing: 4, lineSpacing: 0) {
+                ForEach(subject.related.indices, id: \.self) { i in
+                    let name = subject.related[i]
+                    TextLink(text: i < subject.related.count - 1 ? "\(name)," : name, help: "Open \(name)") {
+                        openSubject(name)
+                    }
+                    .accessibilityLabel(name)
+                }
+            }
+        }
+    }
+
+    // facts lists each fact as the command line words it, with its source and day under it.
+    @ViewBuilder private var facts: some View {
+        if subject.facts.isEmpty {
+            SecondLine(text: "No facts on record.")
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(subject.facts.indices, id: \.self) { i in
+                    let fact = subject.facts[i]
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(fact.statement)
+                            .foregroundStyle(Palette.text.swiftUI)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !fact.origin.isEmpty {
+                            Text(fact.origin).font(.system(size: 12)).foregroundStyle(Palette.secondText.swiftUI)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
+    // people lists everyone on record alphabetically, the closed accounts as the last group.
+    @ViewBuilder private var people: some View {
+        let sorted = subject.people.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let open = sorted.filter { !$0.isDeactivated }
+        let closed = sorted.filter(\.isDeactivated)
+        if sorted.isEmpty {
+            EmptyRow(text: "Nobody on record.")
+        }
+        ForEach(open) { row($0) }
+        if !closed.isEmpty {
+            GroupRow(text: "Account closed")
+            ForEach(closed) { row($0) }
+        }
+    }
+
+    // row is one person on record with why.
+    private func row(_ person: SubjectPerson) -> some View {
+        PersonTableRow(id: person.id, name: person.name, role: roles[person.id] ?? "",
+                       closed: person.isDeactivated, reasons: person.reasons, open: openPerson)
+    }
+}
+
+// ChannelPage is one channel by section 9.5: its topic, a link out, and the subjects it matches
+// with each one's heading. It lists no members.
+struct ChannelPage: View {
+    // channel is the channel shown.
+    let channel: ListedChannel
+    // headings maps a subject's name to its heading.
+    let headings: [String: Heading]
+    // slackFailed says Slack failed its last run.
+    let slackFailed: Bool
+    // openSettings opens where a failure is explained.
+    let openSettings: () -> Void
+    // openSubject opens a subject's page.
+    let openSubject: (String) -> Void
+    // openLink opens the channel in its own app.
+    let openLink: (String) -> Void
+
+    // body stacks the title, the topic, the link, and the subjects.
+    var body: some View {
+        RecordPage {
+            PageTitle(text: "#\(channel.name)")
+            Text(channel.topic.isEmpty ? "No topic set." : channel.topic)
+                .font(.system(size: 13))
+                .foregroundStyle(channel.topic.isEmpty ? Palette.secondText.swiftUI : Palette.text.swiftUI)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
+            if slackFailed {
+                FailedSourceNote(sources: ["slack"], open: openSettings)
+            }
+            if !channel.url.isEmpty, SearchModel.openable(channel.url) != nil {
+                let app = ChatApp.name(for: channel.url)
+                TextLink(text: "Open in \(app)", help: "Open #\(channel.name) in \(app)") { openLink(channel.url) }
+                    .accessibilityLabel(SpokenText.link("Open in \(app)", to: channel.name))
+                    .padding(.top, 8)
+            }
+            Section {
+                if channel.subjects.isEmpty {
+                    EmptyRow(text: "No subject matches this channel.")
+                }
+                ForEach(channel.subjects, id: \.self) { name in
+                    HStack(alignment: .firstTextBaseline, spacing: Tracks.gap) {
+                        TextLink(text: name, help: "Open \(name)") { openSubject(name) }
+                            .frame(width: Tracks.a, alignment: .leading)
+                        Text(headings[name]?.words ?? "")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.secondText.swiftUI)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.vertical, 6)
+                    .overlay(alignment: .bottom) { Palette.rowRule.swiftUI.frame(height: 1) }
+                    .padding(.bottom, 1)
+                }
+            } header: {
+                ColumnHead(a: "Matching subjects", b: "On record").padding(.top, 16)
+            }
+        }
+    }
+}
+
+// TeamPage is one team by section 9.6: what kind it is, its members by name, and what it is
+// declared to own. It holds no subjects by people, no heading, and no count.
+struct TeamPage: View {
+    // team is what the record declares about the team.
+    let team: TeamAnswer
+    // roles maps a person's id to their title and team.
+    let roles: [String: String]
+    // openPerson opens a person's page.
+    let openPerson: (String) -> Void
+    // openSubject opens a subject's page.
+    let openSubject: (String) -> Void
+
+    // only says what the page cannot show yet.
+    static let only = "Members and declared ownership only. The index has no channel or on-call yet"
+
+    // body stacks the title, the kind, the members, and what is declared.
+    var body: some View {
+        RecordPage {
+            PageTitle(text: team.name)
+            Text(kind)
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.secondText.swiftUI)
+                .padding(.top, 4)
+                .help(Self.only)
+                .accessibilityHint(Self.only)
+            Section {
+                members
+            } header: {
+                ColumnHead(a: "Members, by name", b: "Role").padding(.top, 16)
+            }
+            Section {
+                if team.declared.isEmpty {
+                    EmptyRow(text: "Nothing declared.")
+                }
+                ForEach(team.declared.indices, id: \.self) { i in
+                    let item = team.declared[i]
+                    HStack(alignment: .firstTextBaseline, spacing: Tracks.gap) {
+                        TextLink(text: item.subject, help: "Open \(item.subject)") { openSubject(item.subject) }
+                            .frame(width: Tracks.a, alignment: .leading)
+                        Text(item.by)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.text.swiftUI)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.vertical, 6)
+                    .overlay(alignment: .bottom) { Palette.rowRule.swiftUI.frame(height: 1) }
+                    .padding(.bottom, 1)
+                }
+            } header: {
+                ColumnHead(a: "Declared to own", b: "Declared by").padding(.top, 24)
+            }
+        }
+    }
+
+    // kind says whether the team is from the org chart or a code owner group, with its org.
+    private var kind: String {
+        let base = team.group ? "Code owner group" : "Team in the org chart"
+        return team.org.isEmpty ? base : "\(base), \(team.org)"
+    }
+
+    // members lists the members by name, the closed accounts as the last group.
+    @ViewBuilder private var members: some View {
+        let sorted = team.members.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let open = sorted.filter { !$0.isDeactivated }
+        let closed = sorted.filter(\.isDeactivated)
+        if sorted.isEmpty {
+            EmptyRow(text: "No members on record.")
+        }
+        ForEach(open) { row($0) }
+        if !closed.isEmpty {
+            GroupRow(text: "Account closed")
+            ForEach(closed) { row($0) }
+        }
+    }
+
+    // row is one member: the name in 13 semibold on A and the role in 12 second text on B.
+    private func row(_ person: CoverPerson) -> some View {
+        let role = roles[person.id] ?? ""
+        return HStack(alignment: .firstTextBaseline, spacing: Tracks.gap) {
+            Text(person.name)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Palette.text.swiftUI)
+                .frame(width: Tracks.a, alignment: .leading)
+            Text(role)
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.secondText.swiftUI)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10))
+                .foregroundStyle(Palette.secondText.swiftUI)
+                .frame(width: 20, alignment: .trailing)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 6)
+        .overlay(alignment: .bottom) { Palette.rowRule.swiftUI.frame(height: 1) }
+        .padding(.bottom, 1)
+        .contentShape(Rectangle())
+        .pointerStyle(.link)
+        .onTapGesture { openPerson(person.id) }
+        .help("Open \(person.name)'s page")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SpokenText.person(name: person.name, role: role, closed: person.isDeactivated))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { openPerson(person.id) }
+    }
+}

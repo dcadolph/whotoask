@@ -1,0 +1,316 @@
+import Foundation
+
+extension Heading {
+    // words says the heading on a subject's own page, by section 9.3 of the window's design note.
+    public var words: String {
+        switch self {
+        case .nobody: "Nobody active on record"
+        case .one: "One active person on record"
+        case .two: "Two active people on record"
+        case .more: "Three or more active people on record"
+        }
+    }
+
+    // label heads the heading's column on Areas, by section 9.4.
+    public var label: String {
+        switch self {
+        case .nobody: "Nobody active on record"
+        case .one: "One active person on record"
+        case .two: "Two active people on record"
+        case .more: "Three or more active on record"
+        }
+    }
+
+    // all is the four headings in the order Areas lays them out.
+    public static let all: [Heading] = [.nobody, .one, .two, .more]
+}
+
+extension AreaCounts {
+    // count returns how many subjects sit under heading.
+    public func count(_ heading: Heading) -> Int {
+        switch heading {
+        case .nobody: none
+        case .one: one
+        case .two: two
+        case .more: more
+        }
+    }
+}
+
+extension SubjectFact {
+    // statement is the fact as the command line words it: subject, relation, object, then the
+    // note when there is one.
+    public var statement: String {
+        let line = "\(subject) \(relation) \(object)"
+        guard let detail, !detail.isEmpty else { return line }
+        return "\(line). \(detail)"
+    }
+
+    // origin is the fact's source and the day it was recorded, either left out when unknown. The
+    // core leaves out the time of a fact that names a person, so no day shows for one.
+    public var origin: String {
+        var parts: [String] = []
+        if let source, !source.isEmpty { parts.append(source) }
+        if let time, let day = Self.day(time) { parts.append(day) }
+        return parts.joined(separator: ", ")
+    }
+
+    // day turns an RFC 3339 time into its date, as the command line prints it.
+    static func day(_ time: String) -> String? {
+        let parse = ISO8601DateFormatter()
+        parse.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let plain = ISO8601DateFormatter()
+        guard let date = parse.date(from: time) ?? plain.date(from: time) else { return nil }
+        let out = DateFormatter()
+        out.locale = Locale(identifier: "en_US_POSIX")
+        out.timeZone = TimeZone(identifier: "UTC")
+        out.dateFormat = "yyyy-MM-dd"
+        return out.string(from: date)
+    }
+}
+
+// RecordModel reads the lists the window's Subjects, Channels, and Teams sections show, and the
+// one subject, channel, or team a page shows. A read a newer one overtook changes nothing.
+@MainActor
+public final class RecordModel: ObservableObject {
+    // subjects is every subject, by name, as of the last read.
+    @Published public private(set) var subjects: [ListedSubject] = []
+    // channels is every channel, by name.
+    @Published public private(set) var channels: [ListedChannel] = []
+    // teams is every team of record, then every code owner group, each by name.
+    @Published public private(set) var teams: [ListedTeam] = []
+    // read says the lists have been read once, so an empty list means an empty index.
+    @Published public private(set) var read = false
+    // listError says why the lists could not be read, nil when they were.
+    @Published public private(set) var listError: String?
+    // subject is the subject the page shows.
+    @Published public private(set) var subject: SubjectAnswer?
+    // team is the team the page shows.
+    @Published public private(set) var team: TeamAnswer?
+    // pageError says why the page's subject or team could not be read, nil when it was.
+    @Published public private(set) var pageError: String?
+    // core is the open index, nil when none is open.
+    private var core: Core?
+    // reads counts page reads, so only the newest one lands.
+    private var reads = 0
+
+    // init reads through core.
+    public init(core: Core?) {
+        self.core = core
+    }
+
+    // use switches to core and forgets everything read through the old one.
+    public func use(_ core: Core?) {
+        self.core = core
+        subjects = []
+        channels = []
+        teams = []
+        read = false
+        listError = nil
+        subject = nil
+        team = nil
+        pageError = nil
+    }
+
+    // headings maps each subject's name to its heading, for the rows that show one beside a
+    // subject named elsewhere.
+    public var headings: [String: Heading] {
+        Dictionary(subjects.map { ($0.name, $0.heading) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    // loadLists reads the three lists. Teams come as the core sorts them, and are laid out with
+    // teams of record before code owner groups.
+    public func loadLists() async {
+        guard let core else {
+            listError = "The index is not open."
+            read = true
+            return
+        }
+        do {
+            async let s = core.subjects()
+            async let c = core.channels()
+            async let t = core.teams()
+            let (subjectList, channelList, teamList) = try await (s, c, t)
+            subjects = subjectList.subjects
+            channels = channelList.channels
+            teams = Self.ordered(teamList.teams)
+            listError = nil
+        } catch {
+            listError = SearchModel.describe(error)
+        }
+        read = true
+    }
+
+    // ordered puts teams of record first and code owner groups after, each kept in the order
+    // given.
+    public static func ordered(_ teams: [ListedTeam]) -> [ListedTeam] {
+        teams.filter { !$0.group } + teams.filter(\.group)
+    }
+
+    // showSubject reads the subject called name into the page.
+    public func showSubject(_ name: String) async {
+        guard let core else { return }
+        reads += 1
+        let mine = reads
+        do {
+            let answer = try await core.subject(name)
+            guard mine == reads else { return }
+            subject = answer
+            pageError = nil
+        } catch {
+            guard mine == reads else { return }
+            subject = nil
+            pageError = SearchModel.describe(error)
+        }
+    }
+
+    // showTeam reads the team with id into the page.
+    public func showTeam(_ id: String) async {
+        guard let core else { return }
+        reads += 1
+        let mine = reads
+        do {
+            let answer = try await core.team(id)
+            guard mine == reads else { return }
+            team = answer
+            pageError = nil
+        } catch {
+            guard mine == reads else { return }
+            team = nil
+            pageError = SearchModel.describe(error)
+        }
+    }
+}
+
+// AreaModel holds the area the Areas page counts: the subjects and folders named, the names the
+// index offers, and the coverage of the named area. Only a name the index offers can be added.
+@MainActor
+public final class AreaModel: ObservableObject {
+    // choices is every subject and folder the index offers, by name.
+    @Published public private(set) var choices: [AreaChoice] = []
+    // names is the area's subjects and folders, in the order added.
+    @Published public private(set) var names: [String] = []
+    // answer is the coverage of names, nil before anything is named.
+    @Published public private(set) var answer: CoverageAnswer?
+    // error says why the choices or the coverage could not be read, nil when they were.
+    @Published public private(set) var error: String?
+    // core is the open index.
+    private var core: Core?
+    // reads counts coverage reads, so only the newest one lands.
+    private var reads = 0
+
+    // init reads through core.
+    public init(core: Core?) {
+        self.core = core
+    }
+
+    // use switches to core and empties the area.
+    public func use(_ core: Core?) {
+        self.core = core
+        choices = []
+        names = []
+        answer = nil
+        error = nil
+    }
+
+    // loadChoices reads what can be named.
+    public func loadChoices() async {
+        guard let core else { return }
+        do {
+            choices = try await core.areaChoices().choices
+            error = nil
+        } catch {
+            self.error = SearchModel.describe(error)
+        }
+    }
+
+    // suggestions returns up to limit choices not yet named whose name holds every word of text,
+    // ignoring case and accents, names that start with text first.
+    public func suggestions(_ text: String, limit: Int = 8) -> [AreaChoice] {
+        let words = text.split(separator: " ").map(String.init)
+        guard !words.isEmpty else { return [] }
+        let open = choices.filter { choice in
+            !names.contains(choice.name) && words.allSatisfy {
+                choice.name.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            }
+        }
+        let leading = open.filter {
+            $0.name.range(of: text, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+        }
+        let rest = open.filter { !leading.contains($0) }
+        return Array((leading + rest).prefix(limit))
+    }
+
+    // add names choice and counts the area again. A name the index does not offer is refused.
+    @discardableResult
+    public func add(_ name: String) async -> Bool {
+        guard choices.contains(where: { $0.name == name }), !names.contains(name) else { return false }
+        names.append(name)
+        await count()
+        return true
+    }
+
+    // remove takes name out of the area and counts it again.
+    public func remove(_ name: String) async {
+        names.removeAll { $0 == name }
+        await count()
+    }
+
+    // kind says whether name is a subject or a folder, nil when the index does not offer it.
+    public func kind(_ name: String) -> AreaKind? {
+        choices.first { $0.name == name }?.kind
+    }
+
+    // count reads the coverage of the area as named now. An empty area has no answer.
+    public func count() async {
+        reads += 1
+        let mine = reads
+        guard let core, !names.isEmpty else {
+            answer = nil
+            return
+        }
+        do {
+            let found = try await core.coverage(names)
+            guard mine == reads else { return }
+            answer = found
+            error = nil
+        } catch {
+            guard mine == reads else { return }
+            answer = nil
+            self.error = SearchModel.describe(error)
+        }
+    }
+
+    // filed returns the area's subjects under heading, by name.
+    public func filed(_ heading: Heading) -> [AreaSubject] {
+        (answer?.subjects ?? []).filter { $0.heading == heading }
+            .sorted { $0.subject.localizedCaseInsensitiveCompare($1.subject) == .orderedAscending }
+    }
+
+    // title is the page title: "Areas" before anything is named, then how many subjects the area
+    // holds.
+    public var title: String {
+        guard let answer else { return "Areas" }
+        let n = answer.subjects.count
+        return n == 1 ? "Area of 1 subject" : "Area of \(n) subjects"
+    }
+
+    // note says which names matched nothing, or that the index has no folder record, nil when
+    // neither is so.
+    public var note: String? {
+        guard let answer else { return nil }
+        if let unmatched = answer.unmatched, !unmatched.isEmpty {
+            return "Nothing on record matches \(Count.list(unmatched))."
+        }
+        if answer.noFolderRecord == true {
+            return "This index has no folder record. A refresh of the git source takes in subfolders."
+        }
+        return nil
+    }
+
+    // closedLine says how many closed accounts are also on record for subject, nil when none.
+    public static func closedLine(_ subject: AreaSubject) -> String? {
+        guard let n = subject.closed, n > 0 else { return nil }
+        return "Also \(n) on record with a closed account"
+    }
+}

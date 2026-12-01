@@ -33,10 +33,16 @@ template image drawn from the site's mark, so macOS paints it to suit the bar.
 Opening the app from Finder or Spotlight opens the main window. A launch at login leaves it shut.
 While the window is open the app shows in the Dock and Command Tab, and it leaves both when the
 window closes. The window is a sidebar, a list pane on sections that list things, and the page.
-Its sections today are Search (⌘F), People (⌘6), and My record (⌘8), each in the Go menu. Search
+Its sections today are Search (⌘F), Subjects (⌘2), Areas (⌘3), Channels (⌘4), Teams (⌘5), People
+(⌘6), and My record (⌘8), each in the Go menu. Search
 takes a question or a name and shows every reason a person is on record in full, best match
 first, with Copy as Text (⇧⌘C) for the answer. People lists everyone by name, with a filter
-(⌥⌘F) on name, title, and team, and opens one person's page at a time. Back and Forward (⌘[ and
+(⌥⌘F) on name, title, and team, and opens one person's page at a time. A subject's page shows its
+heading, where to ask, its declared owners apart, related subjects, facts, and everyone on record
+by name with why. A channel's page shows its topic and the subjects it matches, and never its
+members. A team's page shows its members by name and what it is declared to own. Areas takes
+subjects and folders the index offers and files each subject under how many people with an open
+account are on record for it, the four counts the `risk --area` command prints. Back and Forward (⌘[ and
 ⌘]) walk the pages shown. A closed account is marked "Account closed" in ink beside a name that
 keeps its full strength. A source that failed its last run is named in crimson with a symbol
 near the top of each page, and a read that fails shows why with Retry.

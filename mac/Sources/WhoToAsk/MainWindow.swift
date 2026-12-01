@@ -78,7 +78,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     }
 
     // built is the sections whose pages exist. A row appears in the unit that builds its page.
-    static let built: Set<SidebarItem> = [.search, .people, .myRecord]
+    static let built: Set<SidebarItem> = [.search, .subjects, .areas, .channels, .teams, .people, .myRecord]
 
     // groups is the sidebar's layout: the items with no group title, then each group, holding
     // only the sections that are built and leaving out a group with none.
@@ -148,6 +148,16 @@ struct MainWindowView: View {
     @StateObject private var search: SearchModel
     // mine reads the user's own record for My record.
     @StateObject private var mine: SearchModel
+    // record reads Subjects, Channels, and Teams.
+    @StateObject private var record: RecordModel
+    // area holds the area the Areas page counts.
+    @StateObject private var area: AreaModel
+    // subjectRow, channelRow, and teamRow are the list pane rows those sections show.
+    @State private var subjectRow = 0
+    // channelRow is the Channels row the page shows.
+    @State private var channelRow = 0
+    // teamRow is the Teams row the page shows.
+    @State private var teamRow = 0
     // open is the section the window shows.
     @State private var open: SidebarItem = .search
     // selected is the list pane row the page shows.
@@ -175,6 +185,8 @@ struct MainWindowView: View {
         _person = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
         _search = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
         _mine = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
+        _record = StateObject(wrappedValue: RecordModel(core: settings.core))
+        _area = StateObject(wrappedValue: AreaModel(core: settings.core))
     }
 
     // body lays out the columns over the color the sidebar's glass takes its tone from.
@@ -196,17 +208,21 @@ struct MainWindowView: View {
                                  failed: settings.failedSources, openSettings: showSettings)
                         .toolbar { toolbar }
                 }
+            } else if open == .areas {
+                NavigationSplitView {
+                    sidebar
+                } detail: {
+                    AreasPage(model: area, failed: settings.failedSources, openSettings: showSettings,
+                              openSubject: openSubject)
+                        .toolbar { toolbar }
+                }
             } else {
                 NavigationSplitView {
                     sidebar
                 } content: {
-                    ListPane(title: SidebarItem.people.title, rows: people.map(\.name),
-                             keys: people.map { [$0.name, $0.title, $0.team] },
-                             selected: $selected, filterField: filterField, loading: !peopleRead,
-                             retry: settings.peopleError == nil ? nil : { Task { await readPeople() } })
-                        .navigationSplitViewColumnWidth(216)
+                    listPane.navigationSplitViewColumnWidth(216)
                 } detail: {
-                    peoplePage.toolbar { toolbar }
+                    detailPage.toolbar { toolbar }
                 }
             }
         }
@@ -214,9 +230,9 @@ struct MainWindowView: View {
         .focusedSceneValue(\.windowKeys, WindowKeys(
             open: { item in
                 if item == .search { askField += 1 }
-                if item != open { go(Place(section: item, person: nil)) }
+                if item != open { go(Place(section: item, item: nil)) }
             },
-            filter: open == .search || open == .myRecord ? nil : { filterField += 1 }
+            filter: [.search, .myRecord, .areas].contains(open) ? nil : { filterField += 1 }
         ))
         .containerBackground(Palette.behindSidebar.swiftUI, for: .window)
         .frame(minWidth: 920, minHeight: 666)
@@ -224,16 +240,142 @@ struct MainWindowView: View {
             person.use(settings.core)
             search.use(settings.core)
             mine.use(settings.core)
+            record.use(settings.core)
+            area.use(settings.core)
             search.sample = owl.sample
             search.empty = owl.empty
             if settings.status == nil { await settings.loadStatus() }
             await readPeople()
+            await readRecord()
             take()
         }
         .onChange(of: selected) { _, row in Task { await show(row) } }
+        .onChange(of: subjectRow) { _, row in Task { await showSubject(row) } }
+        .onChange(of: teamRow) { _, row in Task { await showTeam(row) } }
         .onChange(of: request.pending) { _, ask in if ask != nil { take() } }
         .onAppear { DockPresence.windowOpened() }
         .onDisappear { DockPresence.windowClosed() }
+    }
+
+    // listPane is the open section's list pane, with its filter, groups, and row tooltips from
+    // section 7.2 of the design note.
+    @ViewBuilder private var listPane: some View {
+        let recordRetry: (() -> Void)? = record.listError == nil ? nil : { Task { await readRecord() } }
+        switch open {
+        case .subjects:
+            ListPane(title: "Subjects", rows: record.subjects.map(\.name), keys: record.subjects.map { [$0.name] },
+                     selected: $subjectRow, filterField: filterField, loading: !record.read, retry: recordRetry,
+                     placeholder: "Filter subjects", filterHelp: "Show subjects whose name has these letters (⌥⌘F)",
+                     rowHelp: record.subjects.map(\.heading.words))
+        case .channels:
+            ListPane(title: "Channels", rows: record.channels.map { "#\($0.name)" },
+                     keys: record.channels.map { [$0.name, $0.topic] },
+                     selected: $channelRow, filterField: filterField, loading: !record.read, retry: recordRetry,
+                     placeholder: "Filter channels", filterHelp: "Show channels whose name or topic matches (⌥⌘F)",
+                     rowHelp: record.channels.map(\.topic))
+        case .teams:
+            ListPane(title: "Teams", rows: record.teams.map(\.name), keys: record.teams.map { [$0.name] },
+                     selected: $teamRow, filterField: filterField, loading: !record.read, retry: recordRetry,
+                     placeholder: "Filter teams", filterHelp: "Show teams whose name has these letters (⌥⌘F)",
+                     groups: teamGroups)
+        default:
+            ListPane(title: SidebarItem.people.title, rows: people.map(\.name),
+                     keys: people.map { [$0.name, $0.title, $0.team] },
+                     selected: $selected, filterField: filterField, loading: !peopleRead,
+                     retry: settings.peopleError == nil ? nil : { Task { await readPeople() } },
+                     rowHelp: people.map { [$0.title, $0.team].filter { !$0.isEmpty }.joined(separator: ", ") })
+        }
+    }
+
+    // teamGroups labels the teams of record and the code owner groups in the list pane.
+    private var teamGroups: [Int: String] {
+        var groups: [Int: String] = [:]
+        if let first = record.teams.firstIndex(where: { !$0.group }) { groups[first] = "Teams" }
+        if let first = record.teams.firstIndex(where: \.group) { groups[first] = "Code owner groups" }
+        return groups
+    }
+
+    // detailPage is the page beside the list pane for the open section.
+    @ViewBuilder private var detailPage: some View {
+        switch open {
+        case .subjects, .channels, .teams:
+            recordPage
+        default:
+            peoplePage
+        }
+    }
+
+    // recordPage is the Subjects, Channels, or Teams page, or the state of section 11 that stands
+    // in its place.
+    @ViewBuilder private var recordPage: some View {
+        let count = switch open {
+        case .subjects: record.subjects.count
+        case .channels: record.channels.count
+        default: record.teams.count
+        }
+        if let error = record.listError {
+            FailedRead(error: error) { Task { await readRecord() } }
+        } else if record.read && count == 0 {
+            EmptySection(symbol: open.symbol, sentence: Self.emptySentence(open), link: "Open Settings",
+                         action: showSettings)
+        } else if open == .channels {
+            if record.channels.indices.contains(channelRow) {
+                ChannelPage(channel: record.channels[channelRow], headings: record.headings,
+                            slackFailed: settings.failedSources.contains("slack"), openSettings: showSettings,
+                            openSubject: openSubject, openLink: { person.openLink($0) })
+            } else {
+                LoadingPage()
+            }
+        } else if let error = record.pageError {
+            FailedRead(error: error) {
+                Task { open == .subjects ? await showSubject(subjectRow) : await showTeam(teamRow) }
+            }
+        } else if open == .subjects, let subject = record.subject {
+            SubjectPage(subject: subject, roles: roles, failed: settings.failedSources, openSettings: showSettings,
+                        openPerson: openPerson, openSubject: openSubject, openChannel: openChannel, openTeam: openTeam)
+        } else if open == .teams, let team = record.team {
+            TeamPage(team: team, roles: roles, openPerson: openPerson, openSubject: openSubject)
+        } else {
+            LoadingPage()
+        }
+    }
+
+    // emptySentence says a section holds nothing yet, by section 11.2.
+    static func emptySentence(_ item: SidebarItem) -> String {
+        switch item {
+        case .subjects: "No subjects yet. Index a source and they show here."
+        case .channels: "No channels yet. Channels come from Slack."
+        case .teams: "No teams yet. Teams come from the org chart and CODEOWNERS."
+        default: "Nobody is in the index yet."
+        }
+    }
+
+    // roles maps each person's id to their title and team, for the rows that name people the core
+    // gives without either.
+    private var roles: [String: String] {
+        Dictionary(settings.people.map { person in
+            (person.id, [person.title, person.team].filter { !$0.isEmpty }.joined(separator: ", "))
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    // readRecord reads the Subjects, Channels, and Teams lists, then the subject and team their
+    // rows show.
+    private func readRecord() async {
+        await record.loadLists()
+        await showSubject(subjectRow)
+        await showTeam(teamRow)
+    }
+
+    // showSubject reads the subject on row into its page.
+    private func showSubject(_ row: Int) async {
+        guard record.subjects.indices.contains(row) else { return }
+        await record.showSubject(record.subjects[row].name)
+    }
+
+    // showTeam reads the team on row into its page.
+    private func showTeam(_ row: Int) async {
+        guard record.teams.indices.contains(row) else { return }
+        await record.showTeam(record.teams[row].id)
     }
 
     // peoplePage is the People page: the person selected, or the state of section 11 that stands
@@ -268,7 +410,8 @@ struct MainWindowView: View {
 
     // sidebar is the sidebar column at its fixed width.
     private var sidebar: some View {
-        SidebarView(open: open, footer: IndexFooter(settings.status)) { go(Place(section: $0, person: nil)) }.navigationSplitViewColumnWidth(200)
+        SidebarView(open: open, footer: IndexFooter(settings.status)) { go(Place(section: $0, item: nil)) }
+            .navigationSplitViewColumnWidth(200)
     }
 
     // toolbar is the toolbar with Back and Forward wired to the history.
@@ -288,7 +431,17 @@ struct MainWindowView: View {
 
     // here is the page the window shows now.
     private var here: Place {
-        Place(section: open, person: open != .people || !people.indices.contains(selected) ? nil : people[selected].id)
+        switch open {
+        case .people: Place(section: open, item: people.indices.contains(selected) ? people[selected].id : nil)
+        case .subjects:
+            Place(section: open,
+                  item: record.subjects.indices.contains(subjectRow) ? record.subjects[subjectRow].id : nil)
+        case .channels:
+            Place(section: open,
+                  item: record.channels.indices.contains(channelRow) ? record.channels[channelRow].id : nil)
+        case .teams: Place(section: open, item: record.teams.indices.contains(teamRow) ? record.teams[teamRow].id : nil)
+        default: Place(section: open, item: nil)
+        }
     }
 
     // go shows place and records the page it leaves, so Back returns to it.
@@ -306,11 +459,21 @@ struct MainWindowView: View {
         apply(place)
     }
 
-    // apply shows place's section and, in People, its person.
+    // apply shows place's section and the row its item names.
     private func apply(_ place: Place) {
         open = place.section
-        if let id = place.person, let row = people.firstIndex(where: { $0.id == id }) {
-            selected = row
+        guard let id = place.item else { return }
+        switch place.section {
+        case .people: if let row = people.firstIndex(where: { $0.id == id }) { selected = row }
+        case .subjects: if let row = record.subjects.firstIndex(where: { $0.id == id }) { subjectRow = row }
+        case .channels: if let row = record.channels.firstIndex(where: { $0.id == id }) { channelRow = row }
+        case .teams:
+            if let row = record.teams.firstIndex(where: { $0.id == id }) {
+                teamRow = row
+            } else {
+                Task { await record.showTeam(id) }
+            }
+        default: break
         }
     }
 
@@ -334,7 +497,7 @@ struct MainWindowView: View {
     private func take() {
         switch request.take() {
         case .search(let question):
-            go(Place(section: .search, person: nil))
+            go(Place(section: .search, item: nil))
             search.query = question
             Task { await search.ask(question) }
         case .person(let id):
@@ -351,7 +514,22 @@ struct MainWindowView: View {
 
     // openPerson opens People on the person with id, so Back returns to the answer.
     private func openPerson(_ id: String) {
-        go(Place(section: .people, person: id))
+        go(Place(section: .people, item: id))
+    }
+
+    // openSubject opens Subjects on the subject called name.
+    private func openSubject(_ name: String) {
+        go(Place(section: .subjects, item: name))
+    }
+
+    // openChannel opens Channels on the channel with id.
+    private func openChannel(_ id: String) {
+        go(Place(section: .channels, item: id))
+    }
+
+    // openTeam opens Teams on the team with id.
+    private func openTeam(_ id: String) {
+        go(Place(section: .teams, item: id))
     }
 }
 
@@ -379,12 +557,13 @@ enum PeopleState: Equatable {
     }
 }
 
-// Place is one page the window has shown: a section and, in People, the person.
+// Place is one page the window has shown: a section and the id of the row it shows.
 struct Place: Equatable {
     // section is the section shown.
     let section: SidebarItem
-    // person is the id of the person shown, nil outside People.
-    let person: String?
+    // item is the id of the person, subject, channel, or team shown, nil in a section with no
+    // list pane.
+    let item: String?
 }
 
 // SidebarView is the sidebar: one plain button per section, the open one filled, and the index's
@@ -473,6 +652,14 @@ struct ListPane: View {
     var loading = false
     // retry reads the rows again, set only when the last read failed.
     var retry: (() -> Void)? = nil
+    // placeholder is the filter's placeholder.
+    var placeholder = "Name, title, or team"
+    // filterHelp is the filter's tooltip.
+    var filterHelp = "Show people whose name, title, or team matches (⌥⌘F)"
+    // rowHelp is each row's tooltip, giving what its label leaves out.
+    var rowHelp: [String] = []
+    // groups labels the row each group starts at.
+    var groups: [Int: String] = [:]
     // filter is the text in the filter field.
     @State private var filter = ""
     // focused says the keys are in the list.
@@ -492,6 +679,16 @@ struct ListPane: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(visible, id: \.self) { i in
+                        if let label = groupLabel(at: i) {
+                            Text(label)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Palette.secondText.swiftUI)
+                                .frame(maxWidth: .infinity, minHeight: 13, alignment: .leading)
+                                .padding(.top, 8)
+                                .padding(.bottom, 3)
+                                .padding(.horizontal, 24)
+                                .accessibilityAddTraits(.isHeader)
+                        }
                         row(i).id(i)
                     }
                 }
@@ -633,6 +830,7 @@ struct ListPane: View {
                 focused = true
                 Probe.note("B10 click", "row \(i), focused \(focused)")
             }
+            .help(rowHelp.indices.contains(i) ? rowHelp[i] : "")
             .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { selected = i }
     }
@@ -657,7 +855,7 @@ struct ListPane: View {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.system(size: 11))
                 .foregroundStyle(Palette.secondText.swiftUI)
-            TextField("Name, title, or team", text: $filter)
+            TextField(placeholder, text: $filter)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($filtering)
@@ -681,7 +879,15 @@ struct ListPane: View {
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity)
         .background(Palette.listPane.swiftUI)
-        .help("Show people whose name, title, or team matches (⌥⌘F)")
+        .help(filterHelp)
+    }
+
+    // groupLabel returns the label to set above row i: the label of the group i belongs to, when
+    // i is the first row of that group the filter lets through.
+    private func groupLabel(at i: Int) -> String? {
+        guard let start = groups.keys.filter({ $0 <= i }).max(), let label = groups[start] else { return nil }
+        let first = visible.first { $0 >= start }
+        return first == i ? label : nil
     }
 }
 

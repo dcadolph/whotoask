@@ -23,7 +23,7 @@ struct WindowKeysTests {
 
     // Test 2: The Go menu lists every built section, in sidebar order, and nothing unbuilt.
     @Test func goMenuListsBuiltSections() {
-        #expect(SidebarItem.shown == [.search, .people, .myRecord])
+        #expect(SidebarItem.shown == [.search, .subjects, .areas, .channels, .teams, .people, .myRecord])
     }
 
     // Test 3: Typing jumps to the first shown row that starts with the letters, ignoring case

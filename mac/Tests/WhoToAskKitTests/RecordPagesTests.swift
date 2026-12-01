@@ -1,0 +1,51 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import WhoToAsk
+@testable import WhoToAskKit
+
+extension ViewTests {
+    // RecordPagesTests draw the Subjects, Channels, Teams, and Areas pages over the demo index.
+    @MainActor
+    @Suite
+    struct RecordPagesTests {
+        // Test 0: Each page draws its record with nothing reaching the screen, and the subject
+        // page lists everyone on record for its subject.
+        @Test func pagesDraw() async throws {
+            let (core, dir) = try RecordModelTests.open()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let record = RecordModel(core: core)
+            await record.loadLists()
+            let subject = try #require(record.subjects.first { $0.heading != .nobody })
+            await record.showSubject(subject.name)
+            let answer = try #require(record.subject)
+            #expect(!answer.people.isEmpty)
+            let team = try #require(record.teams.first)
+            await record.showTeam(team.id)
+            let shown = try #require(record.team)
+            let channel = try #require(record.channels.first)
+            let area = AreaModel(core: core)
+            await area.loadChoices()
+            #expect(await area.add(subject.name))
+            let pages: [AnyView] = [
+                AnyView(SubjectPage(subject: answer, roles: [:], failed: ["slack"], openSettings: {},
+                                    openPerson: { _ in }, openSubject: { _ in }, openChannel: { _ in },
+                                    openTeam: { _ in })),
+                AnyView(ChannelPage(channel: channel, headings: record.headings, slackFailed: false,
+                                    openSettings: {}, openSubject: { _ in }, openLink: { _ in })),
+                AnyView(TeamPage(team: shown, roles: [:], openPerson: { _ in }, openSubject: { _ in })),
+                AnyView(AreasPage(model: area, failed: [], openSettings: {}, openSubject: { _ in })),
+            ]
+            for (n, page) in pages.enumerated() {
+                let hosted = host(page, size: NSSize(width: 700, height: 600))
+                defer { hosted.window.close() }
+                await hosted.steady()
+                let rep = try hosted.render()
+                #expect(rep.pixelsWide > 0 && hosted.view.fittingSize.height > 100,
+                        "page \(n) \(rep.pixelsWide) \(hosted.view.fittingSize)")
+                hosted.expectUntouched()
+            }
+        }
+    }
+}
