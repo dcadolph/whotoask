@@ -40,6 +40,9 @@ public final class SearchModel: ObservableObject {
     @Published public private(set) var me: MyRecord?
     // asking says a question is being answered, so the window can show its late spinner.
     @Published public private(set) var asking = false
+    // failure says why the last question could not be read from the index, nil when it was. An
+    // index not built yet is not a failure and shows as message.
+    @Published public private(set) var failure: String?
 
     // asks counts questions asked, so only the newest one ends asking.
     private var asks = 0
@@ -94,12 +97,15 @@ public final class SearchModel: ObservableObject {
         answered = ""
         asks += 1
         asking = false
+        failure = nil
         message = core == nil ? (openError ?? "The index is not open.") : nil
     }
 
-    // loadMe reads which record in the index is the user's own, and says why when it cannot.
+    // loadMe reads which record in the index is the user's own, and says why when it cannot. A
+    // message from an earlier read is cleared first, so it never stands for this one.
     public func loadMe() async {
         guard let core else { return }
+        message = nil
         do {
             me = try await core.myRecord()
         } catch {
@@ -222,8 +228,16 @@ public final class SearchModel: ObservableObject {
                  for: text)
         } catch {
             guard mine == generation else { return }
-            show(people: [], channels: [], teams: [], message: Self.describe(error), for: text)
+            let why = Self.describe(error)
+            show(people: [], channels: [], teams: [], message: why, for: text)
+            failure = Self.failure(why)
         }
+    }
+
+    // failure returns why as a failed read, or nil when it says the index is not built yet,
+    // which is a state the page shows and not a failure.
+    static func failure(_ why: String) -> String? {
+        why == noIndex ? nil : why
     }
 
     // nameMatches finds up to five people whose name, email, title, team, or topics hold text,
@@ -495,9 +509,10 @@ public final class SearchModel: ObservableObject {
         }
     }
 
-    // show replaces the result list with the answer to text.
+    // show replaces the result list with the answer to text and clears any older failure.
     private func show(people: [AskPerson], channels: [AskChannel], teams: [AskTeam],
                       closest: [SearchResult] = [], message: String?, for text: String) {
+        failure = nil
         self.people = people
         self.channels = channels
         self.teams = teams

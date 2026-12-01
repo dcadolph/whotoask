@@ -41,9 +41,10 @@ struct EmptySection: View {
     }
 }
 
-// FailedRead stands where a page's content would be when a call to the core failed, by section
-// 11.4: the failure symbol and words in crimson, the error under them, and a small Retry.
-struct FailedRead: View {
+// FailedLines are the lines of section 11.4 that stand where a page's content would be when a
+// call to the core failed: the failure symbol and words in crimson, the error under them, and a
+// small Retry.
+struct FailedLines: View {
     // error is the core's error as a sentence.
     let error: String
     // retry reads again.
@@ -68,7 +69,20 @@ struct FailedRead: View {
                 .controlSize(.small)
                 .padding(.top, 8)
         }
-        .padding(.horizontal, 24)
+    }
+}
+
+// FailedRead is a whole page that holds only the failed read's lines.
+struct FailedRead: View {
+    // error is the core's error as a sentence.
+    let error: String
+    // retry reads again.
+    let retry: () -> Void
+
+    // body places the lines at the top of the page.
+    var body: some View {
+        FailedLines(error: error, retry: retry)
+            .padding(.horizontal, 24)
         .padding(.top, 16)
         .frame(maxWidth: 900, alignment: .leading)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

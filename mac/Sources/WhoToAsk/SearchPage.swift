@@ -31,7 +31,10 @@ struct SearchPage: View {
             VStack(alignment: .leading, spacing: 0) {
                 field
                 hint.padding(.top, 8)
-                if let message = model.message, model.people.isEmpty {
+                if let failure = model.failure {
+                    FailedLines(error: failure) { Task { await model.ask(model.query) } }
+                        .padding(.top, 16)
+                } else if let message = model.message, model.people.isEmpty {
                     Text(message)
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.text.swiftUI)

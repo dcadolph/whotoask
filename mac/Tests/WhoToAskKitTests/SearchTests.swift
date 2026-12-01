@@ -456,6 +456,20 @@ struct SearchStateTests {
         await out.value
         #expect(!model.asking)
     }
+
+    // Test 5: An index not built yet answers with the sentence that points to Settings and no
+    // failed read, and any other error is a failed read.
+    @Test func noIndexIsNotAFailure() async throws {
+        let dir = tempDir("whotoask-data")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let core = try Core.open(dir: dir, key: "", secrets: KeychainSecrets())
+        let model = SearchModel(core: core) { _ in true }
+        await model.ask("terraform")
+        #expect(model.message == SearchModel.noIndex)
+        #expect(model.failure == nil)
+        #expect(SearchModel.failure("The index file is damaged.") == "The index file is damaged.")
+    }
 }
 
 // LinkTests check that the app opens only the link schemes it allows, since links come from

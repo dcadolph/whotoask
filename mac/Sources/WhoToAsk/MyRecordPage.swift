@@ -24,13 +24,19 @@ struct MyRecordPage: View {
     // valueWidth is the value track's width at the default size.
     static let valueWidth: CGFloat = 276
 
-    // body shows the tied record, or the sentence for why none is tied.
+    // body shows the tied record, the sentence for why none is tied, a failed read, or the late
+    // spinner while the record is read.
     var body: some View {
         Group {
-            if let me = model.me, me.isTied, let person = model.detail, person.id == me.person {
-                tied(me, person)
-            } else {
+            switch MyRecordState.pick(me: model.me, shown: model.detail?.id, message: model.message) {
+            case .tied:
+                if let me = model.me, let person = model.detail { tied(me, person) }
+            case .untied:
                 untied
+            case .failed(let error):
+                FailedRead(error: error) { Task { await load() } }
+            case .loading:
+                LoadingPage()
             }
         }
         .background(Palette.page.swiftUI)
@@ -172,18 +178,16 @@ struct MyRecordPage: View {
         VStack(alignment: .leading, spacing: 0) {
             title("My record")
             if let me = model.me {
-                Text(me.isTied ? "Reading your record…" : me.line)
+                Text(me.line)
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.text.swiftUI)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
-                if !me.isTied && me.canPick && (me.conflict ?? []).isEmpty {
+                if me.canPick && (me.conflict ?? []).isEmpty {
                     Button("Pick My Record…") { picking = true }
                         .buttonStyle(PlainFaceButton())
                         .padding(.top, 16)
                 }
-            } else {
-                second(model.message ?? "Reading your record…").padding(.top, 4)
             }
         }
         .padding(.horizontal, 24)
@@ -234,6 +238,28 @@ struct MyRecordPage: View {
         let parser = ISO8601DateFormatter()
         guard let date = parser.date(from: when) else { return when }
         return date.formatted(.dateTime.month(.abbreviated).day().year())
+    }
+}
+
+// MyRecordState is what the My record page shows, from what has been read so far.
+enum MyRecordState: Equatable {
+    // tied is the user's record, read.
+    case tied
+    // untied is an index with no record tied to the user.
+    case untied
+    // failed is a read that failed, with why.
+    case failed(String)
+    // loading is the record still being read.
+    case loading
+
+    // pick chooses the state from the tie me, the id of the person read, and the message a failed
+    // read left. A tie with its person read is shown even beside a message, such as a failed read
+    // of what rests on them, since the record itself is there.
+    static func pick(me: MyRecord?, shown: String?, message: String?) -> MyRecordState {
+        guard let me else { return message.map { .failed($0) } ?? .loading }
+        guard me.isTied else { return .untied }
+        if shown == me.person { return .tied }
+        return message.map { .failed($0) } ?? .loading
     }
 }
 
