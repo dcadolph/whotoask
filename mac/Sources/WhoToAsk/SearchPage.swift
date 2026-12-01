@@ -68,6 +68,7 @@ struct SearchPage: View {
                 .onSubmit { openMarked() }
                 .onKeyPress(.downArrow) { model.moveDown(); return .handled }
                 .onKeyPress(.upArrow) { model.moveUp(); return .handled }
+            if model.asking { LateSpinner() }
         }
         .padding(.horizontal, 10)
         .frame(height: 36)

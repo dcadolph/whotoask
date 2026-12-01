@@ -38,7 +38,11 @@ public final class SearchModel: ObservableObject {
     // me says which record in the index is the user's own, nil until loadMe reads it or when it
     // could not be read.
     @Published public private(set) var me: MyRecord?
+    // asking says a question is being answered, so the window can show its late spinner.
+    @Published public private(set) var asking = false
 
+    // asks counts questions asked, so only the newest one ends asking.
+    private var asks = 0
     // core answers the questions, nil when the data directory did not open.
     private var core: Core?
     // opener opens a link in its own app and reports whether it did.
@@ -88,6 +92,8 @@ public final class SearchModel: ObservableObject {
         changes = []
         me = nil
         answered = ""
+        asks += 1
+        asking = false
         message = core == nil ? (openError ?? "The index is not open.") : nil
     }
 
@@ -193,6 +199,10 @@ public final class SearchModel: ObservableObject {
             show(people: [], channels: [], teams: [], message: nil, for: text)
             return
         }
+        asks += 1
+        let ticket = asks
+        asking = true
+        defer { if ticket == asks { asking = false } }
         do {
             let answer = try await core.ask(trimmed, limit: 5)
             guard mine == generation else { return }

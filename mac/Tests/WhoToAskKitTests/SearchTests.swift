@@ -437,6 +437,25 @@ struct SearchStateTests {
         model.closed(now: last.addingTimeInterval(5))
         #expect(defaults.object(forKey: SearchModel.lastLookKey) as? Date == last.addingTimeInterval(5))
     }
+
+    // Test 4: Asking ends when the answer lands, and a core swapped in while a question is out
+    // ends it too, so the spinner never stays.
+    @Test func askingEnds() async throws {
+        let dir = try demoDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let core = try Core.open(dir: dir, key: "", secrets: KeychainSecrets())
+        let model = SearchModel(core: core) { _ in true }
+        #expect(!model.asking)
+        await model.ask("terraform")
+        #expect(!model.asking)
+        #expect(!model.people.isEmpty)
+
+        let out = Task { await model.ask("kafka") }
+        await Task.yield()
+        model.use(core)
+        await out.value
+        #expect(!model.asking)
+    }
 }
 
 // LinkTests check that the app opens only the link schemes it allows, since links come from
