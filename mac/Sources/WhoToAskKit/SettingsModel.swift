@@ -832,16 +832,28 @@ public final class SettingsModel: ObservableObject {
         Self.refreshFailure(status?.scopes ?? [], saved: saved)
     }
 
-    // refreshFailure says which of scopes failed their last try. A source missing a secret it
-    // needs stays out: a person who forgot a token did that on purpose and should not be told
-    // about it forever, and saving the token again picks the source back up.
+    // failedSources names the sources that failed their last try, once each and in order, by
+    // the same rule as refreshFailure.
+    public var failedSources: [String] {
+        Self.failedSources(status?.scopes ?? [], saved: saved)
+    }
+
+    // refreshFailure says which of scopes failed their last try.
     static func refreshFailure(_ scopes: [IndexScope], saved: Set<String>) -> String? {
+        let names = failedSources(scopes, saved: saved).map(SourceLabel.of)
+        guard !names.isEmpty else { return nil }
+        return "Last refresh failed for \(names.joined(separator: ", ")). Open Settings to see why."
+    }
+
+    // failedSources returns the sources in scopes whose last try failed, once each and sorted. A
+    // source missing a secret it needs stays out: a person who forgot a token did that on purpose
+    // and should not be told about it forever, and saving the token again picks the source back
+    // up.
+    static func failedSources(_ scopes: [IndexScope], saved: Set<String>) -> [String] {
         let failed = scopes.filter { scope in
             scope.error != nil && SecretName.required(by: scope.source).allSatisfy(saved.contains)
         }
-        let names = Set(failed.map(\.source)).sorted().map(SourceLabel.of)
-        guard !names.isEmpty else { return nil }
-        return "Last refresh failed for \(names.joined(separator: ", ")). Open Settings to see why."
+        return Set(failed.map(\.source)).sorted()
     }
 
     // summary says how much the index holds and how old it is.

@@ -72,6 +72,56 @@ struct FailedLines: View {
     }
 }
 
+// FailedSourceNote is the line of section 11.3 under a page's sub line when sources failed their
+// last run: the failure symbol and the sources' names with "failed" in crimson, then what may be
+// out of date in text color, and a link to where to see why. It shows nothing when none failed.
+struct FailedSourceNote: View {
+    // sources are the sources that failed, as the core names them.
+    let sources: [String]
+    // open opens where the link goes.
+    let open: () -> Void
+
+    // link is the link's words. It names Settings until the Sources and data page is built.
+    static let link = "Open Settings"
+    // target is the URL the link carries, caught before it leaves the app.
+    static let target = URL(string: "whotoask-window:settings")!
+
+    // body is the symbol and one text that wraps, with the link inside it.
+    var body: some View {
+        if let line = FailedSourceLine(sources) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.failure.swiftUI)
+                    .accessibilityHidden(true)
+                Text(Self.words(line))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .environment(\.openURL, OpenURLAction { _ in
+                        open()
+                        return .handled
+                    })
+            }
+            .padding(.top, 8)
+        }
+    }
+
+    // words sets the line's parts in their colors and weights, with the link underlined.
+    static func words(_ line: FailedSourceLine) -> AttributedString {
+        var lead = AttributedString(line.lead)
+        lead.font = .system(size: 13, weight: .semibold)
+        lead.foregroundColor = Palette.failure.swiftUI
+        var rest = AttributedString(" \(line.rest) ")
+        rest.font = .system(size: 13)
+        rest.foregroundColor = Palette.text.swiftUI
+        var link = AttributedString(Self.link)
+        link.font = .system(size: 13)
+        link.foregroundColor = Palette.link.swiftUI
+        link.underlineStyle = .single
+        link.link = target
+        return lead + rest + link
+    }
+}
+
 // FailedRead is a whole page that holds only the failed read's lines.
 struct FailedRead: View {
     // error is the core's error as a sentence.

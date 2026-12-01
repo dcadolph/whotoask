@@ -36,6 +36,39 @@ public enum SourceLabel {
     }
 }
 
+// FailedSourceLine is the words of the line a page shows under its title when sources failed
+// their last run: a lead in the failure color, such as "Slack failed", then the rest in text
+// color, such as "its last run. People and channels from Slack may be out of date."
+public struct FailedSourceLine: Equatable, Sendable {
+    // lead names the sources and says they failed.
+    public let lead: String
+    // rest says what may be out of date.
+    public let rest: String
+
+    // init writes the line for sources, nil when none failed.
+    public init?(_ sources: [String]) {
+        guard !sources.isEmpty else { return nil }
+        lead = "\(Count.list(sources.map(SourceLabel.of))) failed"
+        if sources.count == 1 {
+            rest = "its last run. \(Self.what(sources[0])) may be out of date."
+        } else {
+            rest = "their last run. What came from them may be out of date."
+        }
+    }
+
+    // what says what a page holds from source.
+    static func what(_ source: String) -> String {
+        let label = SourceLabel.of(source)
+        return switch source {
+        case "slack": "People and channels from Slack"
+        case "org-csv": "People and teams from the org chart CSV"
+        case "codeowners": "Declared owners from CODEOWNERS"
+        case "git", "github", "jira", "confluence", "pagerduty": "Subjects and people from \(label)"
+        default: "What came from \(label)"
+        }
+    }
+}
+
 // Found is what one run of a source read.
 public struct Found: Codable, Equatable, Sendable {
     // repos is how many repositories the run read, zero for a source other than git.

@@ -12,6 +12,10 @@ struct SearchPage: View {
     let openPerson: (String) -> Void
     // askField counts ⌘F presses, each of which puts the caret in the question field.
     var askField = 0
+    // failed are the sources that failed their last run.
+    var failed: [String] = []
+    // openSettings opens where a failed source's link goes.
+    var openSettings: () -> Void = {}
     // hovered is the person row under the pointer.
     @State private var hovered: String?
     // fieldFocused says the caret is in the question field.
@@ -31,6 +35,7 @@ struct SearchPage: View {
             VStack(alignment: .leading, spacing: 0) {
                 field
                 hint.padding(.top, 8)
+                FailedSourceNote(sources: failed, open: openSettings)
                 if let failure = model.failure {
                     FailedLines(error: failure) { Task { await model.ask(model.query) } }
                         .padding(.top, 16)

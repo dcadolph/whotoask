@@ -184,13 +184,17 @@ struct MainWindowView: View {
                 NavigationSplitView {
                     sidebar
                 } detail: {
-                    SearchPage(model: search, openPerson: openPerson, askField: askField).toolbar { searchToolbar }
+                    SearchPage(model: search, openPerson: openPerson, askField: askField,
+                               failed: settings.failedSources, openSettings: showSettings)
+                        .toolbar { searchToolbar }
                 }
             } else if open == .myRecord {
                 NavigationSplitView {
                     sidebar
                 } detail: {
-                    MyRecordPage(model: mine, people: people, core: settings.core).toolbar { toolbar }
+                    MyRecordPage(model: mine, people: people, core: settings.core,
+                                 failed: settings.failedSources, openSettings: showSettings)
+                        .toolbar { toolbar }
                 }
             } else {
                 NavigationSplitView {
@@ -240,12 +244,13 @@ struct MainWindowView: View {
             FailedRead(error: error) { Task { await readPeople() } }
         case .empty:
             EmptySection(symbol: SidebarItem.people.symbol, sentence: "Nobody is in the index yet.",
-                         link: "Open Settings") { SettingsWindow.open(openSettings) }
+                         link: "Open Settings", action: showSettings)
         case .personFailed(let error):
             FailedRead(error: error) { Task { await show(selected) } }
         case .person:
             if let detail = person.detail {
-                PersonPage(person: detail, risk: person.risk, model: person, openPerson: openPerson)
+                PersonPage(person: detail, risk: person.risk, model: person, openPerson: openPerson,
+                           failed: settings.failedSources, openSettings: showSettings)
             }
         case .loading:
             LoadingPage()
@@ -336,6 +341,11 @@ struct MainWindowView: View {
         case nil:
             break
         }
+    }
+
+    // showSettings opens the settings window, where a source's failure and the way to index are.
+    private func showSettings() {
+        SettingsWindow.open(openSettings)
     }
 
     // openPerson opens People on the person with id, so Back returns to the answer.

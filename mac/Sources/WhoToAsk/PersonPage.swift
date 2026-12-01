@@ -13,6 +13,10 @@ struct PersonPage: View {
     let model: SearchModel
     // openPerson opens another person's page, such as the manager's.
     var openPerson: (String) -> Void = { _ in }
+    // failed are the sources that failed their last run.
+    var failed: [String] = []
+    // openSettings opens where a failed source's link goes.
+    var openSettings: () -> Void = {}
 
     // trackA is the width of the first track.
     static let trackA: CGFloat = 276
@@ -35,6 +39,7 @@ struct PersonPage: View {
                         .foregroundStyle(Palette.secondText.swiftUI)
                         .textSelection(.enabled)
                 }
+                FailedSourceNote(sources: failed, open: openSettings)
                 facts.padding(.top, 16)
                 table.padding(.top, 16)
                 Text(PersonRisk.notice)
