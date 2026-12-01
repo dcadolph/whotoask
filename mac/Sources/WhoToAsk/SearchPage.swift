@@ -35,8 +35,8 @@ struct SearchPage: View {
                         .foregroundStyle(Palette.text.swiftUI)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 16)
-                    if !model.closest.isEmpty { closest.padding(.top, 16) }
                 }
+                if !model.closest.isEmpty { closest.padding(.top, 16) }
                 if !model.people.isEmpty { people.padding(.top, 16) }
                 if !model.channels.isEmpty { channels.padding(.top, 16) }
                 if !model.teams.isEmpty { teams.padding(.top, 16) }
@@ -225,6 +225,7 @@ struct SearchPage: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(Rectangle())
+                .pointerStyle(.link)
                 .onTapGesture { openPerson(result.id) }
             }
         }
@@ -236,6 +237,8 @@ struct SearchPage: View {
             if model.people.isEmpty || model.selected == nil { await model.ask(model.query) }
             if let row = model.selected, model.people.indices.contains(row) {
                 openPerson(model.people[row].id)
+            } else if let first = model.closest.first {
+                openPerson(first.id)
             }
         }
     }
