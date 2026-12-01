@@ -197,7 +197,8 @@ struct MainWindowView: View {
                     sidebar
                 } content: {
                     ListPane(rows: people.map(\.name), keys: people.map { [$0.name, $0.title, $0.team] },
-                             selected: $selected, filterField: filterField)
+                             selected: $selected, filterField: filterField, loading: !peopleRead,
+                             retry: settings.peopleError == nil ? nil : { Task { await readPeople() } })
                         .navigationSplitViewColumnWidth(216)
                 } detail: {
                     peoplePage.toolbar { toolbar }
@@ -453,6 +454,10 @@ struct ListPane: View {
     @Binding var selected: Int
     // filterField counts ⌥⌘F presses, each of which puts the caret in the filter.
     var filterField = 0
+    // loading says the rows are still being read.
+    var loading = false
+    // retry reads the rows again, set only when the last read failed.
+    var retry: (() -> Void)? = nil
     // filter is the text in the filter field.
     @State private var filter = ""
     // focused says the keys are in the list.
@@ -476,14 +481,7 @@ struct ListPane: View {
                     }
                 }
                 .padding(.bottom, 8)
-                if visible.isEmpty {
-                    Text("No one matches.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.secondText.swiftUI)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 24)
-                        .padding(.top, 4)
-                }
+                if visible.isEmpty { emptyLine }
             }
             .focusable()
             .focused($focused)
@@ -502,6 +500,58 @@ struct ListPane: View {
             if let first = visible.first, !visible.contains(selected) { selected = first }
         }
         .onChange(of: filterField) { filtering = true }
+    }
+
+    // emptyLine is what the pane shows with no row to list, by section 7.4 of the design note.
+    @ViewBuilder private var emptyLine: some View {
+        Group {
+            switch Self.state(loading: loading, failed: retry != nil, rows: rows.count, filter: filter) {
+            case .loading:
+                LateSpinner()
+            case .failed:
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
+                        Text("Reading failed.").fontWeight(.semibold)
+                    }
+                    .foregroundStyle(Palette.failure.swiftUI)
+                    Button("Retry") { retry?() }.controlSize(.small)
+                }
+            case .nothing:
+                Text("Nothing here yet.").foregroundStyle(Palette.secondText.swiftUI)
+            case .noMatch:
+                Text("No match.").foregroundStyle(Palette.secondText.swiftUI)
+            case .rows:
+                EmptyView()
+            }
+        }
+        .font(.system(size: 12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 24)
+        .padding(.top, 4)
+    }
+
+    // Empty is why the pane has no row to show, or rows when it has some.
+    enum Empty: Equatable {
+        // loading is rows still being read.
+        case loading
+        // failed is a read that failed.
+        case failed
+        // nothing is a list with no rows in the index.
+        case nothing
+        // noMatch is a filter that hides every row.
+        case noMatch
+        // rows is a pane with rows to show.
+        case rows
+    }
+
+    // state says why no row shows, given the rows held and the filter. A failed read comes
+    // before a load, so Retry shows while the next read waits.
+    static func state(loading: Bool, failed: Bool, rows: Int, filter: String) -> Empty {
+        if failed { return .failed }
+        if loading && rows == 0 { return .loading }
+        if rows == 0 { return .nothing }
+        return filter.isEmpty ? .rows : .noMatch
     }
 
     // jump selects the first shown row whose label starts with the letters typed in a row, a
@@ -592,6 +642,7 @@ struct ListPane: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($filtering)
+                .disabled(Self.state(loading: loading, failed: retry != nil, rows: rows.count, filter: "") == .nothing)
                 .onSubmit { focused = true }
                 .onKeyPress(.downArrow) {
                     focused = true
