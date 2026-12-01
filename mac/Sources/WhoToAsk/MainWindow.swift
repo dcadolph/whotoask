@@ -34,7 +34,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .subjects: "tag"
         case .areas: "square.grid.2x2"
         case .channels: "number"
-        case .teams: "person.3"
+        case .teams: "person.2"
         case .people: "person"
         case .pages: "rectangle.stack"
         case .myRecord: "person.crop.circle"
@@ -610,7 +610,11 @@ struct SidebarView: View {
         Button {
             choose(item)
         } label: {
-            Label(item.title, systemImage: item.symbol)
+            Label {
+                Text(item.title)
+            } icon: {
+                Image(systemName: item.symbol).frame(width: 20)
+            }
                 .fontWeight(item == open ? .semibold : .regular)
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
