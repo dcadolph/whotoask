@@ -221,6 +221,7 @@ struct MainWindowView: View {
             mine.use(settings.core)
             search.sample = owl.sample
             search.empty = owl.empty
+            if settings.status == nil { await settings.loadStatus() }
             await settings.loadPeople()
             Probe.note("people", "\(settings.people.count) loaded")
             await show(selected)
@@ -235,7 +236,7 @@ struct MainWindowView: View {
 
     // sidebar is the sidebar column at its fixed width.
     private var sidebar: some View {
-        SidebarView(open: open) { go(Place(section: $0, person: nil)) }.navigationSplitViewColumnWidth(200)
+        SidebarView(open: open, footer: IndexFooter(settings.status)) { go(Place(section: $0, person: nil)) }.navigationSplitViewColumnWidth(200)
     }
 
     // toolbar is the toolbar with Back and Forward wired to the history.
@@ -326,6 +327,8 @@ struct Place: Equatable {
 struct SidebarView: View {
     // open is the section the window shows.
     let open: SidebarItem
+    // footer names the index and says when it was built.
+    let footer: IndexFooter
     // choose opens a section.
     let choose: (SidebarItem) -> Void
     // scheme picks the open row's fill strength.
@@ -343,7 +346,7 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+        .safeAreaInset(edge: .bottom, spacing: 0) { footerLines }
     }
 
     // row is one section's button, with the open section's fill and weight.
@@ -369,11 +372,11 @@ struct SidebarView: View {
         )
     }
 
-    // footer names the index and says when it was last built.
-    private var footer: some View {
+    // footerLines names the index and says when it was last built.
+    private var footerLines: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Sample company").fontWeight(.semibold).foregroundStyle(.primary)
-            Text("Indexed today at 8:50 AM").foregroundStyle(.secondary)
+            Text(footer.name).fontWeight(.semibold).foregroundStyle(.primary)
+            Text(footer.age).foregroundStyle(.secondary)
         }
         .font(.system(size: 11))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -381,6 +384,8 @@ struct SidebarView: View {
         .padding(.bottom, 14)
         .padding(.top, 8)
         .help("The index this Mac holds and when it was last built.")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Index: \(footer.name). \(footer.age).")
     }
 }
 

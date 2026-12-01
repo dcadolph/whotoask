@@ -233,6 +233,56 @@ public struct LastRun: Equatable, Sendable {
     }
 }
 
+// IndexFooter is the sidebar's two lines: which index this Mac holds and when it was built. It
+// never names a failure, which Sources and data shows.
+public struct IndexFooter: Equatable, Sendable {
+    // name is "Sample company" or "This Mac's index".
+    public let name: String
+    // age is when the index was built or the sample loaded, such as "Indexed today at 8:50 AM",
+    // or "Nothing has been read".
+    public let age: String
+
+    // init words status as read at now in calendar. A nil status is an index not open yet.
+    public init(_ status: IndexStatus?, now: Date = Date(), calendar: Calendar = .current) {
+        let sample = status?.sample == true
+        name = sample ? "Sample company" : "This Mac's index"
+        let stamp = sample ? (status?.loadedAt ?? status?.builtAt) : status?.builtAt
+        guard let stamp, let at = Self.date(stamp) else {
+            age = "Nothing has been read"
+            return
+        }
+        age = "\(sample ? "Loaded" : "Indexed") \(Self.when(at, now: now, calendar: calendar))"
+    }
+
+    // when words a past time as "today at 8:50 AM", "yesterday at 8:50 AM", or "on Nov 26 at
+    // 8:50 AM", adding the year when it is not this year's.
+    static func when(_ at: Date, now: Date, calendar: Calendar) -> String {
+        var time = Date.FormatStyle(date: .omitted, time: .shortened)
+        time.timeZone = calendar.timeZone
+        time.locale = calendar.locale ?? .current
+        let clock = at.formatted(time)
+        if calendar.isDate(at, inSameDayAs: now) { return "today at \(clock)" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(at, inSameDayAs: yesterday) {
+            return "yesterday at \(clock)"
+        }
+        var day = Date.FormatStyle().month(.abbreviated).day()
+        if calendar.component(.year, from: at) != calendar.component(.year, from: now) { day = day.year() }
+        day.timeZone = calendar.timeZone
+        day.locale = calendar.locale ?? .current
+        return "on \(at.formatted(day)) at \(clock)"
+    }
+
+    // date reads an RFC 3339 time, with or without fractional seconds.
+    static func date(_ text: String) -> Date? {
+        let plain = ISO8601DateFormatter()
+        if let date = plain.date(from: text) { return date }
+        let fraction = ISO8601DateFormatter()
+        fraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fraction.date(from: text)
+    }
+}
+
 // SettingsModel drives the settings window: tokens, picked places, what the index holds, and
 // the Index, Refresh, Clear Index, and Reset actions. It owns the open core and hands it to the search.
 @MainActor
