@@ -16,6 +16,8 @@ struct MyRecordPage: View {
     var failed: [String] = []
     // openSettings opens where a failed source's link goes.
     var openSettings: () -> Void = {}
+    // openSubject opens a subject's page.
+    var openSubject: (String) -> Void = { _ in }
     // conversations are the user's most recent conversations, newest first.
     @State private var conversations: [Episode] = []
     // picking shows the sheet that picks the user's record by hand.
@@ -92,31 +94,57 @@ struct MyRecordPage: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { footBar }
     }
 
-    // facts is the key and value rows, each left out when the index has nothing for it.
+    // facts is the key and value rows, each left out when the index has nothing for it. "On
+    // record for" is every subject from the three groups of the person page, by name, as links.
     private func facts(_ person: PersonDetail) -> some View {
         let risk = model.risk
-        let rows: [(String, String)] = [
+        let subjects = risk?.subjects ?? []
+        let before: [(String, String)] = [
             ("Manager", person.manager?.name ?? ""),
             ("Team", person.team ?? ""),
-            ("On record for", (person.topics ?? []).joined(separator: ", ")),
+        ].filter { !$0.1.isEmpty }
+        let after: [(String, String)] = [
             ("Alone on record for", (risk?.sole ?? []).joined(separator: ", ")),
             ("Lead on record for", (risk?.led ?? []).map(\.subject).joined(separator: ", ")),
             ("Accounts tied", (person.identities ?? []).joined(separator: ", ")),
             ("Your channels", model.ownChannels(person).map { "#\($0)" }.joined(separator: ", ")),
         ].filter { !$0.1.isEmpty }
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(rows, id: \.0) { key, value in
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(key).foregroundStyle(Palette.secondText.swiftUI).frame(width: Self.keyWidth, alignment: .leading)
-                    Text(value).foregroundStyle(Palette.text.swiftUI)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(before, id: \.0) { keyRow($0, value: $1) }
+            if !subjects.isEmpty {
+                keyRow("On record for") {
+                    FlowLayout(spacing: 4, lineSpacing: 0) {
+                        ForEach(subjects.indices, id: \.self) { i in
+                            let name = subjects[i]
+                            TextLink(text: i < subjects.count - 1 ? "\(name)," : name, help: "Open \(name)") {
+                                openSubject(name)
+                            }
+                            .accessibilityLabel(name)
+                        }
+                    }
                 }
-                .font(.system(size: 13))
-                .padding(.vertical, 6)
             }
+            ForEach(after, id: \.0) { keyRow($0, value: $1) }
         }
+    }
+
+    // keyRow is one key and value row with the value in text color.
+    private func keyRow(_ key: String, value: String) -> some View {
+        keyRow(key) {
+            Text(value).foregroundStyle(Palette.text.swiftUI)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+    }
+
+    // keyRow is one row: the key in second text on the key track, then value.
+    private func keyRow<V: View>(_ key: String, @ViewBuilder value: () -> V) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(key).foregroundStyle(Palette.secondText.swiftUI).frame(width: Self.keyWidth, alignment: .leading)
+            value().frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.system(size: 13))
+        .padding(.vertical, 6)
     }
 
     // conversationRow is the place over the source and the day, with a link to open it.

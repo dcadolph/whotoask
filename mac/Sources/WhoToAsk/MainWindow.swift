@@ -174,6 +174,9 @@ struct MainWindowView: View {
     @State private var peopleRead = false
     // personError says why the selected person could not be read, nil when they were.
     @State private var personError: String?
+    // peopleStarted says People has had its first selection, so the start row is picked once a
+    // window and the row last shown wins after that.
+    @State private var peopleStarted = false
     // openSettings opens the settings window.
     @Environment(\.openSettings) private var openSettings
 
@@ -205,7 +208,8 @@ struct MainWindowView: View {
                     sidebar
                 } detail: {
                     MyRecordPage(model: mine, people: people, core: settings.core,
-                                 failed: settings.failedSources, openSettings: showSettings)
+                                 failed: settings.failedSources, openSettings: showSettings,
+                                 openSubject: openSubject)
                         .toolbar { toolbar }
                 }
             } else if open == .areas {
@@ -393,18 +397,24 @@ struct MainWindowView: View {
             FailedRead(error: error) { Task { await show(selected) } }
         case .person:
             if let detail = person.detail {
-                PersonPage(person: detail, risk: person.risk, model: person, openPerson: openPerson,
-                           failed: settings.failedSources, openSettings: showSettings)
+                PersonPage(person: detail, risk: person.risk, model: person, roles: roles, openPerson: openPerson,
+                           openSubject: openSubject, openTeam: openTeam, failed: settings.failedSources,
+                           openSettings: showSettings)
             }
         case .loading:
             LoadingPage()
         }
     }
 
-    // readPeople reads everyone in the index into the list pane, then the selected person.
+    // readPeople reads everyone in the index into the list pane, then the selected person. The
+    // window's first read selects the first person by name who is on record for a subject.
     private func readPeople() async {
         await settings.loadPeople()
         peopleRead = true
+        if !peopleStarted && !people.isEmpty {
+            peopleStarted = true
+            selected = PeopleStart.row(people)
+        }
         Probe.note("people", "\(settings.people.count) loaded")
         await show(selected)
     }
@@ -476,7 +486,9 @@ struct MainWindowView: View {
         open = place.section
         guard let id = place.item else { return }
         switch place.section {
-        case .people: if let row = people.firstIndex(where: { $0.id == id }) { selected = row }
+        case .people:
+            peopleStarted = true
+            if let row = people.firstIndex(where: { $0.id == id }) { selected = row }
         case .subjects: if let row = record.subjects.firstIndex(where: { $0.id == id }) { subjectRow = row }
         case .channels: if let row = record.channels.firstIndex(where: { $0.id == id }) { channelRow = row }
         case .teams:

@@ -508,7 +508,7 @@ struct TeamPage: View {
                 .help(Self.only)
                 .accessibilityHint(Self.only)
             Section {
-                members(grid)
+                members
             } header: {
                 ColumnHead(a: "Members, by name", b: "Role").padding(.top, 16)
             }
@@ -542,25 +542,53 @@ struct TeamPage: View {
         return team.org.isEmpty ? base : "\(base), \(team.org)"
     }
 
-    // members lists the members by name on grid, the closed accounts as the last group.
-    @ViewBuilder private func members(_ grid: PageGrid) -> some View {
-        let sorted = team.members.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        let open = sorted.filter { !$0.isDeactivated }
-        let closed = sorted.filter(\.isDeactivated)
-        if sorted.isEmpty {
+    // members lists the members by name, the closed accounts as the last group.
+    @ViewBuilder private var members: some View {
+        if team.members.isEmpty {
             EmptyRow(text: "No members on record.")
         }
-        ForEach(open) { row($0, grid) }
+        MemberRows(people: team.members, roles: roles, openPerson: openPerson)
+    }
+}
+
+// MemberRows lists people in a table by name: the open accounts, then the closed ones under
+// "Account closed". The team page lists its members with it and the person page the direct
+// reports. It shows nothing for an empty list, so each table says that in its own words.
+struct MemberRows: View {
+    // people are the people listed, in any order.
+    let people: [CoverPerson]
+    // roles maps a person's id to their title and team, joined from the people list.
+    let roles: [String: String]
+    // openPerson opens a person's page.
+    let openPerson: (String) -> Void
+
+    // body lists the open accounts by name, then the closed ones under their label.
+    var body: some View {
+        let sorted = people.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let closed = sorted.filter(\.isDeactivated)
+        ForEach(sorted.filter { !$0.isDeactivated }) { MemberRow(person: $0, role: roles[$0.id] ?? "", open: openPerson) }
         if !closed.isEmpty {
             GroupRow(text: "Account closed")
-            ForEach(closed) { row($0, grid) }
+            ForEach(closed) { MemberRow(person: $0, role: roles[$0.id] ?? "", open: openPerson) }
         }
     }
+}
 
-    // row is one member on grid: the name in 13 semibold on A and the role in 12 second text on B.
-    private func row(_ person: CoverPerson, _ grid: PageGrid) -> some View {
-        let role = roles[person.id] ?? ""
-        return HStack(alignment: .firstTextBaseline, spacing: PageGrid.gap) {
+// MemberRow is one person in a member table: the name in 13 semibold on A, the role in 12 second
+// text on B, and the chevron in the last 20. A click opens the person's page.
+struct MemberRow: View {
+    // person is the person shown.
+    let person: CoverPerson
+    // role is the title and team joined from the people list, empty when the join finds none.
+    let role: String
+    // open opens the person's page.
+    let open: (String) -> Void
+    // grid is the page's grid.
+    @Environment(\.pageGrid) private var grid
+
+    // body lays out the row and opens the person on a click.
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: PageGrid.gap) {
             Text(person.name)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Palette.text.swiftUI)
@@ -580,11 +608,11 @@ struct TeamPage: View {
         .padding(.bottom, 1)
         .contentShape(Rectangle())
         .pointerStyle(.link)
-        .onTapGesture { openPerson(person.id) }
+        .onTapGesture { open(person.id) }
         .help("Open \(person.name)'s page")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(SpokenText.person(name: person.name, role: role, closed: person.isDeactivated))
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { openPerson(person.id) }
+        .accessibilityAction { open(person.id) }
     }
 }

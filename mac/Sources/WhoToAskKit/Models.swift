@@ -328,6 +328,10 @@ public struct PersonDetail: Codable, Sendable, Identifiable {
     // deactivated is true when every account the index knows for the person is deactivated,
     // absent otherwise.
     public var deactivated: Bool? = nil
+    // teamId is the id of the person's team, which opens the team's page, absent when not known.
+    public var teamId: String? = nil
+    // reports are the people whose manager the person is, by name, with no team among them.
+    public var reports: [CoverPerson]? = nil
 
     // isDeactivated reports whether the person can no longer be reached.
     public var isDeactivated: Bool { deactivated ?? false }
@@ -350,7 +354,7 @@ public struct CoverPerson: Codable, Hashable, Sendable, Identifiable {
     public var isDeactivated: Bool { deactivated ?? false }
 }
 
-// SubjectCover is one subject a person leads, with everyone else on record for it.
+// SubjectCover is one subject a person is on record for, with everyone else on record for it.
 public struct SubjectCover: Codable, Hashable, Sendable {
     // subject is the subject's name.
     public let subject: String
@@ -359,7 +363,8 @@ public struct SubjectCover: Codable, Hashable, Sendable {
 }
 
 // DepartureAnswer is what the record shows resting on one person, the answer `whotoask risk
-// PERSON --json` prints, with who else is on record for each subject the person leads.
+// PERSON --json` prints, with who else is on record for each subject the person leads, and the
+// subjects the person is on record for without leading them.
 public struct DepartureAnswer: Codable, Sendable {
     // person is the person's canonical id.
     public let person: String
@@ -372,13 +377,16 @@ public struct DepartureAnswer: Codable, Sendable {
     public let top: [String]?
     // alsoOnRecord holds, for each subject under top, everyone else on record for it.
     public let alsoOnRecord: [SubjectCover]?
+    // also are the subjects the person is on record for and neither holds alone nor leads, each
+    // with everyone else on record for it, by name.
+    public var also: [SubjectCover]? = nil
 }
 
 // PersonRisk is the person form of the risk view as the window shows it. Subjects and names are
 // alphabetical and nothing stands beside a name, since the view describes the record and never
 // ranks the people in it.
 public struct PersonRisk: Equatable, Sendable {
-    // Led is one subject the person leads, with everyone else on record for it.
+    // Led is one subject the person leads or is on record for, with everyone else on record for it.
     public struct Led: Equatable, Sendable, Identifiable {
         // subject is the subject's name.
         public let subject: String
@@ -399,13 +407,15 @@ public struct PersonRisk: Equatable, Sendable {
     public let sole: [String]
     // led are the subjects the person leads with others also on record, alphabetical.
     public let led: [Led]
+    // also are the subjects the person is on record for without leading them, alphabetical.
+    public let also: [Led]
 
     // soleHeading heads the subjects resting on the person alone.
     public static let soleHeading = "Only active person on record"
     // ledHeading heads the subjects the person leads that others are also on record for.
     public static let ledHeading = "Lead on record, others also on record"
-    // nothing says the person leads no subject.
-    public static let nothing = "Not the lead on record for any subject."
+    // alsoHeading heads the subjects the person is on record for and does not lead.
+    public static let alsoHeading = "On record, not the lead"
     // notice is the use notice every surface that reports on people carries.
     public static let notice = "WhoToAsk describes the record, not the person. Its findings must "
         + "not be used for performance reviews, layoffs, or any other employment decision."
@@ -418,10 +428,18 @@ public struct PersonRisk: Equatable, Sendable {
         led = Self.alphabetical(answer.top ?? [], by: { $0 }).map { subject in
             Led(subject: subject, others: Self.alphabetical(covers[subject] ?? [], by: \.name))
         }
+        also = Self.alphabetical(answer.also ?? [], by: \.subject).map { cover in
+            Led(subject: cover.subject, others: Self.alphabetical(cover.alsoOnRecord ?? [], by: \.name))
+        }
     }
 
-    // isEmpty reports whether the person leads no subject at all.
-    public var isEmpty: Bool { sole.isEmpty && led.isEmpty }
+    // isEmpty reports whether the person is on record for no subject at all.
+    public var isEmpty: Bool { sole.isEmpty && led.isEmpty && also.isEmpty }
+
+    // subjects are every subject the person is on record for, from all three groups, by name.
+    public var subjects: [String] {
+        Self.alphabetical(Array(Set(sole + led.map(\.subject) + also.map(\.subject))), by: { $0 })
+    }
 
     // alphabetical sorts items by key, ignoring case, then by key exactly so the order is stable.
     static func alphabetical<T>(_ items: [T], by key: (T) -> String) -> [T] {
@@ -494,9 +512,15 @@ public struct ListedPerson: Codable, Hashable, Sendable, Identifiable {
     // deactivated is true when every account the index knows for the person is deactivated,
     // absent otherwise.
     public var deactivated: Bool? = nil
+    // onRecord is true when the person is on record for a subject, absent otherwise. It never
+    // shows and never orders the list. It only picks the row People first opens on.
+    public var onRecord: Bool? = nil
 
     // isDeactivated reports whether the person can no longer be reached.
     public var isDeactivated: Bool { deactivated ?? false }
+
+    // isOnRecord reports whether the person is on record for a subject.
+    public var isOnRecord: Bool { onRecord ?? false }
 
     // role is the person's role line, empty when there is nothing to show.
     public var role: String { Role.line(title: title, team: team, deactivated: isDeactivated) }
@@ -507,6 +531,15 @@ public struct ListedPerson: Codable, Hashable, Sendable, Identifiable {
         let text = text.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return true }
         return [name, title, team].contains { $0.localizedCaseInsensitiveContains(text) }
+    }
+}
+
+// PeopleStart picks the row a window's People section first opens on.
+public enum PeopleStart {
+    // row returns the index of the first person in people who is on record for a subject, or 0
+    // when nobody is, so the first page People shows has something on it.
+    public static func row(_ people: [ListedPerson]) -> Int {
+        people.firstIndex(where: \.isOnRecord) ?? 0
     }
 }
 

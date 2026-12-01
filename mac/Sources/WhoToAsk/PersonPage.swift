@@ -1,22 +1,33 @@
 import SwiftUI
 import WhoToAskKit
 
-// PersonPage is the person page of the main window: the name, the role, the facts, and what the
-// record shows resting on the person, on tracks A and B of section 9.7 of the window's design
-// note. Subjects are text until the Subjects page lands and can open them.
+// PersonPage is the person page of the main window, on tracks A and B: the org chart facts,
+// every subject the person is on record for with who else is, and the people who report to
+// them. Nothing stands beside a name, and the page never stacks lines saying what is missing.
 struct PersonPage: View {
     // person is the person shown.
     let person: PersonDetail
-    // risk is what the record shows resting on the person, nil while it loads.
+    // risk is every subject the person is on record for, nil while it loads.
     let risk: PersonRisk?
     // model opens the contact link.
     let model: SearchModel
+    // roles maps a person's id to their title and team, for the direct reports' rows.
+    var roles: [String: String] = [:]
     // openPerson opens another person's page, such as the manager's.
     var openPerson: (String) -> Void = { _ in }
+    // openSubject opens a subject's page.
+    var openSubject: (String) -> Void = { _ in }
+    // openTeam opens the page of the team with an id.
+    var openTeam: (String) -> Void = { _ in }
     // failed are the sources that failed their last run.
     var failed: [String] = []
     // openSettings opens where a failed source's link goes.
     var openSettings: () -> Void = {}
+
+    // noSubject is the subjects table's one row for a person on record for nothing.
+    static let noSubject = "No subject on record in the sources this Mac indexed."
+    // reportsHead heads the direct reports' names.
+    static let reportsHead = "Direct reports, by name"
 
     // width is the width the page is given.
     @State private var width = PageGrid.Kind.listPane.standard
@@ -24,31 +35,23 @@ struct PersonPage: View {
     // grid is the page's grid at its width.
     private var grid: PageGrid { PageGrid(.listPane, width: width) }
 
-    // trackA is the width of the first track.
-    private var trackA: CGFloat { grid.a }
+    // reports are the people who report to the person, empty when there are none.
+    private var reports: [CoverPerson] { person.reports ?? [] }
 
     // body stacks the parts from the title down inside the content block, which fills the page.
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(person.name)
-                    .font(.system(size: 26, weight: .bold, design: .serif))
-                    .tracking(-0.3)
-                    .lineHeight(.exact(points: 32))
-                    .foregroundStyle(Palette.text.swiftUI)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .accessibilityAddTraits(.isHeader)
+                PageTitle(text: person.name)
                 roleLine.padding(.top, 4)
-                if let email = person.email, !email.isEmpty {
-                    Text(email)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.secondText.swiftUI)
-                        .textSelection(.enabled)
-                }
                 FailedSourceNote(sources: failed, open: openSettings)
                 facts.padding(.top, 16)
-                table.padding(.top, 16)
+                ColumnHead(a: "Subject", b: "Also on record, by name").padding(.top, 16)
+                subjects
+                if !reports.isEmpty {
+                    ColumnHead(a: Self.reportsHead, b: "Role").padding(.top, 24)
+                    MemberRows(people: reports, roles: roles, openPerson: openPerson)
+                }
                 Text(PersonRisk.notice)
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.secondText.swiftUI)
@@ -80,54 +83,78 @@ struct PersonPage: View {
         .font(.system(size: 13))
     }
 
-    // facts is the row of the manager and contact on A and the subjects on record on B.
+    // facts is the row of the manager over the team on A and the contact on B.
     private var facts: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: PageGrid.gap) {
             VStack(alignment: .leading, spacing: 12) {
-                pair("Manager") {
-                    if let manager = person.manager, let id = manager.id {
-                        Button { openPerson(id) } label: {
-                            HStack(spacing: 4) {
-                                Text(manager.name).foregroundStyle(Palette.text.swiftUI)
-                                Image(systemName: "chevron.right").font(.system(size: 10))
-                                    .foregroundStyle(Palette.secondText.swiftUI)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .pointerStyle(.link)
-                        .help("Open \(manager.name)'s page")
-                    } else if let manager = person.manager {
-                        Text(manager.name).foregroundStyle(Palette.text.swiftUI)
-                    } else {
-                        Text("None on record").foregroundStyle(Palette.secondText.swiftUI)
-                    }
-                }
-                pair("Contact") { contact }
+                pair("Manager") { manager }
+                pair("Team") { team }
             }
-            .frame(width: trackA, alignment: .leading)
-            pair("On record for") {
-                let topics = person.topics ?? []
-                Text(topics.isEmpty ? "No subject on record" : topics.joined(separator: ", "))
-                    .foregroundStyle(topics.isEmpty ? Palette.secondText.swiftUI : Palette.text.swiftUI)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(width: grid.a, alignment: .leading)
+            pair("Contact") { contact }
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    // contact is the link that opens a conversation, or why there is none.
+    // manager is the manager's name in text color with a chevron, which opens their page.
+    @ViewBuilder private var manager: some View {
+        if let manager = person.manager, let id = manager.id {
+            Button { openPerson(id) } label: {
+                HStack(spacing: 4) {
+                    Text(manager.name).foregroundStyle(Palette.text.swiftUI)
+                    Image(systemName: "chevron.right").font(.system(size: 10))
+                        .foregroundStyle(Palette.secondText.swiftUI)
+                        .accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .help("Open \(manager.name)'s page")
+        } else if let manager = person.manager {
+            Text(manager.name).foregroundStyle(Palette.text.swiftUI)
+        } else {
+            Text("None on record").foregroundStyle(Palette.secondText.swiftUI)
+        }
+    }
+
+    // team is the team's name as a link to its page, or the name alone when the index holds no
+    // page for it.
+    @ViewBuilder private var team: some View {
+        let name = person.team ?? ""
+        if name.isEmpty {
+            Text("None on record").foregroundStyle(Palette.secondText.swiftUI)
+        } else if let id = person.teamId, !id.isEmpty {
+            TextLink(text: name, help: "Open \(name)") { openTeam(id) }
+        } else {
+            Text(name).foregroundStyle(Palette.text.swiftUI)
+        }
+    }
+
+    // contact is the link that opens a conversation, then the email on its own line. A closed
+    // account shows only that it is closed.
     @ViewBuilder private var contact: some View {
         let links = SearchModel.contactLinks(person.links ?? [], deactivated: person.isDeactivated)
+        let email = person.email ?? ""
         if person.isDeactivated {
             Text("None. The account is closed.").foregroundStyle(Palette.text.swiftUI)
-        } else if let link = links.first {
-            Button(Self.title(link)) { model.openLink(link) }
-                .buttonStyle(.plain)
-                .foregroundStyle(Palette.link.swiftUI)
-                .pointerStyle(.link)
+        } else if links.isEmpty && email.isEmpty {
+            Text("None on record").foregroundStyle(Palette.secondText.swiftUI)
         } else {
-            Text("No link on record").foregroundStyle(Palette.secondText.swiftUI)
+            VStack(alignment: .leading, spacing: 0) {
+                if let link = links.first {
+                    Button(Self.title(link)) { model.openLink(link) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Palette.link.swiftUI)
+                        .pointerStyle(.link)
+                        .frame(minHeight: 16)
+                }
+                if !email.isEmpty {
+                    Text(email)
+                        .foregroundStyle(Palette.text.swiftUI)
+                        .textSelection(.enabled)
+                        .frame(minHeight: 16)
+                }
+            }
         }
     }
 
@@ -147,66 +174,40 @@ struct PersonPage: View {
         }
     }
 
-    // table is the column head, then the subjects the person alone holds and the ones they lead
-    // with others, or one row saying they lead nothing.
-    @ViewBuilder private var table: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                head("Subject").frame(width: trackA, alignment: .leading)
-                head("Also on record, by name").frame(maxWidth: .infinity, alignment: .leading)
+    // subjects is the three groups of the subjects table, each left out when it holds nothing,
+    // or the one row saying the person is on record for none.
+    @ViewBuilder private var subjects: some View {
+        if let risk {
+            if risk.isEmpty {
+                EmptyRow(text: Self.noSubject)
             }
-            .padding(.top, 8)
-            .padding(.bottom, 7)
-            .overlay(alignment: .bottom) { Palette.controlEdge.swiftUI.frame(height: 1) }
-            if let risk {
-                if risk.isEmpty {
-                    row(PersonRisk.nothing, nil, second: true)
-                } else {
-                    if !risk.sole.isEmpty {
-                        group(PersonRisk.soleHeading)
-                        ForEach(risk.sole, id: \.self) { row($0, "Nobody else", second: false) }
-                    }
-                    if !risk.led.isEmpty {
-                        group(PersonRisk.ledHeading)
-                        ForEach(risk.led) { row($0.subject, $0.names, second: false) }
-                    }
-                }
-            } else {
-                row("Reading the record…", nil, second: true)
+            if !risk.sole.isEmpty {
+                GroupRow(text: PersonRisk.soleHeading)
+                ForEach(risk.sole, id: \.self) { row($0, others: "") }
             }
+            if !risk.led.isEmpty {
+                GroupRow(text: PersonRisk.ledHeading)
+                ForEach(risk.led) { row($0.subject, others: $0.names) }
+            }
+            if !risk.also.isEmpty {
+                GroupRow(text: PersonRisk.alsoHeading)
+                ForEach(risk.also) { row($0.subject, others: $0.names) }
+            }
+        } else {
+            EmptyRow(text: "Reading the record…")
         }
     }
 
-    // head is one column head label.
-    private func head(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(Palette.secondText.swiftUI)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    // group is a group label row inside the table.
-    private func group(_ text: String) -> some View {
-        head(text)
-            .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
-            .padding(.vertical, 6)
-            .overlay(alignment: .bottom) { Palette.rowRule.swiftUI.frame(height: 1) }
-            .padding(.bottom, 1)
-    }
-
-    // row is one ruled row: a subject on A and its others on B. "Nobody else" is second text.
-    private func row(_ a: String, _ b: String?, second: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(a)
-                .foregroundStyle(second ? Palette.secondText.swiftUI : Palette.text.swiftUI)
-                .frame(width: b == nil ? nil : trackA, alignment: .leading)
-                .frame(maxWidth: b == nil ? .infinity : nil, alignment: .leading)
-            if let b {
-                Text(b)
-                    .foregroundStyle(b == "Nobody else" ? Palette.secondText.swiftUI : Palette.text.swiftUI)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+    // row is one ruled row: the subject as a link on A, and on B everyone else on record for it,
+    // or "Nobody else" in second text when there is nobody.
+    private func row(_ subject: String, others: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: PageGrid.gap) {
+            TextLink(text: subject, help: "Open \(subject)") { openSubject(subject) }
+                .frame(width: grid.a, alignment: .leading)
+            Text(others.isEmpty ? "Nobody else" : others)
+                .foregroundStyle(others.isEmpty ? Palette.secondText.swiftUI : Palette.text.swiftUI)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(.system(size: 13))
         .frame(minHeight: 16)

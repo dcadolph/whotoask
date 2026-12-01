@@ -184,4 +184,20 @@ struct SampleTests {
         #expect(heard == 2)
         #expect(told.detail?.id == "erin.hale79@example.com")
     }
+
+    // Test 5: In the sample company People first opens on the second row by name, the first
+    // person on record for a subject, and 48 of the 220 are on record. Returning 0 always fails
+    // the first check.
+    @Test func peopleStart() async throws {
+        let dir = tempDir("whotoask-data")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let settings = try model(dir)
+        await settings.loadStatus()
+        await settings.loadSample()
+        await settings.loadPeople()
+        let people = settings.people.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        #expect(people.count == 220)
+        #expect(PeopleStart.row(people) == 1)
+        #expect(people.filter(\.isOnRecord).count == 48)
+    }
 }

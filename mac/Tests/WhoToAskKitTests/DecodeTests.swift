@@ -106,7 +106,61 @@ struct DecodeTests {
     @Test func personRiskEmpty() {
         let got = PersonRisk(DepartureAnswer(person: "a@example.com", name: "A", sole: nil, top: nil, alsoOnRecord: nil))
         #expect(got.isEmpty)
+        #expect(got.sole.isEmpty && got.led.isEmpty && got.also.isEmpty)
+        #expect(got.subjects.isEmpty)
+    }
+
+    // personReports decodes the team's id and the direct reports by name, and an empty list for
+    // a person with none.
+    @Test func personReports() throws {
+        let got: PersonDetail = try Core.decode(fixture("person"))
+        #expect(got.teamId == "payments")
+        #expect(got.reports?.map(\.name) == ["Kevin Novak"])
+        #expect(got.reports?.map(\.id) == ["kevin@example.com"])
+        #expect(got.reports?.first?.isDeactivated == false)
+        let gone: PersonDetail = try Core.decode(fixture("person_departed"))
+        #expect(gone.reports?.isEmpty == true)
+        #expect(gone.teamId == nil)
+    }
+
+    // departureAlso decodes the subjects a person is on record for without leading them, and
+    // PersonRisk groups them by name, counts them in isEmpty, and lists every subject once.
+    @Test func departureAlso() throws {
+        let answer: DepartureAnswer = try Core.decode(fixture("departure_also"))
+        #expect(answer.sole == nil && answer.top == nil)
+        #expect(answer.also?.map(\.subject) == ["audit-trail", "vault-rotation"])
+        let got = PersonRisk(answer)
         #expect(got.sole.isEmpty && got.led.isEmpty)
+        #expect(got.also.map(\.subject) == ["audit-trail", "vault-rotation"])
+        #expect(got.also.map(\.names) == ["Lena Gone (account closed), Rosa Lead", "abe Other, Rosa Lead"])
+        #expect(!got.isEmpty)
+        #expect(got.subjects == ["audit-trail", "vault-rotation"])
+        #expect(PersonRisk.alsoHeading == "On record, not the lead")
+
+        let lead = PersonRisk(try Core.decode(fixture("departure")))
+        #expect(lead.also.isEmpty)
+        #expect(lead.subjects == ["alpha-queue", "audit-trail", "vault-rotation", "zebra-ledger"])
+    }
+
+    // peopleOnRecord decodes the on-record mark, which reads false when the core leaves it out.
+    @Test func peopleOnRecord() throws {
+        let got: PeopleList = try Core.decode(fixture("people"))
+        #expect(got.people.allSatisfy { $0.isOnRecord })
+        let gone: PeopleList = try Core.decode(fixture("people_departed"))
+        #expect(gone.people.map(\.isOnRecord) == [true, true])
+        let bare = ListedPerson(id: "bo@x.com", name: "Bo", title: "", team: "", links: [])
+        #expect(!bare.isOnRecord)
+    }
+
+    // peopleStart opens on the first person on record, and on the first row when nobody is or
+    // the list is empty. Returning 0 always fails the first check.
+    @Test func peopleStart() {
+        let person = { (name: String, on: Bool) in
+            ListedPerson(id: "\(name)@x.com", name: name, title: "", team: "", links: [], onRecord: on ? true : nil)
+        }
+        #expect(PeopleStart.row([person("Ann", false), person("Bo", true), person("Cy", true)]) == 1)
+        #expect(PeopleStart.row([person("Ann", false), person("Bo", false)]) == 0)
+        #expect(PeopleStart.row([]) == 0)
     }
 
     // RoleCase is one role line built from a title, a team, and the deactivated mark.
