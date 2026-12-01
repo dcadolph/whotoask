@@ -6,6 +6,7 @@
         "slack://user?team=T0\u0026id=U1"
       ],
       "name": "Angela Malone",
+      "onRecord": true,
       "team": "Payments",
       "title": "Staff Engineer"
     },
@@ -15,6 +16,7 @@
         "slack://user?team=T0\u0026id=U2"
       ],
       "name": "Bob Smith",
+      "onRecord": true,
       "team": "Data Platform",
       "title": "Senior Engineer"
     },
@@ -24,6 +26,7 @@
         "slack://user?team=T0\u0026id=U3"
       ],
       "name": "Carol Lee",
+      "onRecord": true,
       "team": "Infrastructure",
       "title": "Site Reliability Engineer"
     }

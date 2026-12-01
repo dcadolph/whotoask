@@ -72,6 +72,81 @@ func AlsoOnRecordFor(ix *index.Index, id string, subjects []string) []SubjectCov
 	return out
 }
 
+// HeldSubject is one subject a person is on record for without leading it, with
+// everyone else the record shows on it. Nothing in it rests on the person, so it
+// names nobody the subject rests on.
+type HeldSubject struct {
+	// Subject is the subject, under the name the risk findings use.
+	Subject string `json:"subject"`
+	// AlsoOnRecord are the other people on record for the subject, sorted by
+	// name. Empty when the record shows nobody else on it at all.
+	AlsoOnRecord []CoverPerson `json:"alsoOnRecord"`
+}
+
+// HeldFor lists each subject the person with id is on record for and skip does
+// not name, in name order, with everyone else on record for it sorted by name.
+// skip holds the subjects already said elsewhere, such as the ones the person
+// is alone on or leads, so no subject is said twice.
+func HeldFor(ix *index.Index, id string, skip []string) []HeldSubject {
+	canon := ix.CanonicalID(model.ID(id))
+	name := personName(ix, canon)
+	out := []HeldSubject{}
+	for subject, onRecord := range subjectHolders(ix, topicGroups(ix)) {
+		if !onRecord[canon] || slices.Contains(skip, subject) {
+			continue
+		}
+		cover := coverOf(ix, onRecord, subject, name, string(canon))
+		out = append(out, HeldSubject{Subject: subject, AlsoOnRecord: cover.AlsoOnRecord})
+	}
+	slices.SortFunc(out, func(a, b HeldSubject) int {
+		return byLowerName(a.Subject, b.Subject)
+	})
+	return out
+}
+
+// OnRecordPeople returns everyone on record for at least one subject the
+// organization has. A team of record is not a person and is never in it.
+func OnRecordPeople(ix *index.Index) map[model.ID]bool {
+	out := make(map[model.ID]bool)
+	for _, onRecord := range subjectHolders(ix, topicGroups(ix)) {
+		maps.Copy(out, onRecord)
+	}
+	return out
+}
+
+// ReportsOf lists everyone whose manager on record is the person with id, by
+// name. A team of record reports to nobody and is left out, and so is the
+// person themself.
+func ReportsOf(ix *index.Index, id string) []CoverPerson {
+	canon := ix.CanonicalID(model.ID(id))
+	out := []CoverPerson{}
+	if canon == "" {
+		return out
+	}
+	for pid, p := range ix.Graph.People {
+		if pid.IsTeam() || pid == canon || p.ManagerID != canon {
+			continue
+		}
+		out = append(out, CoverPerson{ID: string(pid), Name: personName(ix, pid), Deactivated: p.Deactivated()})
+	}
+	slices.SortFunc(out, func(a, b CoverPerson) int {
+		if c := byLowerName(a.Name, b.Name); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+// byLowerName orders two names the way a list of names is shown: ignoring case,
+// then exactly.
+func byLowerName(a, b string) int {
+	if c := strings.Compare(strings.ToLower(a), strings.ToLower(b)); c != 0 {
+		return c
+	}
+	return strings.Compare(a, b)
+}
+
 // coverOf builds the cover for subject from the people on record for it,
 // leaving out the person it rests on and sorting the rest by name.
 func coverOf(

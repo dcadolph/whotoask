@@ -1,0 +1,36 @@
+{
+  "also": [
+    {
+      "alsoOnRecord": [
+        {
+          "deactivated": true,
+          "id": "lena@example.com",
+          "name": "Lena Gone"
+        },
+        {
+          "id": "rosa@example.com",
+          "name": "Rosa Lead"
+        }
+      ],
+      "subject": "audit-trail"
+    },
+    {
+      "alsoOnRecord": [
+        {
+          "id": "abe@example.com",
+          "name": "abe Other"
+        },
+        {
+          "id": "rosa@example.com",
+          "name": "Rosa Lead"
+        }
+      ],
+      "subject": "vault-rotation"
+    }
+  ],
+  "alsoOnRecord": [],
+  "name": "Mia Other",
+  "person": "mia@example.com",
+  "sole": null,
+  "top": null
+}

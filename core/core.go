@@ -376,6 +376,9 @@ type personRow struct {
 	Links []string `json:"links"`
 	// Deactivated marks a person whose every known account is deactivated.
 	Deactivated bool `json:"deactivated,omitempty"`
+	// OnRecord marks a person on record for at least one subject. It orders nothing and is
+	// left out when false.
+	OnRecord bool `json:"onRecord,omitempty"`
 }
 
 // People lists every person in the index sorted by name, with title, team name,
@@ -388,13 +391,18 @@ func (h *Handle) People(limit int) (out string, err error) {
 	if err != nil {
 		return "", err
 	}
-	g := l.eng.Index().Graph
+	ix := l.eng.Index()
+	g := ix.Graph
+	onRecord := resolve.OnRecordPeople(ix)
 	v := peopleView{People: make([]personRow, 0, len(g.People))}
 	for id, p := range g.People {
 		if id.IsTeam() {
 			continue
 		}
-		row := personRow{ID: string(p.ID), Name: p.Name, Title: p.Title, Links: []string{}, Deactivated: p.Deactivated()}
+		row := personRow{
+			ID: string(p.ID), Name: p.Name, Title: p.Title, Links: []string{}, Deactivated: p.Deactivated(),
+			OnRecord: onRecord[id],
+		}
 		if t, ok := g.Teams[p.TeamID]; ok {
 			row.Team = t.Name
 		}
@@ -414,7 +422,20 @@ func (h *Handle) People(limit int) (out string, err error) {
 	return toJSON(v)
 }
 
-// Person returns the full profile of the person with canonical id.
+// personView is the JSON shape Person returns: the profile the command line prints, with the
+// id of the person's team and the people who report to them.
+type personView struct {
+	// JSONProfile is the engine's profile, its fields at the top level.
+	resolve.JSONProfile
+	// TeamID is the id of the person's team of record, which Team takes, absent when none.
+	TeamID string `json:"teamId,omitempty"`
+	// Reports are everyone whose manager on record is the person, by name, with no team of
+	// record among them.
+	Reports []resolve.CoverPerson `json:"reports"`
+}
+
+// Person returns the full profile of the person with canonical id, with the id of their team
+// and the people who report to them by name.
 func (h *Handle) Person(id string) (out string, err error) {
 	defer rescue("person", &err)
 	l, err := h.built()
@@ -425,22 +446,32 @@ func (h *Handle) Person(id string) (out string, err error) {
 	if !ok {
 		return "", fmt.Errorf("core: unknown person: %s", id)
 	}
-	return toJSON(p)
+	ix := l.eng.Index()
+	v := personView{JSONProfile: p, Reports: resolve.ReportsOf(ix, p.ID)}
+	if gp := ix.Graph.People[model.ID(p.ID)]; gp != nil && ix.Graph.Teams[gp.TeamID] != nil {
+		v.TeamID = string(gp.TeamID)
+	}
+	return toJSON(v)
 }
 
 // departureView is the JSON shape Departure returns: what `whotoask risk PERSON --json`
-// prints, with the people also on record for each subject the person leads.
+// prints, with the people also on record for each subject the person leads, and the subjects
+// the person is on record for without leading them.
 type departureView struct {
 	// DepartureImpact is the command line's answer, its fields at the top level.
 	resolve.DepartureImpact
 	// AlsoOnRecord lists, for each subject under Top and in the same order, everyone else on
 	// record for it, sorted by name, with no score or order of preference.
 	AlsoOnRecord []resolve.SubjectCover `json:"alsoOnRecord"`
+	// Also lists every other subject the person is on record for, neither under Sole nor under
+	// Top, by name, each with everyone else on record for it.
+	Also []resolve.HeldSubject `json:"also"`
 }
 
 // Departure reports what the record shows resting on person, an id, email, or name, as
 // `whotoask risk PERSON` does: the subjects where they are the only active person on record,
-// and the subjects they lead where others are also on record, with who those others are. A
+// and the subjects they lead where others are also on record, with who those others are. It adds
+// every other subject they are on record for, each with everyone else on record for it. A
 // person matching several people is refused as the command line refuses it, and a team of
 // record is refused because it is not a person.
 func (h *Handle) Departure(person string) (out string, err error) {
@@ -472,6 +503,7 @@ func (h *Handle) Departure(person string) (out string, err error) {
 	return toJSON(departureView{
 		DepartureImpact: imp,
 		AlsoOnRecord:    resolve.AlsoOnRecordFor(ix, imp.Person, imp.Top),
+		Also:            resolve.HeldFor(ix, imp.Person, slices.Concat(imp.Sole, imp.Top)),
 	})
 }
 

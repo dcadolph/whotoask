@@ -19,7 +19,14 @@
     "name": "Oscar Scott"
   },
   "name": "Angela Malone",
+  "reports": [
+    {
+      "id": "kevin@example.com",
+      "name": "Kevin Novak"
+    }
+  ],
   "team": "Payments",
+  "teamId": "payments",
   "title": "Staff Engineer",
   "topics": [
     "billing",

@@ -151,3 +151,127 @@ func TestAlsoOnRecordFor(t *testing.T) {
 		})
 	}
 }
+
+// newHeldIndex builds a small index where Ada holds three subjects, Cy two, a closed account
+// one, and a team of record two, and where Ada manages Zed, cy, Bo, and the team.
+func newHeldIndex() *index.Index {
+	ix := index.New()
+	ix.Graph.Topics = map[model.ID]*model.Topic{
+		"ledger":  {ID: "ledger", Name: "ledger", Curated: true},
+		"billing": {ID: "billing", Name: "billing", Curated: true},
+		"audit":   {ID: "audit", Name: "audit", Curated: true},
+	}
+	ix.Graph.People = map[model.ID]*model.Person{
+		"ada@x.com": {
+			ID: "ada@x.com", Name: "Ada", ManagerID: "ada@x.com",
+			Topics: map[model.ID]float64{"ledger": 40, "billing": 9, "audit": 3},
+		},
+		"zed@x.com": {ID: "zed@x.com", Name: "Zed", ManagerID: "ada@x.com"},
+		"cy@x.com": {
+			ID: "cy@x.com", Name: "cy", ManagerID: "ada@x.com",
+			Topics: map[model.ID]float64{"ledger": 1, "billing": 8},
+		},
+		"bo@x.com": {
+			ID: "bo@x.com", Name: "Bo", Account: model.AccountDeactivated, ManagerID: "ada@x.com",
+			Topics: map[model.ID]float64{"billing": 1},
+		},
+		"codeowners:acme/ledger": {
+			ID: "codeowners:acme/ledger", Name: "@acme/ledger", ManagerID: "ada@x.com",
+			Topics: map[model.ID]float64{"ledger": 1, "audit": 1},
+		},
+	}
+	ix.Canonicalize()
+	return ix
+}
+
+// TestHeldFor checks the subjects a person is on record for: every one skip does not name, in
+// name order, each with everyone else on record by name, the person and any team left out.
+func TestHeldFor(t *testing.T) {
+	t.Parallel()
+	ix := newHeldIndex()
+	tests := []struct {
+		WantResult []HeldSubject
+		ID         string
+		Skip       []string
+	}{{ // Test 0: No skip lists every subject held, by name.
+		ID: "ada@x.com",
+		WantResult: []HeldSubject{
+			{Subject: "audit"},
+			{Subject: "billing", AlsoOnRecord: []CoverPerson{
+				{ID: "bo@x.com", Name: "Bo", Deactivated: true}, {ID: "cy@x.com", Name: "cy"},
+			}},
+			{Subject: "ledger", AlsoOnRecord: []CoverPerson{{ID: "cy@x.com", Name: "cy"}}},
+		},
+	}, { // Test 1: Skipped subjects are left out.
+		ID: "ada@x.com", Skip: []string{"ledger", "audit"},
+		WantResult: []HeldSubject{{Subject: "billing", AlsoOnRecord: []CoverPerson{
+			{ID: "bo@x.com", Name: "Bo", Deactivated: true}, {ID: "cy@x.com", Name: "cy"},
+		}}},
+	}, { // Test 2: Someone on record for nothing gets an empty list.
+		ID: "zed@x.com", WantResult: []HeldSubject{},
+	}, { // Test 3: A closed account still holds its subject.
+		ID: "bo@x.com",
+		WantResult: []HeldSubject{{Subject: "billing", AlsoOnRecord: []CoverPerson{
+			{ID: "ada@x.com", Name: "Ada"}, {ID: "cy@x.com", Name: "cy"},
+		}}},
+	}, { // Test 4: A team of record is not on record for anything.
+		ID: "codeowners:acme/ledger", WantResult: []HeldSubject{},
+	}, { // Test 5: Someone not in the index holds nothing.
+		ID: "nobody@x.com", WantResult: []HeldSubject{},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			got := HeldFor(ix, test.ID, test.Skip)
+			if got == nil {
+				t.Fatal("HeldFor returned nil, want an empty list")
+			}
+			if diff := cmp.Diff(test.WantResult, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestReportsOf checks the people who report to a person: by name, ignoring case, with the
+// person themself and any team of record left out, and an empty list for someone with none.
+func TestReportsOf(t *testing.T) {
+	t.Parallel()
+	ix := newHeldIndex()
+	tests := []struct {
+		WantResult []CoverPerson
+		ID         string
+	}{{ // Test 0: A manager gets everyone who reports to them, a closed account marked.
+		ID: "ada@x.com",
+		WantResult: []CoverPerson{
+			{ID: "bo@x.com", Name: "Bo", Deactivated: true}, {ID: "cy@x.com", Name: "cy"},
+			{ID: "zed@x.com", Name: "Zed"},
+		},
+	}, { // Test 1: Someone who manages nobody gets an empty list.
+		ID: "zed@x.com", WantResult: []CoverPerson{},
+	}, { // Test 2: No id gets an empty list.
+		ID: "", WantResult: []CoverPerson{},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			got := ReportsOf(ix, test.ID)
+			if got == nil {
+				t.Fatal("ReportsOf returned nil, want an empty list")
+			}
+			if diff := cmp.Diff(test.WantResult, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestOnRecordPeople checks that everyone on record for a subject is marked, a closed account
+// among them, and that a team of record and a person who holds nothing are not.
+func TestOnRecordPeople(t *testing.T) {
+	t.Parallel()
+	want := map[model.ID]bool{"ada@x.com": true, "cy@x.com": true, "bo@x.com": true}
+	if diff := cmp.Diff(want, OnRecordPeople(newHeldIndex())); diff != "" {
+		t.Errorf("mismatch (-want +got):\n%s", diff)
+	}
+}

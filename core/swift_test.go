@@ -148,6 +148,7 @@ func TestSwiftFixtures(t *testing.T) {
 		{"people_departed", func() (string, error) { return departed.People(0) }},
 		{"status_departed", func() (string, error) { return departed.Status(now.Unix()) }},
 		{"departure", func() (string, error) { return risky.Departure("rosa@example.com") }},
+		{"departure_also", func() (string, error) { return risky.Departure("mia@example.com") }},
 		{"self", func() (string, error) { return mine.ClaimSelf("rosa@example.com", now.Unix()) }},
 		{"self_none", func() (string, error) { return departed.MyRecord() }},
 		{"subjects", func() (string, error) { return h.Subjects() }},

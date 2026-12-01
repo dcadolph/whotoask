@@ -274,9 +274,21 @@ func TestHandleDeparture(t *testing.T) {
 		In: "nobody@nowhere.example", WantErr: "unknown person",
 	}, { // Test 5: No person.
 		In: " ", WantErr: "needs a person",
-	}, { // Test 6: Someone who leads nothing gets empty lists.
+	}, { // Test 6: Someone who leads nothing gets empty lists, and every subject they hold under also.
 		In: "mia@example.com", WantResult: departureView{
 			DepartureImpact: resolve.DepartureImpact{Person: "mia@example.com", Name: "Mia Other"},
+			Also: []resolve.HeldSubject{{
+				Subject: "audit-trail",
+				AlsoOnRecord: []resolve.CoverPerson{
+					{ID: "lena@example.com", Name: "Lena Gone", Deactivated: true},
+					{ID: "rosa@example.com", Name: "Rosa Lead"},
+				},
+			}, {
+				Subject: "vault-rotation",
+				AlsoOnRecord: []resolve.CoverPerson{
+					{ID: "abe@example.com", Name: "abe Other"}, {ID: "rosa@example.com", Name: "Rosa Lead"},
+				},
+			}},
 		},
 	}}
 	for testNum, test := range tests {
@@ -294,6 +306,9 @@ func TestHandleDeparture(t *testing.T) {
 			}
 			if strings.Contains(raw, "%") {
 				t.Errorf("answer holds a percent: %s", raw)
+			}
+			if !strings.Contains(raw, `"also":[`) {
+				t.Errorf("answer has no also list: %s", raw)
 			}
 			// Unknown fields fail the decode, so a share, weight, or level beside a name does too.
 			dec := json.NewDecoder(strings.NewReader(raw))
@@ -3041,5 +3056,202 @@ func TestHandleAreaChoices(t *testing.T) {
 		if len(got.Choices) < len(all) {
 			t.Errorf("%d choices for %d scored subjects", len(got.Choices), len(all))
 		}
+	}
+}
+
+// samplePeople returns a handle on the sample company the app bundles, the large simulated
+// company, and every person People lists for it.
+func samplePeople(t *testing.T) (*Handle, []personRow) {
+	t.Helper()
+	ix, err := simorg.BuildBigIndex(t.TempDir())
+	if err != nil {
+		t.Fatalf("simorg.BuildBigIndex: %v", err)
+	}
+	dir := t.TempDir()
+	if err := engine.NewStore(engine.Dir(dir), nil).SaveIndex(ix); err != nil {
+		t.Fatalf("SaveIndex: %v", err)
+	}
+	h, err := Open(dir, "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	raw, err := h.People(0)
+	if err != nil {
+		t.Fatalf("People: %v", err)
+	}
+	var v peopleView
+	decodeStrict(t, raw, &v)
+	return h, v.People
+}
+
+// subjectsOnRecord maps each person to the subjects whose Subject answer lists them, in name order.
+func subjectsOnRecord(t *testing.T, h *Handle) map[string][]string {
+	t.Helper()
+	out := make(map[string][]string)
+	for _, tr := range resolve.Risk(h.current().eng.Index(), 0) {
+		raw, err := h.Subject(tr.Topic)
+		if err != nil {
+			t.Fatalf("Subject %s: %v", tr.Topic, err)
+		}
+		var v subjectView
+		decodeStrict(t, raw, &v)
+		for _, p := range v.People {
+			out[p.ID] = append(out[p.ID], v.Subject)
+		}
+	}
+	for id := range out {
+		slices.Sort(out[id])
+	}
+	return out
+}
+
+// TestHandlePersonReports verifies Person carries the person's team id, which Team opens, and the
+// people who report to them by name with no team of record among them, as an empty list for
+// someone with no reports.
+func TestHandlePersonReports(t *testing.T) {
+	t.Parallel()
+	h, people := samplePeople(t)
+	g := h.current().eng.Index().Graph
+	tests := []struct {
+		In          string
+		WantReports bool
+	}{{ // Test 0: The first person by name manages a team and gets their reports.
+		In: "andy.bighetti11@example.com", WantReports: true,
+	}, { // Test 1: Someone who manages nobody gets an empty list.
+		In: "andy.malone75@example.com", WantReports: false,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			raw, err := h.Person(test.In)
+			if err != nil {
+				t.Fatalf("Person: %v", err)
+			}
+			if !strings.Contains(raw, `"reports":[`) {
+				t.Errorf("answer has no reports list: %s", raw)
+			}
+			var got personView
+			decodeStrict(t, raw, &got)
+			if diff := cmp.Diff(test.WantReports, len(got.Reports) > 0); diff != "" {
+				t.Errorf("has reports mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+	withReports, reports, onRecordWithReports := 0, 0, 0
+	for _, row := range people {
+		raw, err := h.Person(row.ID)
+		if err != nil {
+			t.Fatalf("Person %s: %v", row.ID, err)
+		}
+		var got personView
+		decodeStrict(t, raw, &got)
+		var want, names []string
+		for id, p := range g.People {
+			if !id.IsTeam() && string(p.ManagerID) == row.ID {
+				want = append(want, string(id))
+			}
+		}
+		var gotIDs []string
+		for _, r := range got.Reports {
+			gotIDs, names = append(gotIDs, r.ID), append(names, r.Name)
+			if model.ID(r.ID).IsTeam() {
+				t.Errorf("%s: team %s is among the reports", row.ID, r.ID)
+			}
+		}
+		if diff := cmp.Diff(want, gotIDs, cmpopts.EquateEmpty(),
+			cmpopts.SortSlices(func(a, b string) bool { return a < b })); diff != "" {
+			t.Errorf("%s: reports differ from the org chart (-want +got):\n%s", row.ID, diff)
+		}
+		if !byName(names) {
+			t.Errorf("%s: reports are not in name order: %v", row.ID, names)
+		}
+		if len(got.Reports) > 0 {
+			withReports++
+			reports += len(got.Reports)
+			if row.OnRecord {
+				onRecordWithReports++
+			}
+		}
+		if got.Team == "" {
+			if got.TeamID != "" {
+				t.Errorf("%s: team id %s with no team name", row.ID, got.TeamID)
+			}
+			continue
+		}
+		teamRaw, err := h.Team(got.TeamID)
+		if err != nil {
+			t.Fatalf("%s: Team %q: %v", row.ID, got.TeamID, err)
+		}
+		var team teamView
+		decodeStrict(t, teamRaw, &team)
+		if team.Name != got.Team {
+			t.Errorf("%s: team id opens %q, profile names %q", row.ID, team.Name, got.Team)
+		}
+	}
+	t.Logf("%d of %d sample people have %d reports between them", withReports, len(people), reports)
+	if onRecordWithReports > 0 {
+		t.Logf("%d of them are on record for a subject", onRecordWithReports)
+	}
+	if withReports == 0 {
+		t.Error("no sample person has reports")
+	}
+}
+
+// TestDepartureHoldsEverySubject verifies, for every person on the sample company, that the
+// subjects Departure names under Sole, Top, and also are exactly the subjects whose Subject
+// answer lists the person, each said once.
+func TestDepartureHoldsEverySubject(t *testing.T) {
+	t.Parallel()
+	h, people := samplePeople(t)
+	held := subjectsOnRecord(t, h)
+	for _, row := range people {
+		raw, err := h.Departure(row.ID)
+		if err != nil {
+			t.Fatalf("Departure %s: %v", row.ID, err)
+		}
+		var got departureView
+		decodeStrict(t, raw, &got)
+		said := slices.Concat(got.Sole, got.Top)
+		for _, s := range got.Also {
+			said = append(said, s.Subject)
+			if slices.ContainsFunc(s.AlsoOnRecord, func(p resolve.CoverPerson) bool { return p.ID == row.ID }) {
+				t.Errorf("%s: %s lists the person among the others", row.ID, s.Subject)
+			}
+		}
+		slices.Sort(said)
+		if dup := len(said) - len(slices.Compact(slices.Clone(said))); dup > 0 {
+			t.Errorf("%s: %d subjects said twice: %v", row.ID, dup, said)
+		}
+		if diff := cmp.Diff(held[row.ID], said, cmpopts.EquateEmpty()); diff != "" {
+			t.Errorf("%s: subjects differ from the subject answers (-want +got):\n%s", row.ID, diff)
+		}
+	}
+}
+
+// TestPeopleOnRecord verifies People marks exactly the people some subject answer lists, and
+// leaves the mark out for everyone else.
+func TestPeopleOnRecord(t *testing.T) {
+	t.Parallel()
+	h, people := samplePeople(t)
+	held := subjectsOnRecord(t, h)
+	marked := 0
+	for _, row := range people {
+		if row.OnRecord {
+			marked++
+		}
+		if diff := cmp.Diff(len(held[row.ID]) > 0, row.OnRecord); diff != "" {
+			t.Errorf("%s: on record mismatch (-want +got):\n%s", row.ID, diff)
+		}
+	}
+	t.Logf("%d of %d sample people are on record", marked, len(people))
+	if diff := cmp.Diff(48, marked); diff != "" {
+		t.Errorf("people on record mismatch (-want +got):\n%s", diff)
+	}
+	raw, err := h.People(0)
+	if err != nil {
+		t.Fatalf("People: %v", err)
+	}
+	if strings.Contains(raw, `"onRecord":false`) {
+		t.Error("People writes the mark for someone not on record")
 	}
 }

@@ -9,6 +9,7 @@
     "slack://user?team=T1\u0026id=U2"
   ],
   "name": "Lena Gone",
+  "reports": [],
   "title": "Engineer",
   "topics": [
     "ledgers"
