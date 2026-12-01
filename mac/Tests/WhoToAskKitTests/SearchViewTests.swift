@@ -40,7 +40,7 @@ struct SearchWindow {
         let model = SearchModel(core: core, delay: delay, opener: opened.open)
         let view = SearchView(model: model, request: WindowRequest(), speak: { spoken.names.append($0) })
             .environment(\._colorSchemeContrast, contrast)
-        let hosted = host(AnyView(view), size: NSSize(width: 360, height: 500))
+        let hosted = host(AnyView(view), size: NSSize(width: SearchView.width, height: 500))
         return SearchWindow(
             hosted: hosted, model: model, core: core, opened: opened, spoken: spoken, dir: dir
         )
@@ -55,13 +55,13 @@ struct SearchWindow {
 
     // rows returns each person row's frame, in view points from the top left, one per row of
     // people in order. AppKit backs each plain row button with a view of the row's exact size,
-    // so the rows are the views that span the content's full width. The search field shares its
-    // line with the menu button, so it is narrower and never counted. A person card has none.
+    // so the rows are the views 8 in from each side of the panel. The question in the band is
+    // narrower and never counted. A person card has none.
     func rows() -> [CGRect] {
         let view = hosted.view
-        let width = view.bounds.width - 24
+        let width = view.bounds.width - 16
         return view.subviews.map { place($0.frame) }
-            .filter { $0.minX == 12 && $0.width == width }
+            .filter { $0.minX == 8 && $0.width == width }
             .sorted { $0.minY < $1.minY }
     }
 
@@ -73,27 +73,38 @@ struct SearchWindow {
     }
 
     // lines returns the height, in view points from the top, of each person's name line, one per
-    // row of people in order. The name sits on the row's first line, under three points of
-    // padding.
+    // row of people in order. The name sits on the row's first line, under six points of padding.
     func lines() -> [CGFloat] {
-        rows().map { $0.minY + 11 }
+        rows().map { $0.minY + 14 }
     }
 
     // marked returns the rows, counted from zero, that carry the mark in the rendered window,
     // read on each row's name line far enough right that no name reaches it, where only the
-    // mark's fill is drawn.
+    // mark's fill is drawn, against the page color past the row's trailing edge.
     func marked() throws -> [Int] {
         let rep = try hosted.render()
-        return lines().enumerated().filter { ink(rep, x: 300, y: $0.element) > 0.03 }.map(\.offset)
+        return lines().enumerated().filter { shift(rep, x: 300, y: $0.element) > 0.03 }.map(\.offset)
     }
 
-    // edge returns the strongest ink just left of row's name line, where only the mark's outline
-    // is drawn, from zero for nothing to one for solid.
+    // edge returns the strongest change from the page color along row's leading edge on its name
+    // line, where only the mark's outline is drawn, from zero for none to one for the most.
     func edge(_ row: Int) throws -> CGFloat {
         let rep = try hosted.render()
         let found = lines()
         try #require(found.count > row, "lines \(found)")
-        return stride(from: 0, to: 11, by: 0.5).map { ink(rep, x: $0, y: found[row]) }.max() ?? 0
+        return stride(from: 8, to: 9.5, by: 0.5).map { shift(rep, x: $0, y: found[row]) }.max() ?? 0
+    }
+
+    // shift returns how far the color at x and y is from the page color on the same line, read
+    // 4 points inside the panel's trailing side, where no row draws.
+    func shift(_ rep: NSBitmapImageRep, x: CGFloat, y: CGFloat) -> CGFloat {
+        let scale = CGFloat(rep.pixelsWide) / rep.size.width
+        let ref = hosted.view.bounds.width - 4
+        guard let a = rep.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.deviceRGB),
+              let b = rep.colorAt(x: Int(ref * scale), y: Int(y * scale))?.usingColorSpace(.deviceRGB)
+        else { return 0 }
+        return max(abs(a.redComponent - b.redComponent), abs(a.greenComponent - b.greenComponent),
+                   abs(a.blueComponent - b.blueComponent))
     }
 
     // close takes the window down and removes the demo index.
@@ -211,10 +222,10 @@ extension ViewTests {
             search.hosted.expectUntouched()
         }
 
-        // Test 4: Under Increase Contrast the marked person carries an outline and the others do
-        // not, and at the standard setting no row does.
-        @Test func increasedContrastOutlinesTheMark() async throws {
-            let cases: [(ColorSchemeContrast, Bool)] = [(.increased, true), (.standard, false)]
+        // Test 4: The marked person carries the muted fill's 1-point edge and the others do not,
+        // at either contrast setting.
+        @Test func markCarriesAnEdge() async throws {
+            let cases: [(ColorSchemeContrast, Bool)] = [(.increased, true), (.standard, true)]
             for (contrast, outlined) in cases {
                 let search = try SearchWindow.open(contrast: contrast)
                 defer { search.close() }
@@ -263,6 +274,48 @@ extension ViewTests {
                 names[1], names[2], names[3], names[2], names[1], names[0],
             ])
             search.hosted.expectUntouched()
+        }
+
+        // Test 7: The panel is 400 wide, its band is the band color at the top, a tawny line
+        // closes the band, and the body under it is the page color.
+        @Test func bandOverPage() async throws {
+            let search = try SearchWindow.open()
+            defer { search.close() }
+            #expect(await search.ask("billing kafka", people: 4))
+            await search.hosted.steady()
+            #expect(search.hosted.view.fittingSize.width == SearchView.width)
+            let rep = try search.hosted.render()
+            #expect(Self.hex(rep, x: 390, y: 4) == Palette.owlBand.light)
+            #expect(Self.hex(rep, x: 390, y: 57) == Palette.tawny.light)
+            #expect(Self.hex(rep, x: 396, y: 70) == Palette.page.light)
+            search.hosted.expectUntouched()
+        }
+
+        // hex reads the color at x and y as 0xRRGGBB.
+        static func hex(_ rep: NSBitmapImageRep, x: CGFloat, y: CGFloat) -> UInt32? {
+            let scale = CGFloat(rep.pixelsWide) / rep.size.width
+            guard let c = rep.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB) else {
+                return nil
+            }
+            let byte = { (v: CGFloat) in UInt32((v * 255).rounded()) }
+            return byte(c.redComponent) << 16 | byte(c.greenComponent) << 8 | byte(c.blueComponent)
+        }
+
+        // Test 8: The failed source line names the sources and says answers may be out of date,
+        // in the singular for one source and the plural for two.
+        @Test func failedLineWords() throws {
+            let one = OwlFailedLine(line: try #require(FailedSourceLine(["slack"])))
+            #expect(one.line.lead + one.rest == "Slack failed its last run. Answers may be out of date.")
+            let two = OwlFailedLine(line: try #require(FailedSourceLine(["jira", "slack"])))
+            #expect(two.rest == " their last run. Answers may be out of date.")
+        }
+
+        // Test 9: Each keycap is read to VoiceOver by its keys' names.
+        @Test func keycapsSpoken() {
+            #expect(KeyHint.spoken("⌘↩") == "Command Return")
+            #expect(KeyHint.spoken("⌘O") == "Command O")
+            #expect(KeyHint.spoken("esc") == "Escape")
+            #expect(KeyHint.spoken("↩") == "Return")
         }
     }
 }

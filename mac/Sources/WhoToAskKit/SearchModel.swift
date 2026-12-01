@@ -33,8 +33,8 @@ public final class SearchModel: ObservableObject {
     @Published public var sample = false
     // empty says the open index holds no one yet, so the window can point to Settings.
     @Published public var empty = false
-    // refreshFailure says which sources failed their last refresh, nil when none did.
-    @Published public var refreshFailure: String?
+    // failedSources names the sources that failed their last refresh, empty when none did.
+    @Published public var failedSources: [String] = []
     // me says which record in the index is the user's own, nil until loadMe reads it or when it
     // could not be read.
     @Published public private(set) var me: MyRecord?

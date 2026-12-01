@@ -2,7 +2,10 @@ import AppKit
 import WhoToAskKit
 import SwiftUI
 
-// SearchView is the menu bar window: the search field, then the results or one person.
+// SearchView is the owl panel by section 10 of the window's design note: the brown band with the
+// owl and the question, a tawny line, the answer or one person on the page color, then the key
+// hints. It is 400 wide and as tall as its content, up to the screen's height less 16, past which
+// the body scrolls between the band and the foot.
 struct SearchView: View {
     // model answers the field and holds what the window shows.
     @ObservedObject var model: SearchModel
@@ -16,41 +19,42 @@ struct SearchView: View {
     @FocusState private var focused: Bool
     // height is the content's height, which the window is sized to.
     @State private var height: CGFloat = 0
+    // bodyHeight is the height the body's rows take at full length.
+    @State private var bodyHeight: CGFloat = 0
+    // chrome is the height of everything but the body: the band, the line, and the lines and
+    // foot under the body.
+    @State private var chrome: CGFloat = 0
     // openWindow opens the main window.
     @Environment(\.openWindow) private var openWindow
 
-    // body lays out the field above the results or the person.
+    // width is the panel's width.
+    static let width: CGFloat = 400
+    // screenGap is how far the panel stays inside the screen's visible height.
+    static let screenGap: CGFloat = 16
+
+    // body stacks the band, the tawny line, the body, and the foot.
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                field
-                OwlMenu(openWindow: showWindow)
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                OwlBand(model: model, focused: $focused, announce: announce, openWindow: showWindow)
+                Palette.tawny.swiftUI.frame(height: 2)
             }
-            if model.sample {
-                Text("Sample company").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            }
-            if let failure = model.refreshFailure {
-                Label(failure, systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            if let person = model.detail {
-                PersonCard(person: person, model: model, openInWindow: showWindow)
-            } else {
-                if model.empty, model.query.isEmpty {
-                    Text(SearchModel.noIndex).font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { top = $0 }
+            scrolled
+            VStack(spacing: 0) {
+                if let line = FailedSourceLine(model.failedSources) {
+                    OwlFailedLine(line: line)
                 }
-                ResultsView(model: model)
-                if !model.changes.isEmpty {
+                if model.detail == nil, !model.changes.isEmpty {
                     ChangesLine()
                 }
+                KeyHints(hints: KeyHints.owl(model))
             }
-            Divider()
-            KeyHints(hints: KeyHints.owl(model))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottom = $0 }
         }
-        .padding(12)
         .fixedSize(horizontal: false, vertical: true)
-        .frame(width: 360, alignment: .top)
+        .frame(width: Self.width, alignment: .top)
+        .background(Palette.page.swiftUI)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .background(WindowFitter(height: height))
         .onAppear {
@@ -63,32 +67,32 @@ struct SearchView: View {
         .onDisappear { model.closed() }
     }
 
-    // field is the question, with the keys that move the mark, act on it, and open the window.
-    private var field: some View {
-        TextField("Who to ask about…", text: $model.query)
-            .textFieldStyle(.roundedBorder)
-            .focused($focused)
-            .onSubmit { Task { await model.submit() } }
-            .onChange(of: model.query) { _, text in model.typed(text) }
-            .onKeyPress(.downArrow) {
-                announce(model.moveDown())
-                return .handled
-            }
-            .onKeyPress(.upArrow) {
-                announce(model.moveUp())
-                return .handled
-            }
-            .onKeyPress(.escape) { model.escape() ? .handled : .ignored }
-            .onKeyPress(keys: [.return]) { press in
-                guard press.modifiers.contains(.command) else { return .ignored }
-                Task { await model.showMarked() }
-                return .handled
-            }
-            .onKeyPress(keys: ["o"]) { press in
-                guard press.modifiers == .command else { return .ignored }
-                showWindow()
-                return .handled
-            }
+    // top is the band and line's height.
+    @State private var top: CGFloat = 0
+    // bottom is the height of the lines and the foot under the body.
+    @State private var bottom: CGFloat = 0
+
+    // room is the most height the body may take before it scrolls.
+    private var room: CGFloat {
+        let screen = NSScreen.main?.visibleFrame.height ?? 900
+        return max(120, screen - Self.screenGap - top - bottom)
+    }
+
+    // scrolled is the body as it is when it fits, and in a scroll view of the room left when it
+    // does not.
+    @ViewBuilder
+    private var scrolled: some View {
+        if bodyHeight > room {
+            ScrollView { measuredBody }.frame(height: room)
+        } else {
+            measuredBody
+        }
+    }
+
+    // measuredBody is the body, reporting its full height.
+    private var measuredBody: some View {
+        OwlBody(model: model, openInWindow: showWindow)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight = $0 }
     }
 
     // showWindow opens the main window on the person the card shows, or on Search with the
@@ -108,6 +112,189 @@ struct SearchView: View {
     }
 }
 
+// OwlBand is the band at the panel's top: the color owl, the question, the spinner's slot, and the
+// menu button, drawn in a dark scheme on the band color. It grows with the question to three
+// lines.
+struct OwlBand: View {
+    // model answers the field.
+    @ObservedObject var model: SearchModel
+    // focused keeps the cursor in the field.
+    var focused: FocusState<Bool>.Binding
+    // announce speaks a newly marked name.
+    let announce: (AskPerson?) -> Void
+    // openWindow opens the window on what the panel shows.
+    let openWindow: () -> Void
+
+    // lineHeight is one line of the question.
+    static let lineHeight: CGFloat = 20
+    // inset is the space above and below the question.
+    static let inset: CGFloat = 18
+
+    // body lays the parts out 16, 12, 8, 8, and 10 apart, leading to trailing, on the first line.
+    var body: some View {
+        let first = Self.inset + Self.lineHeight / 2
+        HStack(alignment: .top, spacing: 0) {
+            OwlArt()
+                .padding(.top, first - OwlArt.size.height / 2)
+                .padding(.leading, 16)
+            field
+                .frame(width: 280, alignment: .leading)
+                .padding(.vertical, Self.inset)
+                .padding(.leading, 12)
+            Group {
+                if model.asking { LateSpinner() }
+            }
+            .frame(width: 16, height: 16)
+            .padding(.top, first - 8)
+            .padding(.leading, 8)
+            OwlMenu(openWindow: openWindow)
+                .foregroundStyle(Palette.bandText.swiftUI)
+                .padding(.top, first - 14)
+                .padding(.leading, 8)
+            Spacer(minLength: 10)
+        }
+        .environment(\.colorScheme, .dark)
+        .frame(maxWidth: .infinity, minHeight: Self.inset * 2 + Self.lineHeight, alignment: .topLeading)
+        .background(Palette.owlBand.swiftUI)
+    }
+
+    // field is the question, with the keys that move the mark, act on it, and open the window.
+    private var field: some View {
+        TextField(
+            "Question",
+            text: $model.query,
+            prompt: Text("Who to ask about…").foregroundStyle(Palette.bandPlaceholder.swiftUI),
+            axis: .vertical
+        )
+        .textFieldStyle(.plain)
+        .font(.system(size: 17))
+        .foregroundStyle(Palette.bandText.swiftUI)
+        .tint(Palette.tawny.swiftUI)
+        .lineLimit(1...3)
+        .focused(focused)
+        .onSubmit { Task { await model.submit() } }
+        .onChange(of: model.query) { _, text in model.typed(text) }
+        .onKeyPress(.downArrow) {
+            announce(model.moveDown())
+            return .handled
+        }
+        .onKeyPress(.upArrow) {
+            announce(model.moveUp())
+            return .handled
+        }
+        .onKeyPress(.escape) { model.escape() ? .handled : .ignored }
+        .onKeyPress(keys: [.return]) { press in
+            guard press.modifiers.contains(.command) else { return .ignored }
+            Task { await model.showMarked() }
+            return .handled
+        }
+        .onKeyPress(keys: ["o"]) { press in
+            guard press.modifiers == .command else { return .ignored }
+            openWindow()
+            return .handled
+        }
+    }
+}
+
+// OwlArt is the site's color owl, rendered from site/logo.svg into the bundle at build time. A
+// build with no bundled image keeps its space empty. VoiceOver skips it.
+struct OwlArt: View {
+    // size is the owl's size in points.
+    static let size = CGSize(width: 22, height: 29)
+    // image is the bundled owl, nil outside a built app.
+    static let image = Bundle.main.image(forResource: "Owl")
+
+    // body draws the owl at its size.
+    var body: some View {
+        Group {
+            if let image = Self.image {
+                Image(nsImage: image).resizable().interpolation(.high)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .accessibilityHidden(true)
+    }
+}
+
+// OwlBody is what the panel shows under the band: a person's card, the empty index's welcome, or
+// the answer, with a line for each state in between.
+struct OwlBody: View {
+    // model holds what the panel shows.
+    @ObservedObject var model: SearchModel
+    // openInWindow opens the window on what the panel shows.
+    let openInWindow: () -> Void
+
+    // body picks the state and pads it 8 from every side.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let person = model.detail {
+                PersonCard(person: person, model: model, openInWindow: openInWindow)
+                    .padding(.horizontal, 8)
+            } else if model.empty {
+                EmptyIndex(openInWindow: openInWindow)
+            } else {
+                if model.sample {
+                    PanelLabel(text: "Sample company")
+                }
+                ResultsView(model: model)
+            }
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 8)
+        .frame(width: SearchView.width, alignment: .leading)
+    }
+}
+
+// PanelLabel is a label row in the panel: 11 semibold second text, 8 above and 3 under, 16 from the
+// panel's side.
+struct PanelLabel: View {
+    // text is the label's words.
+    let text: String
+
+    // body sets the label in its row.
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Palette.secondText.swiftUI)
+            .frame(height: 13, alignment: .leading)
+            .padding(.top, 8)
+            .padding(.bottom, 3)
+            .padding(.horizontal, 8)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// EmptyIndex is the panel over an index that holds no one, by section 10.8.
+struct EmptyIndex: View {
+    // openInWindow opens the window, where a folder, a token, or the sample is picked.
+    let openInWindow: () -> Void
+
+    // body stacks the title, the sentence, and the button 16 from the panel's side.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("I know nothing yet.")
+                .font(.system(size: 22, weight: .bold, design: .serif))
+                .foregroundStyle(Palette.text.swiftUI)
+                .frame(minHeight: 26, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+            Text("Open the window to pick a folder, add a token, or load the sample company.")
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.secondText.swiftUI)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+            Button("Open Window", action: openInWindow)
+                .buttonStyle(MainFaceButton())
+                .padding(.top, 16)
+        }
+        .padding(.top, 20)
+        .padding(.bottom, 20)
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 // WindowFitter sizes the window it sits in to height whenever height changes.
 struct WindowFitter: NSViewRepresentable {
     // height is the content height the window should have.
@@ -123,31 +310,44 @@ struct WindowFitter: NSViewRepresentable {
     }
 }
 
-// ResultsView lists the people and channels the last question suggests.
+// ResultsView lists the people and channels the last question suggests, by section 10.3, or
+// says why there is nothing.
 struct ResultsView: View {
     // model holds the answer and shows a person on click.
     @ObservedObject var model: SearchModel
 
-    // body lists people first, then channels, or says why there is nothing.
+    // body lists people first, closed accounts after a rule, then channels and teams.
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
             if let message = model.message {
-                Text(message).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(message)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.text.swiftUI)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 8)
+            } else if model.query.isEmpty, model.people.isEmpty {
+                Text("Type a question or a name.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.secondText.swiftUI)
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 8)
             }
             ForEach(Array(model.people.enumerated()), id: \.element.id) { index, person in
+                if person.isDeactivated, index == model.people.firstIndex(where: \.isDeactivated), index > 0 {
+                    Palette.rowRule.swiftUI.frame(height: 1)
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 8)
+                }
                 Button { Task { await model.select(person.id) } } label: {
                     PersonRow(person: person)
                 }
                 .buttonStyle(.plain)
-                // The marked row gets a quiet background drawn past its edges, so marking it
-                // changes nothing about its size.
-                .background {
-                    MarkBackground(marked: model.selected == index).padding(.horizontal, -4)
-                }
+                .background { MarkBackground(marked: model.selected == index) }
                 .accessibilityAddTraits(model.selected == index ? .isSelected : [])
             }
             if !model.closest.isEmpty {
-                Text("Closest by name").font(.caption).foregroundStyle(.secondary)
+                PanelLabel(text: "Closest by name")
                 ForEach(model.closest) { hit in
                     Button { Task { await model.select(hit.id) } } label: {
                         ClosestRow(hit: hit)
@@ -156,13 +356,13 @@ struct ResultsView: View {
                 }
             }
             if !model.channels.isEmpty {
-                Text("Ask in").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+                PanelLabel(text: "Ask in")
                 ForEach(model.channels, id: \.name) { channel in
                     ChannelRow(channel: channel, model: model)
                 }
             }
             if !model.teams.isEmpty {
-                Text("Teams of record").font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+                PanelLabel(text: "Teams of record")
                 ForEach(model.teams) { team in
                     TeamRow(team: team)
                 }
@@ -171,24 +371,19 @@ struct ResultsView: View {
     }
 }
 
-// MarkBackground is the shape behind a result row, filled when the row is marked. With Increase
-// Contrast on, the fill is stronger and outlined, since a faint fill alone is hard to see.
+// MarkBackground is the shape behind a result row: the muted fill with a 1-point control edge at
+// radius 6 when the row is marked, nothing otherwise. It is never rust.
 struct MarkBackground: View {
-    // marked reports whether the row is the one Enter acts on.
+    // marked reports whether the row is the one Return acts on.
     let marked: Bool
-    // contrast is the system contrast setting.
-    @Environment(\.colorSchemeContrast) private var contrast
 
-    // body fills the row's shape when marked and draws nothing otherwise.
+    // body fills and outlines the row's shape when marked.
     var body: some View {
-        let increased = contrast == .increased
-        RoundedRectangle(cornerRadius: 5)
-            .fill(marked ? Color.primary.opacity(increased ? 0.2 : 0.08) : .clear)
-            .overlay {
-                if marked, increased {
-                    RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.6))
-                }
-            }
+        if marked {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Palette.mutedFill.swiftUI)
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Palette.controlEdge.swiftUI, lineWidth: 1))
+        }
     }
 }
 
@@ -200,83 +395,79 @@ struct TeamRow: View {
 
     // body shows the handle, with the org chart team beside it when one matches.
     var body: some View {
-        HStack {
-            Text(team.name).font(.callout)
+        HStack(spacing: 6) {
+            Text(team.name).font(.system(size: 13)).foregroundStyle(Palette.text.swiftUI)
             if let label = team.team?.nonEmpty {
-                Text(label).font(.caption).foregroundStyle(.secondary)
+                Text(label).font(.system(size: 12)).foregroundStyle(Palette.secondText.swiftUI)
             }
         }
-        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .padding(.horizontal, 8)
     }
 }
 
-// PersonRow is one suggested person: name, role, and why they matched. It shows no strength:
-// the list is already best match first, and the reasons say why.
+// PersonRow is one suggested person: the name, the role, "Account closed" on its own line for a
+// closed account, and every reason. It shows no strength: the list is already best match first,
+// and the reasons say why.
 struct PersonRow: View {
     // person is the suggestion shown.
     let person: AskPerson
 
-    // body shows the name and role on one line and the reasons below.
+    // body stacks the name, role, and reasons 8 inside the row's edges.
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack {
-                Text(person.name).font(.body.weight(.medium))
-                Spacer()
+        VStack(alignment: .leading, spacing: 0) {
+            Text(person.name)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Palette.text.swiftUI)
+                .frame(minHeight: 16, alignment: .leading)
+            if !person.groupedRole.isEmpty {
+                Text(person.groupedRole)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.secondText.swiftUI)
+                    .frame(minHeight: 15, alignment: .leading)
             }
-            if !person.role.isEmpty {
-                RoleText(line: person.role, deactivated: person.isDeactivated).font(.caption)
+            if person.isDeactivated {
+                Text(Role.mark)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.text.swiftUI)
+                    .frame(minHeight: 15, alignment: .leading)
             }
-            if let reasons = person.reasons?.joined(separator: ", ").nonEmpty {
-                Text(reasons).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+            if let reasons = person.reasons, !reasons.isEmpty {
+                ReasonsFlow(reasons: reasons, size: 12)
+                    .padding(.top, 2)
             }
         }
-        .padding(.vertical, 3)
-        .contentShape(Rectangle())
-    }
-}
-
-// ClosestRow is one person the name search found when the answer named no one: name and role,
-// led by "Account closed" for a person who can no longer be reached.
-struct ClosestRow: View {
-    // hit is the person found.
-    let hit: SearchResult
-
-    // body shows the name with the role line under it.
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(hit.name).font(.body.weight(.medium))
-            if !hit.role.isEmpty {
-                RoleText(line: hit.role, deactivated: hit.isDeactivated).font(.caption)
-            }
-        }
-        .padding(.vertical, 3)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
 }
 
-// RoleText is the line under a person's name in second text, led by "Account closed" in
-// semibold text color for a person who can no longer be reached. The name keeps full strength,
-// with no strikethrough, fade, or orange.
-struct RoleText: View {
-    // line is the person's role line, led by the mark when deactivated.
-    let line: String
-    // deactivated reports whether the person can no longer be reached.
-    let deactivated: Bool
+// ClosestRow is one person the name search found when the answer named no one: name over role,
+// the role led by "Account closed" for a person who can no longer be reached.
+struct ClosestRow: View {
+    // hit is the person found.
+    let hit: SearchResult
 
-    // body draws the mark in semibold text color and the rest of the line in second text.
+    // body shows the name with the role line under it in a 43-point row.
     var body: some View {
-        let parts = Role.split(line, deactivated: deactivated)
-        let rest = Text(parts.rest).foregroundStyle(.secondary)
-        if let mark = parts.mark {
-            Text("\(Text(mark).fontWeight(.semibold).foregroundStyle(.primary))\(rest)")
-        } else {
-            rest
+        VStack(alignment: .leading, spacing: 0) {
+            Text(hit.name)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Palette.text.swiftUI)
+            if !hit.role.isEmpty {
+                Text(ClosedMark.words(hit.role, closed: hit.isDeactivated, size: 12))
+            }
         }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: 43, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
-// ChannelRow is one suggested channel, which opens when it has a link.
+// ChannelRow is one suggested channel: the "#name" link when it has one, and the app it opens in
+// at the trailing edge.
 struct ChannelRow: View {
     // channel is the suggestion shown.
     let channel: AskChannel
@@ -285,11 +476,25 @@ struct ChannelRow: View {
 
     // body shows the channel name, as a link when it has one.
     var body: some View {
-        if let url = channel.url, SearchModel.openable(url) != nil {
-            Button("#\(channel.name)") { model.openLink(url) }.buttonStyle(.link)
-        } else {
-            Text("#\(channel.name)")
+        HStack(spacing: 8) {
+            if let url = channel.url, SearchModel.openable(url) != nil {
+                Button("#\(channel.name)") { model.openLink(url) }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.link.swiftUI)
+                    .pointerStyle(.link)
+                    .accessibilityLabel("Open in \(ChatApp.name(for: url)), \(channel.name)")
+                Spacer(minLength: 8)
+                Text("Opens in \(ChatApp.name(for: url))")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.secondText.swiftUI)
+                    .accessibilityHidden(true)
+            } else {
+                Text("#\(channel.name)").font(.system(size: 13)).foregroundStyle(Palette.text.swiftUI)
+            }
         }
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .padding(.horizontal, 8)
     }
 }
 

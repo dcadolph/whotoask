@@ -336,8 +336,8 @@ public final class SettingsModel: ObservableObject {
     public var onSample: ((Bool) -> Void)?
     // onEmpty hears whether the open index holds no one after each status read.
     public var onEmpty: ((Bool) -> Void)?
-    // onRefreshFailure hears refreshFailure after each status read.
-    public var onRefreshFailure: ((String?) -> Void)?
+    // onFailedSources hears failedSources after each status read.
+    public var onFailedSources: (([String]) -> Void)?
     // onIndexChanged hears that a run finished without failing, such as an index, a refresh, or a
     // sample load, so the search answers its question again from what the index now holds.
     public var onIndexChanged: (@MainActor () async -> Void)?
@@ -810,7 +810,7 @@ public final class SettingsModel: ObservableObject {
         guard let core else {
             status = nil
             onEmpty?(false)
-            onRefreshFailure?(nil)
+            onFailedSources?([])
             return
         }
         statusAt = now
@@ -822,7 +822,7 @@ public final class SettingsModel: ObservableObject {
         }
         onSample?(status?.sample == true)
         onEmpty?(status?.people == 0)
-        onRefreshFailure?(refreshFailure)
+        onFailedSources?(failedSources)
     }
 
     // refreshFailure says which sources failed their last try, nil when none did. It reads the

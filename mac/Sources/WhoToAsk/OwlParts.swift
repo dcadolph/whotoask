@@ -88,8 +88,7 @@ struct PersonCard: View {
                     .padding(.top, 8)
             }
         }
-        .padding(.vertical, 16)
-        .padding(.horizontal, 4)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -151,6 +150,13 @@ struct KeyHint: Identifiable {
 
     // id is the word, which no two hints share.
     var id: String { word }
+
+    // spoken is a keycap's glyphs as VoiceOver reads them, as in "Command Return".
+    static func spoken(_ key: String) -> String {
+        let names: [Character: String] = ["⌘": "Command", "↩": "Return", "⇥": "Tab", "⇧": "Shift", "⌥": "Option"]
+        if key == "esc" { return "Escape" }
+        return key.map { names[$0] ?? String($0).uppercased() }.joined(separator: " ")
+    }
 }
 
 // KeyHints is the owl's foot: a row of keycaps, each with the word for what it does.
@@ -158,7 +164,7 @@ struct KeyHints: View {
     // hints are the keys shown, leading to trailing.
     let hints: [KeyHint]
 
-    // body lays the hints 12 apart.
+    // body lays the hints 12 apart, 16 from each side, under a row rule.
     var body: some View {
         HStack(spacing: 12) {
             ForEach(hints) { hint in
@@ -173,10 +179,14 @@ struct KeyHints: View {
                     Text(hint.word).font(.system(size: 11)).foregroundStyle(Palette.secondText.swiftUI)
                 }
                 .help(hint.help ?? "")
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(KeyHint.spoken(hint.key)), \(hint.word.lowercased())")
             }
         }
-        .frame(height: 34)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, minHeight: 33, alignment: .leading)
+        .overlay(alignment: .top) { Palette.rowRule.swiftUI.frame(height: 1).offset(y: -1) }
+        .padding(.top, 1)
     }
 
     // owl picks the hints for what the owl shows. Return messages a person with a Slack link and
@@ -212,7 +222,8 @@ struct ChangesLine: View {
             Text("The index changed since you last looked.")
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.secondText.swiftUI)
-                .frame(height: 27, alignment: .center)
+                .frame(maxWidth: .infinity, minHeight: 27, alignment: .leading)
+                .padding(.horizontal, 16)
         }
     }
 }
@@ -241,5 +252,39 @@ struct OwlMenu: View {
         .frame(width: 28, height: 28)
         .help("Open the window, Settings, or quit")
         .accessibilityLabel("More")
+    }
+}
+
+// OwlFailedLine is the panel's line for sources that failed their last run, by section 10.7: the
+// symbol and the sources with "failed" in crimson, then that answers may be out of date. It sits
+// over the foot under a row rule, one element to VoiceOver.
+struct OwlFailedLine: View {
+    // line names the failed sources.
+    let line: FailedSourceLine
+
+    // rest is the words after the crimson lead.
+    var rest: String {
+        let run = line.rest.hasPrefix("its ") ? "its last run." : "their last run."
+        return " \(run) Answers may be out of date."
+    }
+
+    // body draws the symbol and the sentence, wrapping, 16 from each side.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Palette.rowRule.swiftUI.frame(height: 1)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.failure.swiftUI)
+                Text("\(Text(line.lead).fontWeight(.semibold).foregroundStyle(Palette.failure.swiftUI))\(Text(rest).foregroundStyle(Palette.text.swiftUI))")
+                    .font(.system(size: 12))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 6)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 27, alignment: .leading)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line.lead + rest)
     }
 }

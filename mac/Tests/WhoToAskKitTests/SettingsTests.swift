@@ -873,8 +873,8 @@ struct SettingsTests {
         let places = MemoryPlaces()
         let model = SettingsModel(dir: dir, open: { try Core.open(dir: dir, key: "", secrets: KeychainSecrets()) },
                                   secrets: MemorySecrets(), places: places, defaults: defaults)
-        var heard: [String?] = []
-        model.onRefreshFailure = { heard.append($0) }
+        var heard: [[String]] = []
+        model.onFailedSources = { heard.append($0) }
 
         await model.pick(first, as: .git)
         #expect(model.refreshFailure == nil)
@@ -882,13 +882,13 @@ struct SettingsTests {
         #expect(await model.refreshIfStale(now: Date().addingTimeInterval(3600)))
         let failure = "Last refresh failed for Git. Open Settings to see why."
         #expect(model.refreshFailure == failure)
-        #expect(heard.last == failure)
+        #expect(heard.last == ["git"])
         #expect(!(model.refreshFailure ?? "").contains(first.path))
 
         await model.pick(second, as: .git)
         #expect(model.status?.scopes.map(\.scope) == ["repo:\(second.path)"])
         #expect(model.refreshFailure == nil)
-        #expect(heard.last == .some(nil))
+        #expect(heard.last == [])
         await model.refresh()
         #expect(model.lines == [try #require(model.lastRun).line, refreshedOneRepo(model)])
     }

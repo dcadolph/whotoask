@@ -216,7 +216,7 @@ extension ViewTests {
             defer { try? FileManager.default.removeItem(at: dir) }
             let core = try Core.open(dir: dir, key: "", secrets: CoreMemorySecrets(MemorySecrets()))
             let model = SearchModel(core: core, delay: .milliseconds(1), opener: Opened().open)
-            let hosted = host(SearchView(model: model, request: WindowRequest()), size: NSSize(width: 360, height: 500))
+            let hosted = host(SearchView(model: model, request: WindowRequest()), size: NSSize(width: SearchView.width, height: 500))
             defer { hosted.window.close() }
             await hosted.steady()
             let empty = hosted.view.fittingSize.height

@@ -301,13 +301,15 @@ struct SearchPage: View {
 struct ReasonsFlow: View {
     // reasons are the reasons in order.
     let reasons: [String]
+    // size is the reasons' type size.
+    var size: CGFloat = 13
 
     // body lays out one text per unit and reads them to VoiceOver as one element.
     var body: some View {
         FlowLayout(spacing: 4, lineSpacing: 0) {
             ForEach(reasons.indices, id: \.self) { i in
                 Text(i < reasons.count - 1 ? "\(reasons[i]) ·" : reasons[i])
-                    .font(.system(size: 13))
+                    .font(.system(size: size))
                     .foregroundStyle(Palette.text.swiftUI)
                     .fixedSize(horizontal: false, vertical: true)
             }

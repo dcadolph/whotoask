@@ -60,6 +60,7 @@ app: build $(ICNS)
 	cp Sources/WhoToAsk/Info.plist $(APP)/Contents/Info.plist
 	plutil -replace CFBundleShortVersionString -string "$(VERSION)" $(APP)/Contents/Info.plist
 	cp $(ICNS) $(APP)/Contents/Resources/AppIcon.icns
+	sips -s format png --resampleHeight 116 ../site/logo.svg --out $(APP)/Contents/Resources/Owl.png >/dev/null
 	rm -rf $(SAMPLE)
 	cd .. && go run . demo --big --save-index mac/$(SAMPLE)
 	mkdir -p $(APP)/Contents/Resources/SampleCompany
@@ -101,6 +102,8 @@ appstore:
 
 # The app icon is the site's favicon tile inset to the macOS icon grid, rendered at build time so
 # no binary art is committed.
+# The owl panel's color owl is site/logo.svg rendered the same way by app, at four times its 22 by
+# 29 point size.
 $(ICNS): ../site/favicon.svg
 	rm -rf $(ICONSET)
 	mkdir -p $(ICONSET)
