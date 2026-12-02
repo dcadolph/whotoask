@@ -8,6 +8,8 @@ import SwiftUI
 struct WhoToAskApp: App {
     // app holds the search and the settings over one open index.
     @StateObject private var app = AppModel()
+    // delegate hears whotoask:// links.
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     // body declares the menu bar item, the main window, and the settings window.
     var body: some Scene {
@@ -18,7 +20,7 @@ struct WhoToAskApp: App {
                 await app.settings.refreshIfStale()
             }
         } label: {
-            OwlLabel()
+            OwlLabel(request: app.request)
         }
         .menuBarExtraStyle(.window)
         Window("WhoToAsk", id: MainWindowID.main) {
@@ -28,7 +30,10 @@ struct WhoToAskApp: App {
         .defaultSize(width: 1100, height: 720)
         .windowResizability(.contentMinSize)
         .defaultLaunchBehavior(.suppressed)
-        .commands { GoCommands() }
+        .commands {
+            GoCommands()
+            CopyLinkCommands()
+        }
         Settings {
             SettingsView(model: app.settings)
         }
@@ -42,19 +47,37 @@ enum MainWindowID {
 }
 
 // OwlLabel is the owl in the menu bar. It is drawn at launch, so it is where the app opens the
-// main window when a person, not the login items, started it.
+// main window when a person, not the login items, started it, and where a whotoask:// link opens
+// the window on its page.
 struct OwlLabel: View {
+    // request hands the main window the page a link opens.
+    let request: WindowRequest
+    // inbox holds a link that arrived.
+    @ObservedObject private var inbox = LinkInbox.shared
     // openWindow opens the main window.
     @Environment(\.openWindow) private var openWindow
 
-    // body draws the owl and opens the main window once.
+    // body draws the owl, opens the main window once, and opens it on each link that arrives.
     var body: some View {
         Image(nsImage: MenuBarOwl.image)
             .task {
                 let login = LaunchKind.atLogin
                 Probe.note("launch", login ? "at login, window stays shut" : "by a person, opening the window")
                 if !login { openWindow(id: MainWindowID.main) }
+                take()
             }
+            .onChange(of: inbox.pending) { _, link in if link != nil { take() } }
+    }
+
+    // take opens the window on the pending link's page and empties the inbox. The only path a
+    // link takes is inbox, target, window, so it never reaches a write.
+    private func take() {
+        guard let link = inbox.pending else { return }
+        Probe.note("link", "\(link)")
+        request.pending = WindowRequest.Ask(target: LinkRoute.target(link))
+        inbox.pending = nil
+        openWindow(id: MainWindowID.main)
+        DockPresence.windowOpened()
     }
 }
 

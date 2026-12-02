@@ -110,11 +110,34 @@ struct WindowKeys {
     let open: (SidebarItem) -> Void
     // filter puts the caret in the list pane's filter, nil when the page has no list pane.
     let filter: (() -> Void)?
+    // link is the link to the page shown, nil on a page no link may name.
+    var link: WhoToAskLink? = nil
 }
 
 extension FocusedValues {
     // windowKeys is the main window's keys, nil when another window is in front.
     @Entry var windowKeys: WindowKeys?
+}
+
+// CopyLinkCommands is Copy Link to This Page in the Edit menu, after the pasteboard group. It has
+// no key and is enabled only on a page a link may name, so a link never carries a person, a team,
+// or an asked question.
+struct CopyLinkCommands: Commands {
+    // keys holds the link to the page the main window shows.
+    @FocusedValue(\.windowKeys) private var keys
+
+    // name is the item's name.
+    static let name = "Copy Link to This Page"
+
+    // body adds the item.
+    var body: some Commands {
+        CommandGroup(after: .pasteboard) {
+            Button(Self.name) {
+                if let link = keys?.link { WindowToolbar.copy(link.url.absoluteString) }
+            }
+            .disabled(keys?.link == nil)
+        }
+    }
 }
 
 // GoCommands is the Go menu: one item per built section with its key, then the filter key. Each
@@ -280,7 +303,10 @@ struct MainWindowView: View {
                 if item == .search { askField += 1 }
                 if item != open { go(Place(section: item, item: nil)) }
             },
-            filter: [.search, .home, .myRecord, .areas, .history].contains(open) ? nil : { filterField += 1 }
+            filter: [.search, .home, .myRecord, .areas, .history].contains(open) ? nil : { filterField += 1 },
+            link: Self.link(open, subject: shownTarget?.kind == .subject ? shownTarget?.key : nil,
+                            channel: shownTarget?.kind == .channel ? shownTarget?.key : nil,
+                            page: wantedPage == nil && saved.page?.id == shownPage ? shownPage : nil)
         ))
         .containerBackground(Palette.behindSidebar.swiftUI, for: .window)
         .frame(minWidth: 920, minHeight: 666)
@@ -483,6 +509,7 @@ struct MainWindowView: View {
     @ViewBuilder private func pageMenu(_ i: Int) -> some View {
         if pages.indices.contains(i) {
             let ref = pages[i]
+            Button("Copy Link") { WindowToolbar.copy(WhoToAskLink.page(ref.id).url.absoluteString) }
             Button("Edit Page…") { sheet = editSheet(ref.id) }
             Button("Delete Page…") { deleting = ref }
         }
@@ -751,6 +778,8 @@ struct MainWindowView: View {
                     ask(name)
                 }
             }
+        case .page(let id):
+            go(Place(section: .pages, item: id))
         case .channel(let idOrName):
             Task {
                 if let channel = try? await settings.core?.channel(idOrName) {
@@ -761,6 +790,20 @@ struct MainWindowView: View {
             }
         case nil:
             break
+        }
+    }
+
+    // link is the link Copy Link copies for section: Home and History, a page when one shows, a
+    // subject, or a channel. Every other section has none, so no link names a person, a team, an
+    // area, or an asked question.
+    static func link(_ section: SidebarItem, subject: String?, channel: String?, page: String?) -> WhoToAskLink? {
+        switch section {
+        case .home: .home
+        case .history: .history
+        case .pages: page.map(WhoToAskLink.page)
+        case .subjects: subject.map(WhoToAskLink.subject)
+        case .channels: channel.map(WhoToAskLink.channel)
+        default: nil
         }
     }
 

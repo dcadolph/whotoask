@@ -38,6 +38,7 @@ value LSApplicationCategoryType | grep -q '^public\.app-category\.' || fail "no 
 value NSHumanReadableCopyright | grep -q '^Copyright' || fail "no NSHumanReadableCopyright"
 [ "$(value NSAccentColorName)" = AccentColor ] || fail "NSAccentColorName is not AccentColor"
 [ -f "$app/Contents/Resources/Assets.car" ] || fail "no Assets.car holding the accent color"
+[ "$(value CFBundleURLTypes.0.CFBundleURLSchemes.0)" = whotoask ] || fail "the whotoask link scheme is not declared"
 codesign --verify --strict "$app" 2>/dev/null || fail "$app does not verify as signed"
 
 # A shipped binary must not name the machine it was built on: home folder paths leak through Go

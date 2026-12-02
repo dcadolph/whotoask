@@ -17,6 +17,8 @@ final class WindowRequest: ObservableObject {
         case subject(String)
         // channel is Channels on the channel with the id or name.
         case channel(String)
+        // page is Pages on the page with the id, or the missing page when this Mac holds none.
+        case page(String)
     }
 
     // Ask is one request, told apart from an equal one before it so asking twice still lands.
