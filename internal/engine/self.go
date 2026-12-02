@@ -191,6 +191,28 @@ func (s *Store) LoadSelf() (*SelfRecord, error) {
 	return readSelf(s.dir.Self(), s.codec)
 }
 
+// OwnRecord returns the person in ix tied to the user: the one a GitHub, Jira, or Confluence
+// sign-in names, or the one picked by hand when none does. It is the one identity recall and
+// near answer for, on every surface. With no record tied it returns an error matching
+// ErrNoIdentity that says how one gets tied, and when sign-ins name different people the
+// error names the sources.
+func (s *Store) OwnRecord(ix *index.Index) (model.ID, error) {
+	r, err := s.LoadSelf()
+	if err != nil {
+		return "", err
+	}
+	tie := r.Tie(ix)
+	switch {
+	case len(tie.Conflict) > 0:
+		return "", fmt.Errorf("%w: your sign-ins to %s name different people: "+
+			"index each of them with your own sign-in", ErrNoIdentity, strings.Join(tie.Conflict, " and "))
+	case tie.Person == "":
+		return "", fmt.Errorf("%w: index GitHub, Jira, or Confluence with your own sign-in, "+
+			"or pick yours once with whotoask me pick or under My record in the Mac app", ErrNoIdentity)
+	}
+	return tie.Person, nil
+}
+
 // SaveSelf writes the record of who the user is under the store's codec.
 func (s *Store) SaveSelf(r *SelfRecord) error {
 	return writeSelf(s.dir.Self(), r, s.codec)

@@ -283,16 +283,28 @@ gates the server, not one person's history.
 List the people who work nearest your own record, nearest first, by shared team
 and channel membership and shared topics. Your own record is the one under My
 record: the person your GitHub, Jira, or Confluence sign-in names when you
-index, or the one you picked in the Mac app. Co-membership is normalized by
-group size, so a small tight team counts for far more than a broad channel.
-Groups that span most of the org are ignored as administrative, and permission
-tiers of one group (store-admin, store-write) fold together. A deactivated
-person is marked and listed after everyone who can still be reached, as `ask`
-lists them.
+index, or the one you picked with `whotoask me pick` or in the Mac app.
+Co-membership is normalized by group size, so a small tight team counts for far
+more than a broad channel. Groups that span most of the org are ignored as
+administrative, and permission tiers of one group (store-admin, store-write)
+fold together. A deactivated person is marked and listed after everyone who can
+still be reached, as `ask` lists them.
 
 `near` takes no name and never maps the people around someone else. Given one,
 it refuses. With no record tied to you it says how one gets tied, and when two
 sign-ins name different people it names the sources.
+
+## whotoask me
+
+    whotoask me
+    whotoask me pick PERSON
+
+Show which record in the index is yours and how that is known: the person your
+GitHub, Jira, or Confluence sign-in names when you index, or the one you picked
+by hand. Recall and near answer only for it. When no sign-in names you, `me pick`
+picks your record by email or id. A pick is made once per data directory, only
+while no sign-in names anyone, never on the sample company, and only `whotoask
+wipe` takes it back.
 
 ## whotoask search
 

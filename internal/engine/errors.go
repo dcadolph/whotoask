@@ -48,6 +48,10 @@ var ErrSelfTied = errors.New("a sign-in already says which record is yours")
 // reset of the data directory takes the first one back.
 var ErrSelfPicked = errors.New("your record was already picked: reset to pick again")
 
+// ErrNoIdentity indicates no record in the index is tied to the user, so a call that answers
+// only for the user's own record has no one to answer for.
+var ErrNoIdentity = errors.New("no record is tied to you")
+
 // ErrNamesPerson indicates a pin, saved ask, or page item that names a person.
 var ErrNamesPerson = errors.New("pins, saved asks, and pages hold subjects and channels, never a person")
 

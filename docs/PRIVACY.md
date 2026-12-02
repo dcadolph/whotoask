@@ -38,8 +38,9 @@ guarantees in one place.
   never asked who you are. PagerDuty is not asked either, because its current-user
   call works only with a user-level key, and setup asks for an account-level one. A
   token whose holder is not in the index ties nothing, and two tokens naming two
-  different people tie nothing and say so. When no token names you, the app lets
-  you pick your record by hand once, and only a reset changes the pick. The file
+  different people tie nothing and say so. When no token names you, the app or
+  `whotoask me pick` lets you pick your record by hand once, and only a reset
+  changes the pick. The file
   holds the person each source named and when, and nothing else. It is a view of
   your own machine and gives nobody else a view of anything.
 - The subjects you mark out of date in the app live at `~/.whotoask/stale.json`,

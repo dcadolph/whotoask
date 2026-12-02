@@ -1,0 +1,87 @@
+package cmd
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+
+	"github.com/dcadolph/whotoask/internal/engine"
+	"github.com/dcadolph/whotoask/internal/model"
+)
+
+// canonicalIn returns the canonical id the index saved in dir holds for id.
+func canonicalIn(t *testing.T, dir, id string) string {
+	t.Helper()
+	ix, err := engine.NewStore(engine.Dir(dir), nil).LoadIndex()
+	if err != nil {
+		t.Fatalf("load index: %v", err)
+	}
+	return string(ix.Canonical(model.ID(id)))
+}
+
+// TestMeShowsAndPicksYourOwnRecord verifies me shows the record tied to the user and how,
+// says how to tie one when none is, and that a pick is taken once and only while no sign-in
+// names anyone.
+func TestMeShowsAndPicksYourOwnRecord(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	picked := func(t *testing.T) string {
+		t.Helper()
+		return tiedDemo(t, &engine.SelfRecord{Picked: &engine.SelfEntry{Person: demoPerson, At: at}})
+	}
+	signedIn := func(t *testing.T) string {
+		t.Helper()
+		return tiedDemo(t, &engine.SelfRecord{Sources: map[string]engine.SelfEntry{
+			"github": {Person: demoPerson, At: at},
+		}})
+	}
+	tests := []struct {
+		Dir        func(t *testing.T) string
+		Args       []string
+		Want       error
+		WantPerson string
+		WantVia    []string
+	}{{ // Test 0: Nothing tied says how.
+		Dir: savedDemo, Args: []string{"me"}, Want: ErrNoIdentity,
+	}, { // Test 1: A sign-in shows as its source.
+		Dir: signedIn, Args: []string{"me", "--json"}, WantPerson: demoPerson, WantVia: []string{"github"},
+	}, { // Test 2: A first pick ties the record.
+		Dir: savedDemo, Args: []string{"me", "pick", demoPerson, "--json"},
+		WantPerson: demoPerson, WantVia: []string{engine.SelfPicked},
+	}, { // Test 3: A second pick is refused.
+		Dir: picked, Args: []string{"me", "pick", "bob@example.com"}, Want: engine.ErrSelfPicked,
+	}, { // Test 4: A pick under a sign-in is refused.
+		Dir: signedIn, Args: []string{"me", "pick", "bob@example.com"}, Want: engine.ErrSelfTied,
+	}, { // Test 5: A pick of nobody is refused.
+		Dir: savedDemo, Args: []string{"me", "pick", "nobody@nowhere.test"}, Want: ErrBadArgs,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			dir := test.Dir(t)
+			out, _, err := runCmd(t, append(test.Args, "--data-dir", dir)...)
+			if !errors.Is(err, test.Want) {
+				t.Fatalf("err = %v, want %v", err, test.Want)
+			}
+			if test.Want != nil {
+				return
+			}
+			var got meView
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatalf("decode: %v\n%s", err, out)
+			}
+			want := meView{Person: canonicalIn(t, dir, test.WantPerson), Name: got.Name, Via: test.WantVia}
+			if diff := cmp.Diff(want, got, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("me mismatch (-want +got):\n%s", diff)
+			}
+			if got.Name == "" {
+				t.Errorf("me named no one: %s", out)
+			}
+		})
+	}
+}

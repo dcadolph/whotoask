@@ -152,6 +152,53 @@ func TestClaimSelf(t *testing.T) {
 	}
 }
 
+// TestOwnRecord verifies the one identity recall and near answer for: a sign-in or a pick
+// ties it, and with nothing tied, or sign-ins in conflict, the error says how to tie one.
+func TestOwnRecord(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Rec         *SelfRecord
+		WantPerson  model.ID
+		Want        error
+		WantErrText string
+	}{{ // Test 0: A sign-in ties the record.
+		Rec:        &SelfRecord{Sources: map[string]SelfEntry{"github": {Person: "jane@x.com", At: selfAt}}},
+		WantPerson: newSelfIndex().Canonical("jane@x.com"),
+	}, { // Test 1: A pick ties it when no sign-in names anyone.
+		Rec:        &SelfRecord{Picked: &SelfEntry{Person: "ann@x.com", At: selfAt}},
+		WantPerson: newSelfIndex().Canonical("ann@x.com"),
+	}, { // Test 2: Nothing tied says how to tie one.
+		Rec: &SelfRecord{}, Want: ErrNoIdentity, WantErrText: "index GitHub, Jira, or Confluence",
+	}, { // Test 3: Sign-ins naming two people tie nothing.
+		Rec: &SelfRecord{Sources: map[string]SelfEntry{
+			"github": {Person: "jane@x.com", At: selfAt}, "jira": {Person: "ann@x.com", At: selfAt},
+		}},
+		Want: ErrNoIdentity, WantErrText: "your sign-ins to github and jira name different people",
+	}, { // Test 4: A sign-in naming someone no longer indexed ties nothing.
+		Rec:  &SelfRecord{Sources: map[string]SelfEntry{"github": {Person: "gone@x.com", At: selfAt}}},
+		Want: ErrNoIdentity,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			st := NewStore(Dir(t.TempDir()), nil)
+			if err := st.SaveSelf(test.Rec); err != nil {
+				t.Fatalf("SaveSelf: %v", err)
+			}
+			got, err := st.OwnRecord(newSelfIndex())
+			if !errors.Is(err, test.Want) {
+				t.Fatalf("OwnRecord error = %v, want %v", err, test.Want)
+			}
+			if err != nil && !strings.Contains(err.Error(), test.WantErrText) {
+				t.Errorf("OwnRecord error = %q, want it to say %q", err, test.WantErrText)
+			}
+			if diff := cmp.Diff(test.WantPerson, got); diff != "" {
+				t.Errorf("person mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // TestSelfFile verifies the record round-trips plain and sealed, holds nobody in
 // the clear when sealed, refuses a sealed file without the key, re-seals on a key
 // change, and is among the files a wipe takes.

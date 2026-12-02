@@ -152,7 +152,7 @@ built-in sample company first, run whotoask demo.`,
 	pf.BoolVar(&opts.humanOut, "human", false, "Force human-readable output, even when piped.")
 
 	root.AddCommand(
-		newIndexCmd(opts), newConnectCmd(opts), newAskCmd(opts), newRecallCmd(opts), newNearCmd(opts),
+		newIndexCmd(opts), newConnectCmd(opts), newAskCmd(opts), newRecallCmd(opts), newNearCmd(opts), newMeCmd(opts),
 		newDirectoryCmd(opts), newIdentityCmd(opts), newSearchCmd(opts), newRiskCmd(opts), newOwnershipCmd(opts), newAssessCmd(opts), newRelatedCmd(opts), newAttestCmd(opts), newVerifyCmd(opts), newStatusCmd(opts), newDoctorCmd(opts), newServeCmd(opts), newBotCmd(opts), newEvalCmd(opts),
 		newFeedbackCmd(opts), newFactCmd(opts), newForgetCmd(opts), newDemoCmd(opts), newMCPCmd(opts), newVaultCmd(opts),
 		newRefreshCmd(opts), newScheduleCmd(opts),

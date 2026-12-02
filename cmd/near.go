@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -23,11 +22,11 @@ func newNearCmd(opts *options) *cobra.Command {
 		Long: `List the people nearest your own record, nearest first, by shared team and
 channel membership and shared topics. Your own record is the one under My
 record: the person your GitHub, Jira, or Confluence sign-in names when you
-index, or the one you picked in the Mac app. Co-membership is normalized by
-group size, so a tight team counts for far more than a broad channel, org-wide
-groups are ignored, and permission tiers of one group (store-admin,
-store-write) are folded together. A deactivated person is marked and listed
-after everyone who can still be reached, as ask lists them.
+index, or the one you picked with whotoask me pick or in the Mac app.
+Co-membership is normalized by group size, so a tight team counts for far more
+than a broad channel, org-wide groups are ignored, and permission tiers of one
+group (store-admin, store-write) are folded together. A deactivated person is
+marked and listed after everyone who can still be reached, as ask lists them.
 
   whotoask near
   whotoask near --limit 5`,
@@ -44,22 +43,11 @@ after everyone who can still be reached, as ask lists them.
 			if err != nil {
 				return err
 			}
-			rec, err := st.LoadSelf()
+			id, err := st.OwnRecord(ix)
 			if err != nil {
 				return err
 			}
-			tie := rec.Tie(ix)
-			p := ix.Graph.People[tie.Person]
-			switch {
-			case len(tie.Conflict) > 0:
-				return fmt.Errorf("%w: your sign-ins to %s name different people, so no record is "+
-					"tied to you. Pick yours under My record in the Mac app",
-					ErrNoIdentity, strings.Join(tie.Conflict, " and "))
-			case p == nil:
-				return fmt.Errorf("%w: no record is tied to you yet. Index GitHub, Jira, or "+
-					"Confluence with your own sign-in, or pick yours under My record in the Mac app",
-					ErrNoIdentity)
-			}
+			p := ix.Graph.People[id]
 			nearList := ix.Near(p.ID, limit)
 			view := map[string]any{
 				"person": map[string]string{"id": string(p.ID), "name": p.Name, "email": p.Email},

@@ -22,9 +22,9 @@ var ErrServe = errors.New("cannot serve")
 // ErrNoIndex indicates the index could not be loaded.
 var ErrNoIndex = errors.New("no index")
 
-// ErrNoIdentity indicates whotoask could not tell who is asking, which personal
-// recall needs before it can scope an answer.
-var ErrNoIdentity = errors.New("unknown identity")
+// ErrNoIdentity indicates no record is tied to the user, which recall and near need before
+// they can answer. It is the engine's error, so every surface refuses the same way.
+var ErrNoIdentity = engine.ErrNoIdentity
 
 // ErrSeal indicates a sealed finding did not check out.
 var ErrSeal = errors.New("the seal did not verify")

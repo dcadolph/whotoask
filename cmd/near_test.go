@@ -78,10 +78,13 @@ func TestNearReadsOnlyYourOwnRecord(t *testing.T) {
 		Dir: tied, Args: []string{"near", demoPerson}, Want: ErrBadArgs, WantErrText: "takes no name",
 	}, { // Test 4: No tie says how one gets tied.
 		Dir: untied, Args: []string{"near"}, Want: ErrNoIdentity,
-		WantErrText: "no record is tied to you yet. Index GitHub, Jira, or Confluence",
+		WantErrText: "no record is tied to you: index GitHub, Jira, or Confluence",
 	}, { // Test 5: Sign-ins naming two people tie nothing and say which.
 		Dir: split, Args: []string{"near"}, Want: ErrNoIdentity,
 		WantErrText: "your sign-ins to github and jira name different people",
+	}, { // Test 6: The conflict no longer points at a pick.
+		Dir: split, Args: []string{"near"}, Want: ErrNoIdentity,
+		WantErrText: "index each of them with your own sign-in",
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
