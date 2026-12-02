@@ -116,14 +116,32 @@ struct GroupRow: View {
 
 // EmptyRow is the one row of second text a table with nothing in it shows.
 struct EmptyRow: View {
-    // text says what is missing.
-    let text: String
+    // words say what is missing, with any link inside them.
+    let words: AttributedString
+    // open opens where a link in words goes.
+    var open: () -> Void = {}
 
-    // body sets the text in a ruled row.
+    // init sets plain text with no link.
+    init(text: String) {
+        words = AttributedString(text)
+    }
+
+    // init sets words whose link runs open.
+    init(words: AttributedString, open: @escaping () -> Void) {
+        self.words = words
+        self.open = open
+    }
+
+    // body sets the words in a ruled row.
     var body: some View {
-        Text(text)
+        Text(words)
             .font(.system(size: 13))
             .foregroundStyle(Palette.secondText.swiftUI)
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(\.openURL, OpenURLAction { _ in
+                open()
+                return .handled
+            })
             .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
             .padding(.vertical, 6)
             .overlay(alignment: .bottom) { Palette.rowRule.swiftUI.frame(height: 1) }

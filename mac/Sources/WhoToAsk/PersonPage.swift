@@ -175,15 +175,22 @@ struct PersonPage: View {
         }
     }
 
+    // settingsLink is the words of the empty row's link to Settings.
+    static let settingsLink = "check the sources in Settings"
+
     // nothingNames is the one row for a person on record for nothing: the likely reason, which
-    // for someone with reports is that they manage, and where to look if it seems wrong.
-    static func nothingNames(_ name: String, manages: Bool) -> String {
+    // for someone with reports is that they manage, and a link to Settings if it seems wrong.
+    static func nothingNames(_ name: String, manages: Bool) -> AttributedString {
         let first = name.split(separator: " ").first.map(String.init) ?? name
         let why = manages
             ? "Managers often show up this way, because their team's work carries their reports' names."
             : "New hires often show up this way until their work lands."
-        return "No connected source names \(first) as working on anything. \(why) "
-            + "If that looks wrong, check the sources in Settings."
+        var link = AttributedString(settingsLink)
+        link.foregroundColor = Palette.link.swiftUI
+        link.underlineStyle = .single
+        link.link = FailedSourceNote.target
+        let lead = "No connected source names \(first) as working on anything. \(why) If that looks wrong, "
+        return AttributedString(lead) + link + AttributedString(".")
     }
 
     // subjects is the three groups of the subjects table, each left out when it holds nothing,
@@ -191,7 +198,7 @@ struct PersonPage: View {
     @ViewBuilder private var subjects: some View {
         if let risk {
             if risk.isEmpty {
-                EmptyRow(text: Self.nothingNames(person.name, manages: !reports.isEmpty))
+                EmptyRow(words: Self.nothingNames(person.name, manages: !reports.isEmpty), open: openSettings)
             }
             if !risk.sole.isEmpty {
                 GroupRow(text: PersonRisk.soleHeading)
