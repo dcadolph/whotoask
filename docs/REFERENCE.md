@@ -423,10 +423,15 @@ the five largest holders with a `share` each.
 printing. The file needs no network, no server, and no whotoask to open, so it can
 be forwarded to somebody who has neither. It leads with the headline counts,
 lists every scored subject in a sortable and filterable table with a CSV export,
-reads the same finding back per person as what would leave with them, and states
-which sources it saw so a reader can judge how much of the company it covered.
-The headline counts are taken over every scored subject, so capping the table
-with `--limit` never shrinks them.
+and states which sources it saw so a reader can judge how much of the company it
+covered. It reads by subject only. People are listed by name under each subject,
+with the lead on record marked and no share beside anyone, and the people a
+source of record names with no work on record behind the naming are listed
+apart. A directory names the one person it rests on, and its people only when
+they are everyone who worked there. Joined work names no lead, and no section
+gathers subjects under a person. The CSV export and the filter leave out every
+column of names. The headline counts are taken over every scored subject, so
+capping the table with `--limit` never shrinks them.
 
 `--area` shows coverage for one area of the work instead. Name the area as
 subjects or folders, repeating the flag to widen it. A folder matches the subject

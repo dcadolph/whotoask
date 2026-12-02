@@ -4,11 +4,13 @@
 package report
 
 import (
+	"cmp"
 	"embed"
 	"fmt"
 	"html/template"
 	"io"
-	"sort"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/dcadolph/whotoask/internal/resolve"
@@ -35,8 +37,6 @@ type Brief struct {
 	// Totals counts every scored subject, not only the listed ones, so the
 	// headline figures do not shrink when the table is capped.
 	Totals Counts
-	// Exposed are the people the risks trace back to, most exposed first.
-	Exposed []Exposure
 	// Spans are the connections between subjects that only one person has ever
 	// made. Both subjects have their own experts; the link between them does
 	// not, and counting experts per subject cannot see it.
@@ -65,18 +65,6 @@ type Brief struct {
 	// Ramp is what moving into an unfamiliar area has cost in this history. It
 	// renders only when Measured reports enough arrivals to say anything.
 	Ramp resolve.Ramp
-}
-
-// Exposure is one person and the knowledge that would leave with them.
-type Exposure struct {
-	// Name is the person's display name.
-	Name string
-	// ID is the person's canonical identifier.
-	ID string
-	// Sole are the topics no one else active is on record for.
-	Sole []string
-	// Leading are the topics they lead while others still contribute.
-	Leading []string
 }
 
 // ListedSystems cuts the places down to the n a brief lists and brings each
@@ -130,61 +118,13 @@ func CheckNotes(checks []resolve.CheckCommand) []string {
 	return out
 }
 
-// Exposures turns per-topic risk into per-person risk, which is the form the
-// question actually gets asked in: not "which topics are concentrated" but
-// "who can we not afford to lose". A topic nobody else active is on record for
-// is theirs alone, and a topic they merely lead still has cover behind them.
-func Exposures(risks []resolve.TopicRisk) []Exposure {
-	byID := make(map[string]*Exposure)
-	at := func(e resolve.RiskExpert) *Exposure {
-		if ex := byID[e.ID]; ex != nil {
-			return ex
-		}
-		ex := &Exposure{Name: e.Name, ID: e.ID}
-		byID[e.ID] = ex
-		return ex
-	}
-	for _, r := range risks {
-		// Alone on record is read the same way the departure view reads it, so
-		// the brief and a departure check cannot disagree about a person.
-		if h, ok := r.SoleHolder(); ok {
-			ex := at(h)
-			ex.Sole = append(ex.Sole, r.Topic)
-			continue
-		}
-		// The lead is who the subject rests on; the share ranking is who has
-		// touched it. Attributing exposure by share handed half a real
-		// project's subjects to its five widest-ranging committers. A subject
-		// with no lead has nobody leading it to attribute.
-		if r.Lead == "" {
-			continue
-		}
-		top := resolve.RiskExpert{ID: r.LeadID, Name: r.Lead}
-		for _, e := range r.Experts {
-			if e.ID == r.LeadID {
-				top = e
-				break
-			}
-		}
-		if r.Level != "ok" {
-			ex := at(top)
-			ex.Leading = append(ex.Leading, r.Topic)
-		}
-	}
-	out := make([]Exposure, 0, len(byID))
-	for _, ex := range byID {
-		sort.Strings(ex.Sole)
-		sort.Strings(ex.Leading)
-		out = append(out, *ex)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if len(out[i].Sole) != len(out[j].Sole) {
-			return len(out[i].Sole) > len(out[j].Sole)
-		}
-		if len(out[i].Leading) != len(out[j].Leading) {
-			return len(out[i].Leading) > len(out[j].Leading)
-		}
-		return out[i].Name < out[j].Name
+// HoldersByName returns the people a system's work rests on in name order, then id order, so a
+// view that lists them shows no ranking.
+func HoldersByName(holders []resolve.PlaceHolder) []resolve.PlaceHolder {
+	out := slices.Clone(holders)
+	slices.SortStableFunc(out, func(a, b resolve.PlaceHolder) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)),
+			strings.Compare(a.ID, b.ID))
 	})
 	return out
 }
@@ -198,8 +138,6 @@ type Counts struct {
 	// SinglePoint is how many topics have one active person on record and
 	// nobody else.
 	SinglePoint int
-	// Exposed is how many people solely hold at least one topic.
-	Exposed int
 	// MovedOn is how many subjects rest on somebody who has stopped working on
 	// them. It is the sharpest count in the report: the expert it would send
 	// you to has already gone.
@@ -209,7 +147,7 @@ type Counts struct {
 // Count tallies the headline figures over every scored subject. It is taken
 // before any cap on the table, so capping what is listed never quietly shrinks
 // the numbers the report leads with.
-func Count(risks []resolve.TopicRisk, exposed []Exposure) Counts {
+func Count(risks []resolve.TopicRisk) Counts {
 	var c Counts
 	for _, r := range risks {
 		switch r.Level {
@@ -223,11 +161,6 @@ func Count(risks []resolve.TopicRisk, exposed []Exposure) Counts {
 		}
 		if r.LeadQuiet() {
 			c.MovedOn++
-		}
-	}
-	for _, ex := range exposed {
-		if len(ex.Sole) > 0 {
-			c.Exposed++
 		}
 	}
 	return c
@@ -254,8 +187,10 @@ var funcs = template.FuncMap{
 		}
 		return many
 	},
-	"sub":   func(a, b int) int { return a - b },
-	"notes": CheckNotes,
+	"sub":     func(a, b int) int { return a - b },
+	"add":     func(a, b int) int { return a + b },
+	"notes":   CheckNotes,
+	"holders": HoldersByName,
 }
 
 // WriteRisk renders the brief as one self-contained HTML file. Nothing is

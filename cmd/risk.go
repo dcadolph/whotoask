@@ -172,7 +172,6 @@ func riskHTML(
 ) ([]byte, error) {
 	// Score everything, then cap only what is listed. A brief that quietly
 	// counted just the rows it printed would understate the finding it is for.
-	exposed := report.Exposures(all)
 	listed := all
 	if limit > 0 && len(listed) > limit {
 		listed = listed[:limit]
@@ -186,8 +185,7 @@ func riskHTML(
 		Risks:     listed,
 		Regions:   resolve.Cap(regions, regionsShown),
 		Spans:     resolve.Cap(spans, spansShown),
-		Totals:    report.Count(all, exposed),
-		Exposed:   exposed,
+		Totals:    report.Count(all),
 		Merged:    found.Merged,
 		Split:     found.Split,
 		Aliases:   found.Aliases,

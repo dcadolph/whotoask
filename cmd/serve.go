@@ -285,7 +285,6 @@ func webExposureFn(ix *index.Index, places []resolve.Place) web.ExposureFunc {
 func webBriefFn(ix *index.Index, opts *options) web.BriefFunc {
 	return func() report.Brief {
 		all := resolve.Risk(ix, 0)
-		exposed := report.Exposures(all)
 		return report.Brief{
 			Generated: opts.now(),
 			People:    model.PeopleCount(ix.Graph.People),
@@ -294,8 +293,7 @@ func webBriefFn(ix *index.Index, opts *options) web.BriefFunc {
 			Risks:     all,
 			Regions:   resolve.Regions(ix, regionsShown),
 			Spans:     resolve.SoleSpans(ix, spansShown),
-			Totals:    report.Count(all, exposed),
-			Exposed:   exposed,
+			Totals:    report.Count(all),
 		}
 	}
 }

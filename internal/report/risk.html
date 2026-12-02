@@ -130,6 +130,7 @@ details h4 { margin: 12px 0 4px; font-size: 14px; letter-spacing: .05em; text-tr
 details p { margin: 0; font-size: 15px; }
 .count { color: var(--muted); font-weight: 400; font-size: 15px; }
 .empty { color: var(--muted); font-size: 15px; margin: 0; }
+.joined { margin: 0 0 10px; font-size: 15px; }
 footer { color: var(--muted); font-size: 14px; padding: 0 32px 40px; max-width: 1400px; margin: 0 auto; }
 @media print {
 	nav, .toolbar, .card, .copy { display: none !important; }
@@ -151,7 +152,6 @@ footer { color: var(--muted); font-size: 14px; padding: 0 32px 40px; max-width: 
 		<li><button type="button" data-jump="summary">Summary</button></li>
 		{{ if .Split }}<li><button type="button" data-jump="identity">Who is who</button></li>{{ end }}
 		<li><button type="button" data-jump="topics">Concentrated subjects</button></li>
-		<li><button type="button" data-jump="people">By person</button></li>
 		{{ if .Systems }}<li><button type="button" data-jump="systems">The systems most exposed</button></li>{{ end }}
 		{{ if .Checks }}<li><button type="button" data-jump="checks">Check any row yourself</button></li>{{ end }}
 		{{ if .Ramp.Measured }}<li><button type="button" data-jump="ramp">What moving areas has cost</button></li>{{ end }}
@@ -190,10 +190,6 @@ footer { color: var(--muted); font-size: 14px; padding: 0 32px 40px; max-width: 
 		<button type="button" class="card crit" data-jump="topics">
 			<span class="n">{{ $c.MovedOn }}</span>
 			<span class="k">Lead on record with no recent activity</span>
-		</button>
-		<button type="button" class="card" data-jump="people">
-			<span class="n">{{ $c.Exposed }}</span>
-			<span class="k">People who are the only one on record for a subject</span>
 		</button>
 		{{ if .Split }}
 		<button type="button" class="card elev" data-jump="identity">
@@ -255,11 +251,12 @@ footer { color: var(--muted); font-size: 14px; padding: 0 32px 40px; max-width: 
 <section id="topics">
 	<h2>Concentrated subjects <span class="count">({{ if lt (len .Risks) .Scored }}worst {{ len .Risks }} of {{ .Scored }}{{ else }}all {{ .Scored }}{{ end }})</span></h2>
 	{{ if lt (len .Risks) .Scored }}<p class="desc">Listed here are the {{ len .Risks }} subjects resting on the most work, of {{ .Scored }} scored. The figures above count all {{ .Scored }} of them. Run the report with <code>--limit 0</code> for the whole table.</p>{{ end }}
-	<p class="desc">Where a person is marked <em>no recent activity on record</em>, the record holds their work on the subject but none of it recent. Where a person is marked <em>deactivated</em>, their account is closed. Either is a sharper finding than concentration alone: measured against a real project, a lead on record who had already stopped was less than half as likely to still hold the subject six months on. Where a person is marked <em>declared, no work on record</em>, a source of record such as CODEOWNERS or the org chart names them for the subject but the record holds none of their work on it.</p>
+	<p class="desc">Where a person is marked <em>no recent activity on record</em>, the record holds their work on the subject but none of it recent. Where a person is marked <em>deactivated</em>, their account is closed. Either is a sharper finding than concentration alone: measured against a real project, a lead on record who had already stopped was less than half as likely to still hold the subject six months on. People a source of record such as CODEOWNERS or the org chart names for the subject, with no work on record behind the naming, are listed apart.</p>
 	<p class="desc">Bus factor is the fewest people who together hold 80 percent of a subject's record, so a bus factor of one means one person holds at least four fifths of it.</p>
+	<p class="desc">Concentration is the largest part of a subject's record any one person holds, and On record counts the people named for it. People are listed by name, with the lead on record marked and no share beside anyone. A subject with more than five people named lists its lead alone. The export and the filter leave the columns of names out.</p>
 	{{ if .Risks }}
 	<div class="toolbar">
-		<input type="search" id="topic-filter" placeholder="Filter topics, people, or levels" aria-label="Filter topics">
+		<input type="search" id="topic-filter" placeholder="Filter subjects or levels" aria-label="Filter topics">
 		<button type="button" class="action" id="topic-csv">Export CSV</button>
 	</div>
 	<div class="scroller">
@@ -269,10 +266,11 @@ footer { color: var(--muted); font-size: 14px; padding: 0 32px 40px; max-width: 
 				<th data-sort="text">Topic <span class="arrow">&#9662;</span></th>
 				<th data-sort="rank">Level <span class="arrow">&#9662;</span></th>
 				<th data-sort="num">Bus factor <span class="arrow">&#9662;</span></th>
-				<th data-sort="num">Largest share of the record <span class="arrow">&#9662;</span></th>
-				<th data-sort="text">Lead on record <span class="arrow">&#9662;</span></th>
-				<th data-sort="text">People on record <span class="arrow">&#9662;</span></th>
+				<th data-sort="num">Concentration <span class="arrow">&#9662;</span></th>
+				<th data-sort="num">On record <span class="arrow">&#9662;</span></th>
 				<th>Also covers</th>
+				<th data-names>People on record</th>
+				<th data-names>Declared by a source of record</th>
 			</tr>
 		</thead>
 		<tbody>
@@ -282,9 +280,10 @@ footer { color: var(--muted); font-size: 14px; padding: 0 32px 40px; max-width: 
 				<td><span class="pill {{ .Level }}" data-rank="{{ if eq .Level "critical" }}3{{ else if eq .Level "elevated" }}2{{ else }}1{{ end }}">{{ .Level }}</span></td>
 				<td class="num">{{ .BusFactor }}</td>
 				<td class="num">{{ pct .Concentration }}</td>
-				<td>{{ if .Lead }}{{ .Lead }}{{ else }}&mdash;{{ end }}</td>
-				<td>{{ range $i, $e := .Experts }}{{ if $i }}, {{ end }}{{ $e.Name }}{{ if $e.Deactivated }} (deactivated){{ else if $e.Declared }} (declared, no work on record){{ else if $e.Quiet }} (no recent activity on record){{ end }}{{ end }}</td>
+				<td class="num">{{ add .Active .Closed }}</td>
 				<td class="also">{{ join .Includes }}</td>
+				<td>{{ $t := . }}{{ if .People }}{{ range $i, $p := .People }}{{ if $i }}, {{ end }}{{ $p.Name }}{{ if and $t.LeadID (eq $p.ID $t.LeadID) }} (lead on record){{ end }}{{ if $p.Deactivated }} (deactivated){{ else if $p.Quiet }} (no recent activity on record){{ end }}{{ end }}{{ else if .Lead }}{{ .Lead }} (lead on record){{ end }}</td>
+				<td>{{ range $i, $p := .Declared }}{{ if $i }}, {{ end }}{{ $p.Name }}{{ if $p.Deactivated }} (deactivated){{ end }}{{ end }}</td>
 			</tr>
 		{{ end }}
 		</tbody>
@@ -295,37 +294,13 @@ footer { color: var(--muted); font-size: 14px; padding: 0 32px 40px; max-width: 
 	{{ end }}
 </section>
 
-<section id="people">
-	<h2>By person <span class="count">({{ len .Exposed }})</span></h2>
-	<p class="desc">The same finding read by person rather than by topic. A subject with only one active person on record has nobody else in the record still able to pick it up, because anyone else on it has a deactivated account. A subject where they are the lead on record has other active people also on record, so it degrades rather than disappears.</p>
-	{{ if .Exposed }}
-		{{ range .Exposed }}
-		<details>
-			<summary>{{ .Name }} <span class="count">: only active person on record for {{ len .Sole }}, lead on record for {{ len .Leading }}</span></summary>
-			<div class="body">
-				{{ if .Sole }}
-				<h4>Only active person on record</h4>
-				<p>{{ join .Sole }}</p>
-				{{ end }}
-				{{ if .Leading }}
-				<h4>Lead on record, others also on record</h4>
-				<p>{{ join .Leading }}</p>
-				{{ end }}
-			</div>
-		</details>
-		{{ end }}
-	{{ else }}
-	<p class="empty">No subject rests on one person. Every subject has more than one person on record.</p>
-	{{ end }}
-</section>
-
 {{ if .Systems }}
 <section id="systems">
 	<h2>The systems most exposed <span class="count">({{ len .Systems }})</span></h2>
 	<p class="desc">Ownership asked about places rather than words: each row is a directory, scored on the work done in it. Ordered by how few people cover that work, not by size, so a directory everybody has touched does not bury one that rests on a single person.</p>
-	<p class="desc">Where the record holds one person, the name beside it is the whole of it. Where it holds many, the names are the most active of them and the head count beside them is what stops a reader taking three names for the whole of a hundred.</p>
+	<p class="desc">Where the work rests on one person, that person is named. The people on record are named only when they are everyone who worked in the directory, by name, and otherwise the head count beside the directory says how many.</p>
 	<div class="toolbar">
-		<input type="search" id="systems-filter" placeholder="Filter directories or people" aria-label="Filter systems">
+		<input type="search" id="systems-filter" placeholder="Filter directories" aria-label="Filter systems">
 		<button type="button" class="action" id="systems-csv">Export CSV</button>
 	</div>
 	<div class="scroller">
@@ -335,7 +310,8 @@ footer { color: var(--muted); font-size: 14px; padding: 0 32px 40px; max-width: 
 				<th data-sort="text">Directory <span class="arrow">&#9662;</span></th>
 				<th data-sort="num">People in the record <span class="arrow">&#9662;</span></th>
 				<th data-sort="num">Cover most of the work <span class="arrow">&#9662;</span></th>
-				<th data-sort="text">People on record</th>
+				<th data-names>Rests on</th>
+				<th data-names>People on record</th>
 			</tr>
 		</thead>
 		<tbody>
@@ -344,7 +320,8 @@ footer { color: var(--muted); font-size: 14px; padding: 0 32px 40px; max-width: 
 				<td>{{ .Dir }}</td>
 				<td class="num">{{ .People }}</td>
 				<td class="num">{{ .Bus }}</td>
-				<td class="names">{{ range $i, $h := .Holders }}{{ if $i }}, {{ end }}{{ $h.Name }}{{ end }}</td>
+				<td>{{ if and (le .Bus 1) .Holders }}{{ (index .Holders 0).Name }}{{ end }}</td>
+				<td class="names">{{ if and .Holders (ge (len .Holders) .People) }}{{ range $i, $h := holders .Holders }}{{ if $i }}, {{ end }}{{ $h.Name }}{{ end }}{{ end }}</td>
 			</tr>
 		{{ end }}
 		</tbody>
@@ -398,14 +375,14 @@ footer { color: var(--muted); font-size: 14px; padding: 0 32px 40px; max-width: 
 	<p class="desc">Subjects that only one person has ever done work across. They have other people on record, so nothing that counts people per subject shows this: what rests on one person is not any of the subjects but the knowledge that they belong together, and whoever picks one up afterwards has no reason to look at the others. Where the crossings join up they are listed as the one body of work they are, since that is what would leave.</p>
 	<div class="scroller">
 	<table>
-		<thead><tr><th>Subjects</th><th>Only</th><th>People on record</th><th>Worked on together</th></tr></thead>
+		<thead><tr><th>Subjects</th><th>People on record</th><th>Worked on together</th><th data-names>Only</th></tr></thead>
 		<tbody>
 		{{ range .Spans }}
 			<tr>
 				<td>{{ range $i, $t := .Topics }}{{ if $i }} + {{ end }}{{ $t }}{{ end }}</td>
-				<td>{{ .Person }}</td>
 				<td class="num">{{ .Experts }}</td>
 				<td class="num">{{ pct .Together }}</td>
+				<td>{{ .Person }}</td>
 			</tr>
 		{{ end }}
 		</tbody>
@@ -417,12 +394,9 @@ footer { color: var(--muted); font-size: 14px; padding: 0 32px 40px; max-width: 
 {{ if .Regions }}
 <section id="joined">
 	<h2>Joined work <span class="count">({{ len .Regions }})</span></h2>
-	<p class="desc">Subjects that get worked on together, where the same person is the lead on record for every one of them. This is a heavier finding than a concentrated subject on its own: whoever takes the work over has to learn the whole of it at once, and a list of subjects one at a time never shows that.</p>
+	<p class="desc">Subjects that get worked on together, where the same person is the lead on record for every one of them. This is a heavier finding than a concentrated subject on its own: whoever takes the work over has to learn the whole of it at once, and a list of subjects one at a time never shows that. Who that person is shows on the exposure page and on their own record, and this file does not name them.</p>
 	{{ range .Regions }}
-	<details>
-		<summary>{{ .Lead }} <span class="count">&mdash; {{ .Size }} joined subjects</span></summary>
-		<div class="body"><p>{{ join .Topics }}</p></div>
-	</details>
+	<p class="joined"><strong>{{ .Size }} joined subjects:</strong> {{ join .Topics }}</p>
 	{{ end }}
 </section>
 {{ end }}
@@ -495,13 +469,23 @@ footer { color: var(--muted); font-size: 14px; padding: 0 32px 40px; max-width: 
 		var table = document.getElementById(tableID);
 		if (!table) return;
 		var body = table.tBodies[0];
+		// Columns that name people stay on the page and out of the file and the filter, so
+		// neither can turn the table into a list by person.
+		var named = [];
+		Array.prototype.forEach.call(table.tHead.rows[0].cells, function (th, i) {
+			if (th.hasAttribute("data-names")) named.push(i);
+		});
+		function kept(row) {
+			return Array.prototype.filter.call(row.cells, function (c, i) { return named.indexOf(i) < 0; });
+		}
 
 		var filter = document.getElementById(filterID);
 		if (filter) {
 			filter.addEventListener("input", function () {
 				var q = filter.value.trim().toLowerCase();
 				Array.prototype.forEach.call(body.rows, function (row) {
-					row.style.display = !q || row.textContent.toLowerCase().indexOf(q) >= 0 ? "" : "none";
+					var text = kept(row).map(function (c) { return c.textContent; }).join(" ").toLowerCase();
+					row.style.display = !q || text.indexOf(q) >= 0 ? "" : "none";
 				});
 			});
 		}
@@ -528,7 +512,7 @@ footer { color: var(--muted); font-size: 14px; padding: 0 32px 40px; max-width: 
 		csv.addEventListener("click", function () {
 			var lines = [];
 			function push(row) {
-				var cells = Array.prototype.map.call(row.cells, function (c) { return csvCell(cellText(c)); });
+				var cells = kept(row).map(function (c) { return csvCell(cellText(c)); });
 				lines.push(cells.join(","));
 			}
 			push(table.tHead.rows[0]);

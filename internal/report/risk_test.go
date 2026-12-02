@@ -3,6 +3,8 @@ package report
 import (
 	"bytes"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,33 +14,6 @@ import (
 
 	"github.com/dcadolph/whotoask/internal/resolve"
 )
-
-// TestExposures checks per-topic risk is read back as per-person risk, which is
-// the form the question gets asked in. A subject nobody else active is on
-// record for is theirs alone, one they lead still has cover behind them, and
-// one with no lead is attributed to nobody as leading.
-func TestExposures(t *testing.T) {
-	t.Parallel()
-	risks := []resolve.TopicRisk{
-		{Topic: "billing", Level: "critical", Experts: []resolve.RiskExpert{{ID: "a", Name: "Ada"}}},
-		{Topic: "kafka", Level: "critical", Experts: []resolve.RiskExpert{{ID: "a", Name: "Ada"}}},
-		{Topic: "payroll", Level: "elevated", Lead: "Bo", LeadID: "b", Experts: []resolve.RiskExpert{
-			{ID: "b", Name: "Bo"}, {ID: "a", Name: "Ada"}}},
-		{Topic: "docs", Level: "ok", Lead: "Bo", LeadID: "b", Experts: []resolve.RiskExpert{
-			{ID: "b", Name: "Bo"}, {ID: "a", Name: "Ada"}}},
-		{Topic: "ledger", Level: "critical", Lead: "Ada", LeadID: "a", Experts: []resolve.RiskExpert{
-			{ID: "a", Name: "Ada"}, {ID: "g", Name: "Gone", Deactivated: true}}},
-		{Topic: "roadmap", Level: "elevated", Experts: []resolve.RiskExpert{
-			{ID: "c", Name: "Cy"}, {ID: "b", Name: "Bo"}}},
-	}
-	want := []Exposure{
-		{Name: "Ada", ID: "a", Sole: []string{"billing", "kafka", "ledger"}},
-		{Name: "Bo", ID: "b", Leading: []string{"payroll"}},
-	}
-	if diff := cmp.Diff(want, Exposures(risks), cmpopts.EquateEmpty()); diff != "" {
-		t.Errorf("exposures mismatch (-want +got):\n%s", diff)
-	}
-}
 
 // TestCountUsesEveryScoredSubject is the guard on the report's honesty: the
 // headline figures are taken before the table is capped, so showing fewer rows
@@ -52,8 +27,8 @@ func TestCountUsesEveryScoredSubject(t *testing.T) {
 			Experts: []resolve.RiskExpert{{ID: "a", Name: "Ada"}},
 		})
 	}
-	got := Count(risks, Exposures(risks))
-	want := Counts{Critical: 10, SinglePoint: 10, Exposed: 1}
+	got := Count(risks)
+	want := Counts{Critical: 10, SinglePoint: 10}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("counts mismatch (-want +got):\n%s", diff)
 	}
@@ -66,26 +41,28 @@ func TestWriteRiskIsSelfContained(t *testing.T) {
 	t.Parallel()
 	risks := []resolve.TopicRisk{
 		{Topic: "billing", Level: "critical", Concentration: 1, BusFactor: 1,
-			Experts: []resolve.RiskExpert{{ID: "a", Name: "Ada Lovelace"}}},
+			Experts: []resolve.RiskExpert{{ID: "a", Name: "Tamsin Vey"}},
+			Lead:    "Tamsin Vey", LeadID: "a", Active: 1,
+			People: []resolve.RiskPerson{{ID: "a", Name: "Tamsin Vey"}}},
 	}
 	var buf bytes.Buffer
 	err := WriteRisk(&buf, Brief{
 		Generated: time.Date(2026, 8, 24, 9, 0, 0, 0, time.UTC),
 		People:    12, Scored: 1, Sources: []string{"git", "slack"},
-		Risks: risks, Totals: Count(risks, Exposures(risks)), Exposed: Exposures(risks),
+		Risks: risks, Totals: Count(risks),
 	})
 	if err != nil {
 		t.Fatalf("WriteRisk: %v", err)
 	}
 	out := buf.String()
 
-	for _, want := range []string{"billing", "Ada Lovelace", "git, slack", "100%", "Knowledge risk brief"} {
+	for _, want := range []string{"billing", "Tamsin Vey", "git, slack", "100%", "Knowledge risk brief"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report is missing %q", want)
 		}
 	}
 	// A person is described by the record, never by a number beside their name.
-	if strings.Contains(out, "Ada Lovelace (") {
+	if regexp.MustCompile(`Tamsin Vey \([^)]*\d`).MatchString(out) {
 		t.Errorf("report prints a figure beside a person")
 	}
 	// A fetch of any kind means the report stops working the moment it is
@@ -124,14 +101,14 @@ func TestWriteRiskSectionsFollowTheirContent(t *testing.T) {
 		Name: "split identities",
 		In: Brief{
 			Merged: 4,
-			Split:  []resolve.SplitName{{Name: "Ada Lovelace", IDs: []string{"git:a", "git:b"}}},
+			Split:  []resolve.SplitName{{Name: "Tamsin Vey", IDs: []string{"git:a", "git:b"}}},
 			Aliases: []resolve.AliasSuggestion{{
-				Canonical: "git:a", Aliases: []string{"git:b"}, Name: "Ada Lovelace",
+				Canonical: "git:a", Aliases: []string{"git:b"}, Name: "Tamsin Vey",
 				Why: "Same full name, no shared address", Shared: 3,
 			}},
 		},
 		WantHas: []string{
-			`id="identity"`, "Ada Lovelace", "git:b", "Same full name, no shared address",
+			`id="identity"`, "Tamsin Vey", "git:b", "Same full name, no shared address",
 			"4 records were folded", "--aliases",
 		},
 		WantNot: []string{`id="systems"`, `id="checks"`, `id="ramp"`},
@@ -139,9 +116,9 @@ func TestWriteRiskSectionsFollowTheirContent(t *testing.T) {
 		Name: "systems without checks",
 		In: Brief{Systems: []resolve.Place{{
 			Dir: "internal/billing", Work: 90, People: 7, Bus: 1,
-			Holders: []resolve.PlaceHolder{{ID: "a", Name: "Ada Lovelace"}},
+			Holders: []resolve.PlaceHolder{{ID: "a", Name: "Tamsin Vey"}},
 		}}},
-		WantHas: []string{`id="systems"`, "internal/billing", "Ada Lovelace"},
+		WantHas: []string{`id="systems"`, "internal/billing", "Tamsin Vey"},
 		WantNot: []string{`id="checks"`, `id="ramp"`, `id="identity"`, "89%"},
 	}, { // Test 3: Checks render the command and the sentence that reads it.
 		Name: "checks",
@@ -158,16 +135,11 @@ func TestWriteRiskSectionsFollowTheirContent(t *testing.T) {
 		Name:    "ramp below the floor",
 		In:      Brief{Ramp: resolve.Ramp{Arrivals: 9, Established: 3, Places: 2}},
 		WantNot: []string{`id="ramp"`, "not a forecast"},
-	}, { // Test 5: A measured ramp renders beside the exposure, with no successor named.
-		Name: "measured ramp",
-		In: Brief{
-			Ramp: measuredRamp,
-			Exposed: []Exposure{{
-				Name: "Ada Lovelace", ID: "a", Sole: []string{"billing"},
-			}},
-		},
-		WantHas: []string{`id="ramp"`, "Ada Lovelace"},
-		WantNot: []string{`id="systems"`, `id="checks"`, "Who stands nearest"},
+	}, { // Test 5: A measured ramp renders with no successor named.
+		Name:    "measured ramp",
+		In:      Brief{Ramp: measuredRamp},
+		WantHas: []string{`id="ramp"`},
+		WantNot: []string{`id="systems"`, `id="checks"`, "Who stands nearest", `id="people"`},
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d %s", testNum, test.Name), func(t *testing.T) {
@@ -236,6 +208,7 @@ func TestWriteRiskEscapes(t *testing.T) {
 	risks := []resolve.TopicRisk{{
 		Topic: `<img src=x onerror="alert(1)">`, Level: "critical", BusFactor: 1,
 		Experts: []resolve.RiskExpert{{ID: "a", Name: `</td></tr><script>alert(2)</script>`}},
+		People:  []resolve.RiskPerson{{ID: "a", Name: `</td></tr><script>alert(2)</script>`}},
 	}}
 	var buf bytes.Buffer
 	if err := WriteRisk(&buf, Brief{Generated: time.Now(), Risks: risks, Scored: 1}); err != nil {
@@ -275,8 +248,11 @@ func TestWriteRiskEscapesAssessmentFindings(t *testing.T) {
 		}},
 		Checks: []resolve.CheckCommand{{Dir: hostile, Command: hostile, Reads: hostile}},
 		Ramp:   measuredRamp,
-		Exposed: []Exposure{{
-			Name: hostile, ID: "a", Sole: []string{hostile},
+		Spans:  []resolve.Span{{Topics: []string{hostile, "b"}, Person: hostile}},
+		Risks: []resolve.TopicRisk{{
+			Topic: "b", Level: "critical", Lead: hostile, LeadID: "a",
+			People:   []resolve.RiskPerson{{ID: "a", Name: hostile}},
+			Declared: []resolve.RiskPerson{{ID: "c", Name: hostile}},
 		}},
 	}
 	var buf bytes.Buffer
@@ -356,5 +332,208 @@ func TestCheckNotes(t *testing.T) {
 	want := []string{"Run beside your clone of billing.", "Run beside your clone of ledger."}
 	if diff := cmp.Diff(want, CheckNotes(checks), cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("notes mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestHoldersByName checks a system's people are listed by name, then by id, and never in the
+// order of how much rests on them.
+func TestHoldersByName(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		In         []resolve.PlaceHolder
+		WantResult []resolve.PlaceHolder
+	}{{ // Test 0: Strongest first comes back by name.
+		In:         []resolve.PlaceHolder{{ID: "z", Name: "Zora Quell"}, {ID: "a", Name: "Abel Marsh"}},
+		WantResult: []resolve.PlaceHolder{{ID: "a", Name: "Abel Marsh"}, {ID: "z", Name: "Zora Quell"}},
+	}, { // Test 1: Two holders of one name keep id order.
+		In:         []resolve.PlaceHolder{{ID: "y", Name: "Abel Marsh"}, {ID: "x", Name: "Abel Marsh"}},
+		WantResult: []resolve.PlaceHolder{{ID: "x", Name: "Abel Marsh"}, {ID: "y", Name: "Abel Marsh"}},
+	}, { // Test 2: No holders lists nobody.
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if diff := cmp.Diff(test.WantResult, HoldersByName(test.In), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("holders mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// section returns the rendered section with id from out, up to its close.
+func section(out, id string) string {
+	start := strings.Index(out, `id="`+id+`"`)
+	if start < 0 {
+		return ""
+	}
+	end := strings.Index(out[start:], "</section>")
+	if end < 0 {
+		return out[start:]
+	}
+	return out[start : start+end]
+}
+
+// cellPattern matches one element of a brief whose text a reader reads as one unit.
+var cellPattern = regexp.MustCompile(`(?s)<(td|summary|p|li|h4)\b[^>]*>(.*?)</(td|summary|p|li|h4)>`) //nolint:gochecknoglobals // Not modified, simplifies testing.
+
+// tagPattern matches one markup tag.
+var tagPattern = regexp.MustCompile(`<[^>]*>`) //nolint:gochecknoglobals // Not modified, simplifies testing.
+
+// cells returns the text, tags stripped and trimmed, of every cell, summary, paragraph, list
+// item, and small heading in html.
+func cells(html string) []string {
+	var out []string
+	for _, m := range cellPattern.FindAllStringSubmatch(html, -1) {
+		out = append(out, strings.TrimSpace(tagPattern.ReplaceAllString(m[2], "")))
+	}
+	return out
+}
+
+// TestBriefReadsBySubjectOnly checks the brief that travels reads by subject: no section
+// gathers subjects under a person, no column of names sorts, exports, or filters, people are
+// listed by name with no number beside them, and a directory names a whole list or the one
+// person it rests on.
+func TestBriefReadsBySubjectOnly(t *testing.T) {
+	t.Parallel()
+	zora := resolve.RiskPerson{ID: "z", Name: "Zora Quell"}
+	abel := resolve.RiskPerson{ID: "a", Name: "Abel Marsh"}
+	risks := []resolve.TopicRisk{{
+		Topic: "billing", Level: "critical", Concentration: 0.8, BusFactor: 1,
+		Lead: "Zora Quell", LeadID: "z", Active: 2,
+		Experts:  []resolve.RiskExpert{{ID: "z", Name: "Zora Quell"}, {ID: "a", Name: "Abel Marsh"}},
+		People:   []resolve.RiskPerson{abel, zora},
+		Declared: []resolve.RiskPerson{{ID: "d", Name: "Dov Penner"}},
+	}, {
+		Topic: "payments", Level: "ok", Lead: "Zora Quell", LeadID: "z", Active: 9,
+	}}
+	holders := []resolve.PlaceHolder{{ID: "z", Name: "Zora Quell"}, {ID: "a", Name: "Abel Marsh"}}
+	var buf bytes.Buffer
+	err := WriteRisk(&buf, Brief{
+		Generated: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), People: 9, Scored: len(risks),
+		Risks: risks, Totals: Count(risks),
+		Systems: []resolve.Place{
+			{Dir: "internal/billing", People: 7, Bus: 1, Holders: holders},
+			{Dir: "internal/ledger", People: 2, Bus: 2, Holders: holders},
+		},
+		Spans: []resolve.Span{{
+			Topics: []string{"billing", "ledger"}, Person: "Abel Marsh", Experts: 6, Together: 0.4,
+		}},
+		Regions: []resolve.Region{{Lead: "Zora Quell", Topics: []string{"billing", "invoices", "ledger"}}},
+	})
+	if err != nil {
+		t.Fatalf("WriteRisk: %v", err)
+	}
+	out := buf.String()
+	raw, err := files.ReadFile("risk.html")
+	if err != nil {
+		t.Fatalf("read template: %v", err)
+	}
+	src := string(raw)
+	names := []string{"Zora Quell", "Abel Marsh", "Dov Penner"}
+	tests := []struct {
+		Check func(t *testing.T)
+	}{{ // Test 0: No section reads by person.
+		Check: func(t *testing.T) {
+			for _, bad := range []string{`id="people"`, `data-jump="people"`, "By person"} {
+				if strings.Contains(out, bad) {
+					t.Errorf("the brief holds %q", bad)
+				}
+			}
+		},
+	}, { // Test 1: No column names a lead, and the subject table reads no share-ordered list.
+		Check: func(t *testing.T) {
+			if regexp.MustCompile(`<th[^>]*>Lead on record`).MatchString(out) {
+				t.Error("a column names the lead on record")
+			}
+			if strings.Contains(section(src, "topics"), ".Experts") {
+				t.Error("the subject table reads TopicRisk.Experts, the list in share order")
+			}
+		},
+	}, { // Test 2: The people cell follows People, not the share order.
+		Check: func(t *testing.T) {
+			topics := section(out, "topics")
+			abel := strings.Index(topics, "Abel Marsh")
+			zora := strings.Index(topics, "Zora Quell (lead on record)")
+			if abel < 0 || zora < 0 || abel > zora {
+				t.Errorf("people are not listed by name: Abel Marsh at %d, Zora Quell at %d", abel, zora)
+			}
+		},
+	}, { // Test 3: A wide subject names its lead alone.
+		Check: func(t *testing.T) {
+			got := cells(section(out, "topics"))
+			for _, want := range []string{"Zora Quell (lead on record)", "9"} {
+				if !slices.Contains(got, want) {
+					t.Errorf("no subject cell reads %q: %q", want, got)
+				}
+			}
+		},
+	}, { // Test 4: A source of record's names sit apart with no verdict.
+		Check: func(t *testing.T) {
+			topics := section(out, "topics")
+			for _, want := range []string{"<th data-names>Declared by a source of record", "Dov Penner"} {
+				if !strings.Contains(topics, want) {
+					t.Errorf("the subject table lacks %q", want)
+				}
+			}
+			if strings.Contains(out, "(declared,") {
+				t.Error("the brief still gives a verdict on a declared person")
+			}
+		},
+	}, { // Test 5: A system names a cut by strength nowhere.
+		Check: func(t *testing.T) {
+			systems := section(out, "systems")
+			if got := strings.Count(systems, "Abel Marsh"); got != 1 {
+				t.Errorf("Abel Marsh appears %d times in systems, want once", got)
+			}
+			if got := strings.Count(systems, "Zora Quell"); got != 2 {
+				t.Errorf("Zora Quell appears %d times in systems, want twice", got)
+			}
+		},
+	}, { // Test 6: Joined work names no lead.
+		Check: func(t *testing.T) {
+			joined := section(out, "joined")
+			if !strings.Contains(joined, "billing, invoices, ledger") {
+				t.Error("joined work lost its subjects")
+			}
+			if strings.Contains(joined, "Zora Quell") {
+				t.Error("joined work names its lead")
+			}
+		},
+	}, { // Test 7: No cell that names a person holds a number, in any section.
+		Check: func(t *testing.T) {
+			for _, c := range cells(out) {
+				named := slices.ContainsFunc(names, func(n string) bool { return strings.Contains(c, n) })
+				if named && strings.ContainsAny(c, "0123456789%") {
+					t.Errorf("cell %q puts a number beside a name", c)
+				}
+			}
+		},
+	}, { // Test 8: Name columns leave the file and the filter.
+		Check: func(t *testing.T) {
+			for _, col := range []struct{ Section, Header string }{
+				{"topics", "People on record"}, {"topics", "Declared by a source of record"},
+				{"systems", "Rests on"}, {"systems", "People on record"}, {"spans", "Only"},
+			} {
+				th := regexp.MustCompile(`<th([^>]*)>` + regexp.QuoteMeta(col.Header) + `</th>`).
+					FindStringSubmatch(section(out, col.Section))
+				if th == nil {
+					t.Errorf("%s has no %q column", col.Section, col.Header)
+					continue
+				}
+				if !strings.Contains(th[1], "data-names") || strings.Contains(th[1], "data-sort") {
+					t.Errorf("%s column %q is not kept out of the file, the filter, and the sort",
+						col.Section, col.Header)
+				}
+			}
+			if !strings.Contains(out, `hasAttribute("data-names")`) {
+				t.Error("the script does not leave the name columns out")
+			}
+		},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			test.Check(t)
+		})
 	}
 }

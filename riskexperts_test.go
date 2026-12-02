@@ -13,13 +13,12 @@ const riskPackage = "github.com/dcadolph/whotoask/internal/resolve"
 
 // expertsReaders are the files allowed to read TopicRisk.Experts, the list in
 // share order the arithmetic reads. A view lists TopicRisk.People and
-// TopicRisk.Declared instead. internal/report/risk.go reads it until the brief
-// moves to the people lists.
+// TopicRisk.Declared instead.
 func expertsReaders(rel string) bool {
 	if dir, _ := filepath.Split(rel); dir == "internal/resolve/" {
 		return true
 	}
-	return rel == "internal/report/risk.go" || rel == "cmd/assess.go"
+	return rel == "cmd/assess.go"
 }
 
 // TestOnlyArithmeticReadsRiskExperts fails when a file outside the arithmetic

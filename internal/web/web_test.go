@@ -1033,17 +1033,18 @@ func TestBriefEndpointServesAForwardableFile(t *testing.T) {
 	t.Parallel()
 	risks := []resolve.TopicRisk{{
 		Topic: "billing", Level: "critical", Concentration: 1, BusFactor: 1,
-		Experts: []resolve.RiskExpert{{ID: "ada@x.io", Name: "Ada"}},
+		Experts: []resolve.RiskExpert{{ID: "tamsin@x.io", Name: "Tamsin"}},
+		Lead:    "Tamsin", LeadID: "tamsin@x.io", Active: 1,
+		People: []resolve.RiskPerson{{ID: "tamsin@x.io", Name: "Tamsin"}},
 	}}
 	h, err := Handler(Config{
 		Ask: func(_ context.Context, _, _, _ string, _ int) (resolve.Answer, error) {
 			return resolve.Answer{}, nil
 		},
 		Brief: func() report.Brief {
-			exposed := report.Exposures(risks)
 			return report.Brief{
 				Generated: time.Now(), People: 3, Scored: len(risks), Sources: []string{"git"},
-				Risks: risks, Totals: report.Count(risks, exposed), Exposed: exposed,
+				Risks: risks, Totals: report.Count(risks),
 			}
 		},
 	})
@@ -1062,7 +1063,7 @@ func TestBriefEndpointServesAForwardableFile(t *testing.T) {
 		t.Errorf("content disposition = %q, want it offered as a download", got)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "billing") || !strings.Contains(body, "Ada") {
+	if !strings.Contains(body, "billing") || !strings.Contains(body, "Tamsin") {
 		t.Error("the brief does not contain the finding it was built from")
 	}
 	for _, external := range []string{"src=\"http", "href=\"http", "fetch("} {
