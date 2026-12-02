@@ -75,21 +75,38 @@ func TestForgetPurgesPerson(t *testing.T) {
 		}
 	}
 
-	// Saved asks from the app, one naming bob and one not. Only his goes.
-	if _, err := engine.NewStore(engine.Dir(dir), nil).UpdateSaved(func(r *engine.SavedRecord) error {
+	// Saved asks and history from the app, one of each naming bob and one not. Only his go.
+	appStore := engine.NewStore(engine.Dir(dir), nil)
+	if _, err := appStore.UpdateSaved(func(r *engine.SavedRecord) error {
 		return errors.Join(r.AddAsk("ask bob about consumer lag"), r.AddAsk("who knows consumer lag"))
 	}); err != nil {
 		t.Fatalf("save asks: %v", err)
+	}
+	if _, err := appStore.UpdateHistory(func(r *engine.HistoryRecord) error {
+		r.Add("is bob around today", time.Unix(1000, 0))
+		r.Add("who knows consumer lag", time.Unix(2000, 0))
+		return nil
+	}); err != nil {
+		t.Fatalf("keep history: %v", err)
 	}
 
 	_, stderr, err := runCmd(t, "forget", "--data-dir", dir, "--yes", "bob@corp.com")
 	if err != nil {
 		t.Fatalf("forget: %v\n%s", err, stderr)
 	}
-	if !strings.Contains(string(stderr), "1 votes removed, 1 saved items removed") {
-		t.Errorf("forget did not report the removed vote and saved ask:\n%s", stderr)
+	if !strings.Contains(string(stderr),
+		"1 votes removed, 1 saved items removed, 1 history questions removed") {
+		t.Errorf("forget did not report the removed vote, saved ask, and question:\n%s", stderr)
 	}
-	saved, err := engine.NewStore(engine.Dir(dir), nil).LoadSaved()
+	kept, err := appStore.LoadHistory()
+	if err != nil {
+		t.Fatalf("load history after forget: %v", err)
+	}
+	wantKept := []engine.HistoryEntry{{Question: "who knows consumer lag", At: time.Unix(2000, 0).UTC()}}
+	if diff := cmp.Diff(wantKept, kept.Entries); diff != "" {
+		t.Errorf("history after forget mismatch (-want +got):\n%s", diff)
+	}
+	saved, err := appStore.LoadSaved()
 	if err != nil {
 		t.Fatalf("load saved after forget: %v", err)
 	}

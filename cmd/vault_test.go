@@ -512,8 +512,9 @@ func TestVaultCoversRefreshAndWatermarks(t *testing.T) {
 	}
 }
 
-// TestVaultCoversSavedAndHistory verifies encrypt seals the pins, saved asks, and pages,
-// status reports them, and decrypt opens them again with nothing lost.
+// TestVaultCoversSavedAndHistory verifies encrypt seals the pins, saved asks, and pages
+// and the kept questions, status reports both, and decrypt opens them again with nothing
+// lost.
 func TestVaultCoversSavedAndHistory(t *testing.T) {
 	dir := t.TempDir()
 	if _, _, err := runCmd(t, "index", "--source", "org-csv", "--file", writeOrgCSV(t, t.TempDir()),
@@ -525,8 +526,10 @@ func TestVaultCoversSavedAndHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status before: %v", err)
 	}
-	if !regexp.MustCompile(`(?m)^saved:\s+nothing saved yet`).Match(out) {
-		t.Errorf("status does not say nothing is saved yet:\n%s", out)
+	for _, re := range []string{`(?m)^saved:\s+nothing saved yet`, `(?m)^history:\s+no question kept yet`} {
+		if !regexp.MustCompile(re).Match(out) {
+			t.Errorf("status does not match %s:\n%s", re, out)
+		}
 	}
 	store := engine.NewStore(engine.Dir(dir), nil)
 	planted, err := store.UpdateSaved(func(r *engine.SavedRecord) error {
@@ -541,9 +544,17 @@ func TestVaultCoversSavedAndHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plant saved: %v", err)
 	}
-	savedPath := engine.Dir(dir).Saved()
+	kept, err := store.UpdateHistory(func(r *engine.HistoryRecord) error {
+		r.Add("who runs plantedhistory", time.Unix(1000, 0))
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("plant history: %v", err)
+	}
+	savedPath, historyPath := engine.Dir(dir).Saved(), engine.Dir(dir).History()
 	words := [][]byte{
 		[]byte("plantedgroup"), []byte("plantedquestion"), []byte("plantedpage"), []byte("plantednote"),
+		[]byte("plantedhistory"),
 	}
 
 	key, _ := keyring.GenerateKey()
@@ -551,30 +562,35 @@ func TestVaultCoversSavedAndHistory(t *testing.T) {
 	if _, _, err := runCmd(t, "vault", "encrypt", "--data-dir", dir); err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
-	raw, _ := os.ReadFile(savedPath)
-	if !vault.IsEncrypted(raw) {
-		t.Errorf("saved record not sealed after encrypt")
-	}
-	for _, w := range words {
-		if bytes.Contains(raw, w) {
-			t.Errorf("sealed saved record holds %s in plain text", w)
+	for _, path := range []string{savedPath, historyPath} {
+		raw, _ := os.ReadFile(path)
+		if !vault.IsEncrypted(raw) {
+			t.Errorf("%s not sealed after encrypt", filepath.Base(path))
+		}
+		for _, w := range words {
+			if bytes.Contains(raw, w) {
+				t.Errorf("sealed %s holds %s in plain text", filepath.Base(path), w)
+			}
 		}
 	}
 	out, _, err = runCmd(t, "vault", "status", "--human", "--data-dir", dir)
 	if err != nil {
 		t.Fatalf("status: %v", err)
 	}
-	if !regexp.MustCompile(`(?m)^saved:\s+encrypted`).Match(out) {
-		t.Errorf("status does not report the saved record encrypted:\n%s", out)
+	for _, re := range []string{`(?m)^saved:\s+encrypted`, `(?m)^history:\s+encrypted`} {
+		if !regexp.MustCompile(re).Match(out) {
+			t.Errorf("status does not match %s:\n%s", re, out)
+		}
 	}
 
 	if _, _, err := runCmd(t, "vault", "decrypt", "--data-dir", dir); err != nil {
 		t.Fatalf("decrypt: %v", err)
 	}
 	t.Setenv(keyring.EnvKey, "")
-	raw, _ = os.ReadFile(savedPath)
-	if vault.IsEncrypted(raw) {
-		t.Errorf("saved record still sealed after decrypt")
+	for _, path := range []string{savedPath, historyPath} {
+		if raw, _ := os.ReadFile(path); vault.IsEncrypted(raw) {
+			t.Errorf("%s still sealed after decrypt", filepath.Base(path))
+		}
 	}
 	got, err := store.LoadSaved()
 	if err != nil {
@@ -582,6 +598,13 @@ func TestVaultCoversSavedAndHistory(t *testing.T) {
 	}
 	if diff := cmp.Diff(planted, got); diff != "" {
 		t.Errorf("saved record after the round trip mismatch (-want +got):\n%s", diff)
+	}
+	gotKept, err := store.LoadHistory()
+	if err != nil {
+		t.Fatalf("load history with no key after decrypt: %v", err)
+	}
+	if diff := cmp.Diff(kept, gotKept); diff != "" {
+		t.Errorf("history after the round trip mismatch (-want +got):\n%s", diff)
 	}
 }
 

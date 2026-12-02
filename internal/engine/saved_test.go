@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -482,8 +483,8 @@ func TestSavedSealed(t *testing.T) {
 }
 
 // TestForgetPersonDropsSavedAndHistory verifies the shared purge drops every pin, page
-// subject, saved ask, and page question that names the person, keeps everything else, and
-// counts what went.
+// subject, saved ask, page question, and history question that names the person, keeps
+// everything else, and counts what went.
 func TestForgetPersonDropsSavedAndHistory(t *testing.T) {
 	t.Parallel()
 	st := NewStore(Dir(t.TempDir()), nil)
@@ -529,6 +530,16 @@ func TestForgetPersonDropsSavedAndHistory(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateSaved: %v", err)
 	}
+	if _, err := st.UpdateHistory(func(r *HistoryRecord) error {
+		for i, q := range []string{
+			"who runs billing", "what is jane's team on", "cc jane@x.com on retries", "who knows ledger",
+		} {
+			r.Add(q, selfAt.Add(time.Duration(i)*time.Minute))
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("UpdateHistory: %v", err)
+	}
 	ix, err := st.LoadIndex()
 	if err != nil {
 		t.Fatalf("LoadIndex: %v", err)
@@ -540,8 +551,8 @@ func TestForgetPersonDropsSavedAndHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ForgetPerson: %v", err)
 	}
-	if rep.Saved != 7 {
-		t.Errorf("ForgetReport.Saved = %d, want 7", rep.Saved)
+	if rep.Saved != 7 || rep.History != 2 {
+		t.Errorf("ForgetReport saved and history = %d and %d, want 7 and 2", rep.Saved, rep.History)
 	}
 	got, err := st.LoadSaved()
 	if err != nil {
@@ -557,5 +568,16 @@ func TestForgetPersonDropsSavedAndHistory(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got, cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("saved mismatch (-want +got):\n%s", diff)
+	}
+	kept, err := st.LoadHistory()
+	if err != nil {
+		t.Fatalf("LoadHistory: %v", err)
+	}
+	wantKept := []HistoryEntry{
+		{Question: "who knows ledger", At: selfAt.Add(3 * time.Minute)},
+		{Question: "who runs billing", At: selfAt},
+	}
+	if diff := cmp.Diff(wantKept, kept.Entries); diff != "" {
+		t.Errorf("history mismatch (-want +got):\n%s", diff)
 	}
 }

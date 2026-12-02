@@ -36,13 +36,16 @@ type ForgetReport struct {
 	Self bool
 	// Saved is how many pins, saved asks, and page items went.
 	Saved int
+	// History is how many questions kept in history went.
+	History int
 }
 
 // ForgetPerson purges p from everything whotoask stores in the directory: the
 // index ix, which the caller loaded with its sources, the conversations eps,
 // or the stored ones when eps is nil, the recorded facts, the change log, the
 // feedback votes, the record tied to the user, any out-of-date mark keyed by one
-// of their labels, and every pin, saved ask, and page item that names them.
+// of their labels, and every pin, saved ask, page item, and history question
+// that names them.
 // Every identifier p was known
 // by goes on the exclusion list first, so a purge that stops partway still
 // keeps them out of the next index, which finishes the job. It refuses with
@@ -88,7 +91,11 @@ func (s *Store) ForgetPerson(ix *index.Index, p *model.Person, eps *episode.Stor
 	if _, err = s.ForgetStale(labels); err != nil {
 		return rep, err
 	}
-	rep.Saved, err = s.ForgetSaved(labels, personTerms(p, purgeIDs))
+	terms := personTerms(p, purgeIDs)
+	if rep.Saved, err = s.ForgetSaved(labels, terms); err != nil {
+		return rep, err
+	}
+	rep.History, err = s.ForgetHistory(terms)
 	return rep, err
 }
 

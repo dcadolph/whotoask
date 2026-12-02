@@ -197,9 +197,10 @@ func runForgetPerson(cmd *cobra.Command, opts *options, query string, yes bool) 
 	fmt.Fprintf(out,
 		"forgot one person and listed them so no later index brings them back: %d records removed, "+
 			"%d mentions stripped, %d conversations dropped, %d edited, %d facts removed, "+
-			"%d change entries edited, %d votes removed, %d saved items removed\n",
+			"%d change entries edited, %d votes removed, %d saved items removed, "+
+			"%d history questions removed\n",
 		rep.Records, rep.Mentions, rep.Dropped, rep.Edited, rep.Facts, rep.Changes, rep.Votes,
-		rep.Saved)
+		rep.Saved, rep.History)
 	if rep.Self {
 		fmt.Fprintln(out, "they were the record tied to you, so no record is tied now")
 	}

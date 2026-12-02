@@ -40,6 +40,7 @@ func TestWipe(t *testing.T) {
 			"index.json", "index.sources.json", "index.state.json", "episodes.json", "feedback.json",
 			"facts.json", "changes.json", "refresh.json", "attest.key", "sample.json", "stale.json",
 			"saved.json", "saved.json" + util.LockSuffix,
+			"history.json", "history.json" + util.LockSuffix,
 			"index.json" + util.LockSuffix, "changes.json.tmp-123",
 		},
 		WantPlan: []string{
@@ -47,6 +48,7 @@ func TestWipe(t *testing.T) {
 			"episodes.json", "feedback.json", "facts.json", "changes.json", "changes.json.tmp-123",
 			"refresh.json", "attest.key", "sample.json", "stale.json",
 			"saved.json", "saved.json" + util.LockSuffix,
+			"history.json", "history.json" + util.LockSuffix,
 		},
 	}, { // Test 1: A file whotoask did not write survives, and so does the directory.
 		Files:    []string{"index.json", "notes.txt"},
