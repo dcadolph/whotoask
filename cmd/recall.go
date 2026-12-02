@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -26,7 +25,6 @@ const meEnv = "WHOTOASK_ME"
 func newRecallCmd(opts *options) *cobra.Command {
 	var (
 		limit      int
-		me         string
 		horizon    int
 		meaning    bool
 		explain    bool
@@ -45,21 +43,28 @@ An answer is a pointer, not a transcript: the people, the place, the date, and a
 link back to the conversation in the tool it happened in. Opening the link uses
 your own access to that tool.
 
-Results cover only conversations you took part in. Identify yourself with --me,
-WHOTOASK_ME, or leave it unset to use your git email.
-
---me scopes the answer; it is not a login. Anyone who can read the index file can
-ask as anyone in it, so treat the index the way you would treat the exports it was
-built from.
+Results cover only conversations you took part in: your own record, the one
+whotoask me shows. A GitHub, Jira, or Confluence sign-in ties it when you index,
+or pick it once with whotoask me pick. Recall takes no name, so it never answers
+for anyone else. The index file itself is yours, so treat it the way you would
+treat the exports it was built from.
 
 Examples:
   whotoask recall "certificate renewal"
-  whotoask recall --me jane@example.com "kafka consumer lag"`,
+  whotoask recall "kafka consumer lag" --limit 10`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ix, err := opts.loadIndex(cmd)
 			if err != nil {
 				return noIndexError(err)
+			}
+			st, err := opts.store()
+			if err != nil {
+				return err
+			}
+			person, err := st.OwnRecord(ix)
+			if err != nil {
+				return err
 			}
 			store, err := opts.loadEpisodes(cmd)
 			if err != nil {
@@ -84,10 +89,6 @@ Examples:
 			if horizon > 0 {
 				res.SetHorizon(time.Duration(horizon) * 24 * time.Hour)
 			}
-			person, err := resolveMe(res, me)
-			if err != nil {
-				return err
-			}
 			query := strings.Join(args, " ")
 			ans := res.Resolve(cmd.Context(),
 				recall.Query{
@@ -101,8 +102,6 @@ Examples:
 		},
 	}
 	cmd.Flags().IntVar(&limit, "limit", 5, "Maximum conversations to return.")
-	cmd.Flags().StringVar(&me, "me", "",
-		"Who is asking: an email or a source identifier. Defaults to "+meEnv+", then your git email.")
 	cmd.Flags().BoolVar(&meaning, "meaning", false,
 		"Match by meaning instead of exact words. Needs an index built with --episodes --embed.")
 	cmd.Flags().BoolVar(&explain, "how", false,
@@ -174,19 +173,6 @@ func warnUnexplained(cmd *cobra.Command, ans recall.Answer, explain bool) {
 			"recall still names who helped and links back to the conversation itself.")
 }
 
-// resolveMe determines who is asking, preferring the flag, then the
-// environment, then the git email. Recall is scoped to one person, so an
-// unidentifiable caller is an error rather than an org-wide search.
-func resolveMe(res *recall.Resolver, flag string) (model.ID, error) {
-	for _, hint := range []string{flag, os.Getenv(meEnv), gitEmail()} {
-		if id := res.Who(hint); id != "" {
-			return id, nil
-		}
-	}
-	return "", fmt.Errorf(
-		"%w: pass --me, set %s, or configure git user.email", ErrNoIdentity, meEnv)
-}
-
 // gitEmail returns the configured git email, which is usually the same address
 // the work tools know a person by. It returns an empty string when git is
 // absent or unconfigured.
@@ -212,8 +198,8 @@ func warnEmptyRecall(cmd *cobra.Command, res *recall.Resolver, ans recall.Answer
 			"No conversations indexed yet: run `whotoask index --source slack --episodes`.")
 	case !res.Known(person):
 		fmt.Fprintf(w,
-			"No indexed conversation includes %s. Check --me, and that the bot can read "+
-				"the channels you talk in.\n", person)
+			"No indexed conversation includes your own record (%s). Check that the bot can "+
+				"read the channels you talk in.\n", person)
 	default:
 		fmt.Fprintln(w,
 			"No match in your conversations. Try other words: matching is on the words used "+

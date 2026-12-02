@@ -218,8 +218,8 @@ func TestReadCommandsOnDemo(t *testing.T) {
 		Args: []string{"archive", "status", "--human"},
 	}, { // Test 10: Archive status as JSON.
 		Args: []string{"archive", "status", "--json"}, WantOut: "{",
-	}, { // Test 11: Recall over the demo person's conversations.
-		Args: []string{"recall", "payment webhook retries", "--me", demoPerson, "--human"},
+	}, { // Test 11: Recall with no record tied says how one gets tied.
+		Args: []string{"recall", "payment webhook retries", "--json"}, Want: ErrNoIdentity,
 	}, { // Test 12: The sample ties no record, so me says how one gets tied.
 		Args: []string{"me", "--json"}, Want: ErrNoIdentity,
 	}, { // Test 13: The attest key prints its id.

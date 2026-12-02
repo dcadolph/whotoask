@@ -9,8 +9,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/dcadolph/whotoask/internal/engine"
 )
 
 // mcpReply is one tools/call response line.
@@ -33,7 +36,10 @@ type mcpReply struct {
 // checks each answer and each refusal.
 func TestMCPTools(t *testing.T) {
 	t.Parallel()
-	dir := savedDemo(t)
+	dir := tiedDemo(t, &engine.SelfRecord{Picked: &engine.SelfEntry{
+		Person: demoPerson, At: time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC),
+	}})
+	me := canonicalIn(t, dir, demoPerson)
 	tests := []struct {
 		Tool      string
 		Args      string
@@ -66,12 +72,12 @@ func TestMCPTools(t *testing.T) {
 		Tool: "whotoask_directory", Args: `{"kind":"topics"}`, WantText: "[",
 	}, { // Test 10: An unknown kind is an error.
 		Tool: "whotoask_directory", Args: `{"kind":"pets"}`, WantError: true, WantText: "unknown kind",
-	}, { // Test 11: Recall answers over the demo person's conversations.
-		Tool: "whotoask_recall", Args: fmt.Sprintf(`{"question":"payment webhook retries","person":%q}`,
-			demoPerson), WantText: "{",
-	}, { // Test 12: Recall needs a person.
-		Tool: "whotoask_recall", Args: `{"question":"payment webhook retries"}`, WantError: true,
-		WantText: "needs a person",
+	}, { // Test 11: Recall answers for your own record.
+		Tool: "whotoask_recall", Args: `{"question":"payment webhook retries"}`,
+		WantText: `"person":"` + me,
+	}, { // Test 12: Recall takes no person.
+		Tool: "whotoask_recall", Args: `{"question":"payment webhook retries","person":"bob@example.com"}`,
+		WantError: true, WantText: "takes no person",
 	}, { // Test 13: Recall needs a question.
 		Tool: "whotoask_recall", Args: `{}`, WantError: true, WantText: "needs a question",
 	}}
@@ -99,6 +105,21 @@ func TestMCPTools(t *testing.T) {
 			t.Errorf("test %d: %s text holds %q: %.200s", testNum, test.Tool, test.NoText,
 				r.Result.Content[0].Text)
 		}
+	}
+}
+
+// TestMCPRecallWithNoRecordTied verifies the recall tool refuses when no record is tied to
+// the user and says so, rather than answering for anyone.
+func TestMCPRecallWithNoRecordTied(t *testing.T) {
+	t.Parallel()
+	got := runMCP(t, savedDemo(t), `{"jsonrpc":"2.0","id":1,"method":"tools/call",`+
+		`"params":{"name":"whotoask_recall","arguments":{"question":"x"}}}`+"\n")
+	r, ok := got[1]
+	if !ok || len(r.Result.Content) == 0 {
+		t.Fatalf("whotoask_recall: no reply: %+v", r)
+	}
+	if !r.Result.IsError || !strings.Contains(r.Result.Content[0].Text, "no record is tied to you") {
+		t.Errorf("whotoask_recall = %+v, want an error saying no record is tied to you", r.Result)
 	}
 }
 

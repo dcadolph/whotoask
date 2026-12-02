@@ -255,12 +255,14 @@ your own access to that tool.
 
     whotoask recall [flags] QUESTION
 
-Results cover only conversations you took part in, so whotoask has to know who you
-are. It takes `--me`, then `WHOTOASK_ME`, then your git email.
+Results cover only conversations you took part in, from your own record: the
+person your GitHub, Jira, or Confluence sign-in names when you index, or the one
+you pick once with `whotoask me pick`. Recall takes no name. With no record tied
+it says how to tie one, and when two sign-ins name different people it names the
+sources.
 
 | Flag                  | Default   | What it does                                     |
 | --------------------- | --------- | ------------------------------------------------ |
-| `--me`                |           | Who is asking: an email or a source identifier such as `slack:U123`. |
 | `--limit`             | `5`       | Maximum conversations to return.                 |
 | `--meaning`           | off       | Match by meaning instead of exact words. Needs an index built with `--episodes --embed`. |
 | `--how`               | off       | Show how it was worked out, for conversations whotoask keeps. Needs `--archive` at index time. |
@@ -273,8 +275,9 @@ are. It takes `--me`, then `WHOTOASK_ME`, then your git email.
 
 Recall is also a Slack command (`/whotoask recall ...` or `recall ...` in a
 mention), where it answers only to the person who asked, and an MCP tool
-(`whotoask_recall`). The web app serves it on localhost only: the serve token
-gates the server, not one person's history.
+(`whotoask_recall`), which answers only for your own record and takes no person.
+The web app serves it on localhost only: the serve token gates the server, not
+one person's history.
 
 ## whotoask near
 

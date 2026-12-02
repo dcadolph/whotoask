@@ -94,8 +94,9 @@ first:
 
 When the person on record has left, ask what happened instead of who to ask. `recall` finds the
 conversation where something was worked out and answers with a pointer: the people, the place,
-the date, and a link back to the tool it happened in. It covers conversations you took part in,
-so it needs to know who you are, from `--me`, `WHOTOASK_ME`, or your git email:
+the date, and a link back to the tool it happened in. It covers only conversations you took part
+in, from your own record: the one a GitHub, Jira, or Confluence sign-in ties when you index, or
+the one you pick once with `whotoask me pick`:
 
     whotoask recall "certificate renewal"
 

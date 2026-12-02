@@ -46,13 +46,15 @@ func TestMeShowsAndPicksYourOwnRecord(t *testing.T) {
 		Want       error
 		WantPerson string
 		WantVia    []string
+		// ThenRecall runs recall on the same directory, which must answer for WantPerson.
+		ThenRecall bool
 	}{{ // Test 0: Nothing tied says how.
 		Dir: savedDemo, Args: []string{"me"}, Want: ErrNoIdentity,
 	}, { // Test 1: A sign-in shows as its source.
 		Dir: signedIn, Args: []string{"me", "--json"}, WantPerson: demoPerson, WantVia: []string{"github"},
 	}, { // Test 2: A first pick ties the record.
 		Dir: savedDemo, Args: []string{"me", "pick", demoPerson, "--json"},
-		WantPerson: demoPerson, WantVia: []string{engine.SelfPicked},
+		WantPerson: demoPerson, WantVia: []string{engine.SelfPicked}, ThenRecall: true,
 	}, { // Test 3: A second pick is refused.
 		Dir: picked, Args: []string{"me", "pick", "bob@example.com"}, Want: engine.ErrSelfPicked,
 	}, { // Test 4: A pick under a sign-in is refused.
@@ -81,6 +83,23 @@ func TestMeShowsAndPicksYourOwnRecord(t *testing.T) {
 			}
 			if got.Name == "" {
 				t.Errorf("me named no one: %s", out)
+			}
+			if !test.ThenRecall {
+				return
+			}
+			out, _, err = runCmd(t, "recall", "payment webhook retries", "--json", "--data-dir", dir)
+			if err != nil {
+				t.Fatalf("recall after the pick: %v", err)
+			}
+			var ans struct {
+				// Person is whose conversations recall read.
+				Person string `json:"person"`
+			}
+			if err := json.Unmarshal(out, &ans); err != nil {
+				t.Fatalf("decode recall: %v\n%s", err, out)
+			}
+			if diff := cmp.Diff(want.Person, ans.Person); diff != "" {
+				t.Errorf("recall person mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

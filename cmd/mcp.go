@@ -1,14 +1,18 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 
 	"github.com/spf13/cobra"
 
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/mcp"
+	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/recall"
 	"github.com/dcadolph/whotoask/internal/resolve"
 )
@@ -34,7 +38,7 @@ who to talk to mid-conversation. Register it once:
                    under mcpServers in claude_desktop_config.json
 
 Tools: whotoask_ask (keyword or semantic order), whotoask_recall (past
-conversations one person took part in), whotoask_person (full
+conversations you took part in, from your own record), whotoask_person (full
 profile), and whotoask_directory (people, channels, teams, topics). There is
 no llm mode here on purpose: the calling agent is already a model, so it
 gets candidates, best match first, with reasons, and does its own reading.
@@ -53,9 +57,17 @@ model. Wiring it in is the opt-in.`,
 			if err != nil {
 				return err
 			}
+			st, err := opts.store()
+			if err != nil {
+				return err
+			}
+			me, noMe := st.OwnRecord(ix)
+			if noMe != nil && !errors.Is(noMe, engine.ErrNoIdentity) {
+				return noMe
+			}
 			srv := mcp.New("whotoask", version, cmd.ErrOrStderr())
 			registerMCPTools(srv, eng, embedModel, ollamaURL)
-			registerRecallTool(srv, eng.Recaller(store))
+			registerRecallTool(srv, eng.Recaller(store), me, noMe)
 			fmt.Fprintln(cmd.ErrOrStderr(), "whotoask mcp: serving on stdio")
 			return srv.Serve(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout())
 		},
@@ -67,50 +79,53 @@ model. Wiring it in is the opt-in.`,
 	return cmd
 }
 
-// registerRecallTool wires the recall tool, which answers what one person
-// worked through before. The caller must name that person, and the answer is
-// scoped to conversations they took part in, so an agent cannot use it to read
-// somebody else's history.
-func registerRecallTool(srv *mcp.Server, res *recall.Resolver) {
+// registerRecallTool wires the recall tool, which answers what the person running whotoask
+// worked through before. It answers only for me, their own record, and takes no person, so an
+// agent cannot use it to read anyone else's history. With no record tied every call returns
+// noMe, which says how one gets tied.
+func registerRecallTool(srv *mcp.Server, res *recall.Resolver, me model.ID, noMe error) {
+	if noMe == nil {
+		noMe = engine.ErrNoIdentity
+	}
 	srv.AddTool(mcp.Tool{
 		Name: "whotoask_recall",
-		Description: "Find the past conversation where a person worked something out, and who " +
-			"was in it. Returns people, place, date, and a link back to the conversation, " +
-			"never the messages themselves. Every answer covers only the named person's own " +
-			"conversations. Ask about the person running whotoask unless told otherwise." +
-			mcpNotFor,
+		Description: "Find the past conversation where the person running whotoask worked something " +
+			"out, and who was in it. Returns people, place, date, and a link back to the " +
+			"conversation, never the messages themselves. It answers only for that person's own " +
+			"record, the one whotoask me shows, and takes no person." + mcpNotFor,
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"question": {"type": "string", "description": "What was worked out, e.g. certificate renewal."},
-				"person": {"type": "string", "description": "Whose history to search: an email, or a source identifier such as slack:U123."},
 				"limit": {"type": "integer", "minimum": 1, "maximum": 25,
 					"description": "Maximum conversations to return, default 5."}
 			},
-			"required": ["question", "person"],
+			"required": ["question"],
 			"additionalProperties": false
 		}`),
 	}, func(ctx context.Context, args json.RawMessage) (string, error) {
 		var in struct {
 			// Question is what the caller is trying to remember.
 			Question string `json:"question"`
-			// Person is whose conversations to search.
-			Person string `json:"person"`
 			// Limit caps conversations returned.
 			Limit int `json:"limit"`
 		}
-		if err := json.Unmarshal(args, &in); err != nil || in.Question == "" {
-			return "", fmt.Errorf("whotoask_recall needs a question")
+		dec := json.NewDecoder(bytes.NewReader(args))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+			return "", errors.New("whotoask_recall takes only a question and a limit: " +
+				"it answers for your own record and takes no person")
 		}
-		person := res.Who(in.Person)
-		if person == "" {
-			return "", fmt.Errorf("whotoask_recall needs a person, such as an email or slack:U123")
+		if in.Question == "" {
+			return "", errors.New("whotoask_recall needs a question")
+		}
+		if me == "" {
+			return "", fmt.Errorf("whotoask_recall: %w", noMe)
 		}
 		if in.Limit <= 0 || in.Limit > mcpAskLimit {
 			in.Limit = 5
 		}
-		return marshalMCP(res.Resolve(ctx,
-			recall.Query{Text: in.Question, Person: person, Limit: in.Limit}))
+		return marshalMCP(res.Resolve(ctx, recall.Query{Text: in.Question, Person: me, Limit: in.Limit}))
 	})
 }
 
