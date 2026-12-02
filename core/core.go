@@ -1265,9 +1265,10 @@ func (h *Handle) ClaimSelf(id string, nowUnix int64) (out string, err error) {
 
 // ForgetPerson purges the person with canonical id from everything the data directory holds,
 // as `whotoask forget` does: the index, the conversations, the recorded facts, the change log,
-// the feedback votes, and the record tied to the user, and lists every identifier they were
-// known by so no later index brings them back. It returns what MyRecord returns afterward. It
-// refuses on the sample company, and for a team of record or anyone not in the index.
+// the feedback votes, the record tied to the user, and every pin, saved ask, page item, and
+// kept question that names them, and lists every identifier they were known by so no later
+// index brings them back. It returns what MyRecord returns afterward. It refuses on the sample
+// company, and for a team of record or anyone not in the index.
 func (h *Handle) ForgetPerson(id string) (out string, err error) {
 	defer rescue("forget person", &err)
 	if _, err := h.built(); err != nil {

@@ -1,0 +1,33 @@
+{
+  "asks": [
+    "who runs terraform"
+  ],
+  "channels": [
+    {
+      "id": "infra",
+      "name": "infra",
+      "present": true,
+      "topic": "kubernetes deploys and oncall",
+      "url": "https://corp.slack.com/archives/C3"
+    },
+    {
+      "id": "C-GONE",
+      "name": "retired-channel",
+      "present": false
+    }
+  ],
+  "id": "743ee36276f5a20d",
+  "name": "Platform on call",
+  "note": "What to read first.",
+  "subjects": [
+    {
+      "heading": "two",
+      "name": "infra",
+      "present": true
+    },
+    {
+      "name": "retired-subject",
+      "present": false
+    }
+  ]
+}

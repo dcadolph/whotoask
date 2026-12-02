@@ -137,6 +137,7 @@ func TestSwiftFixtures(t *testing.T) {
 			t.Fatalf("Add: %v", err)
 		}
 	}
+	var pageID string
 	calls := []struct {
 		Name string
 		Call func() (string, error)
@@ -160,6 +161,8 @@ func TestSwiftFixtures(t *testing.T) {
 		{"team_group", func() (string, error) { return declared.Team("codeowners:acme/docs-crew") }},
 		{"coverage", func() (string, error) { return h.Coverage(`["billing","infra","nosuch"]`) }},
 		{"area_choices", func() (string, error) { return h.AreaChoices() }},
+		{"saved", func() (string, error) { return savedFixture(t, h, &pageID) }},
+		{"page", func() (string, error) { return h.Page(pageID) }},
 		{"search", func() (string, error) { return h.Search("angela", 3) }},
 		{"person", func() (string, error) { return h.Person("angela@example.com") }},
 		{"people", func() (string, error) { return h.People(3) }},
@@ -205,6 +208,48 @@ func TestSwiftFixtures(t *testing.T) {
 				testNum, c.Name, diff)
 		}
 	}
+}
+
+// savedFixture pins a subject and a channel, saves an ask, and builds a page holding a subject,
+// a channel, and an ask on h, beside a pin, a page subject, and a page channel the index does
+// not hold, so the saved and page fixtures carry both forms. It sets id to the page's id and
+// returns what Saved returns.
+func savedFixture(t *testing.T, h *Handle, id *string) (string, error) {
+	t.Helper()
+	for _, call := range []func() (string, error){
+		func() (string, error) { return h.Pin("subject", "infra", "") },
+		func() (string, error) { return h.Pin("channel", "infra", "") },
+		func() (string, error) { return h.SaveAsk("who runs terraform") },
+	} {
+		if _, err := call(); err != nil {
+			return "", err
+		}
+	}
+	raw, err := h.CreatePage("Platform on call", "What to read first.")
+	if err != nil {
+		return "", err
+	}
+	var pg pageView
+	decodeStrict(t, raw, &pg)
+	*id = pg.ID
+	for _, item := range [][2]string{{"subject", "infra"}, {"channel", "infra"}, {"ask", "who runs terraform"}} {
+		if _, err := h.AddToPage(pg.ID, item[0], item[1]); err != nil {
+			return "", err
+		}
+	}
+	if _, err := h.store.UpdateSaved(func(r *engine.SavedRecord) error {
+		if err := r.AddPin(engine.Pin{Kind: engine.PinSubject, Key: "retired-subject"}, "Old"); err != nil {
+			return err
+		}
+		p, _ := r.Page(pg.ID)
+		if err := p.AddItem(engine.ItemSubject, "retired-subject", ""); err != nil {
+			return err
+		}
+		return p.AddItem(engine.ItemChannel, "C-GONE", "retired-channel")
+	}); err != nil {
+		return "", err
+	}
+	return h.Saved()
 }
 
 // newTeamsDataDir saves an index of one person and one CODEOWNERS team that own the same

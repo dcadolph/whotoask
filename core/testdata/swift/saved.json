@@ -1,0 +1,41 @@
+{
+  "asks": [
+    "who runs terraform"
+  ],
+  "groups": [
+    {
+      "name": "Pinned",
+      "pins": [
+        {
+          "key": "infra",
+          "kind": "subject",
+          "name": "infra",
+          "present": true
+        },
+        {
+          "key": "infra",
+          "kind": "channel",
+          "name": "infra",
+          "present": true
+        }
+      ]
+    },
+    {
+      "name": "Old",
+      "pins": [
+        {
+          "key": "retired-subject",
+          "kind": "subject",
+          "name": "retired-subject",
+          "present": false
+        }
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "id": "743ee36276f5a20d",
+      "name": "Platform on call"
+    }
+  ]
+}

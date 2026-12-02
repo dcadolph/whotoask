@@ -1619,17 +1619,29 @@ func TestPanicInWriteLeavesHandleUsable(t *testing.T) {
 	}
 }
 
-// TestEveryExportedCallRescues verifies each exported function in core.go that can return an
-// error opens with defer rescue, so a new call cannot leave a way for a panic to reach the
-// host. Open and Wipe have no seam to panic under, so this is what covers them.
+// TestEveryExportedCallRescues verifies each exported function in every non-test file of the
+// package that can return an error opens with defer rescue, so a new call cannot leave a way for
+// a panic to reach the host. Open and Wipe have no seam to panic under, so this is what covers
+// them. Files are read in name order.
 func TestEveryExportedCallRescues(t *testing.T) {
 	t.Parallel()
-	file, err := parser.ParseFile(token.NewFileSet(), "core.go", nil, 0)
+	paths, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
+	var decls []ast.Decl
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decls = append(decls, file.Decls...)
+	}
 	var got []string
-	for _, decl := range file.Decls {
+	for _, decl := range decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || !fn.Name.IsExported() || fn.Type.Results == nil || !onHandle(fn) {
 			continue
@@ -1646,7 +1658,9 @@ func TestEveryExportedCallRescues(t *testing.T) {
 	want := []string{"Open", "Ask", "Search", "People", "Person", "Departure", "Subjects", "Subject", "MarkSubject", "UnmarkSubject",
 		"Channels", "Channel", "Teams", "Team", "Coverage", "AreaChoices", "MyRecord", "ClaimSelf",
 		"ForgetPerson", "Recall", "Status", "ChangesSince", "Index",
-		"Refresh", "ForgetScopes", "ImportSample", "Wipe"}
+		"Refresh", "ForgetScopes", "ImportSample", "Wipe",
+		"Saved", "Pin", "Unpin", "MovePin", "RenameGroup", "SaveAsk", "UnsaveAsk",
+		"Page", "CreatePage", "EditPage", "DeletePage", "AddToPage", "RemoveFromPage"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("exported calls mismatch (-want +got):\n%s", diff)
 	}
