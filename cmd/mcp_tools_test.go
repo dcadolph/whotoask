@@ -69,7 +69,7 @@ func TestMCPTools(t *testing.T) {
 	}, { // Test 8: Teams list.
 		Tool: "whotoask_directory", Args: `{"kind":"teams"}`, WantText: "[",
 	}, { // Test 9: Topics list.
-		Tool: "whotoask_directory", Args: `{"kind":"topics"}`, WantText: "[",
+		Tool: "whotoask_directory", Args: `{"kind":"topics"}`, WantText: "[", NoText: "\"lead\"",
 	}, { // Test 10: An unknown kind is an error.
 		Tool: "whotoask_directory", Args: `{"kind":"pets"}`, WantError: true, WantText: "unknown kind",
 	}, { // Test 11: Recall answers for your own record.

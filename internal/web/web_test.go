@@ -1700,6 +1700,21 @@ func TestMyTeamJumpsToYourOwnRecord(t *testing.T) {
 	}
 }
 
+// TestTopicRowsNameNoLead verifies a subject row in the directory names no one: who to ask is
+// the answer to a question, and a click on the row asks it.
+func TestTopicRowsNameNoLead(t *testing.T) {
+	t.Parallel()
+	row := funcBody(t, readStatic(t, "app.js"), "dirTopicRow")
+	for _, bad := range []string{".lead", "row-lead"} {
+		if strings.Contains(row, bad) {
+			t.Errorf("dirTopicRow holds %q, so a subject row names its lead", bad)
+		}
+	}
+	if strings.Contains(readStatic(t, "style.css"), "row-lead") {
+		t.Error("style.css still styles a row's lead")
+	}
+}
+
 // TestRecallCanBeTakenWithYou covers the trenches half of the product. "How did
 // we solve this last time" is an answer that goes into a runbook or a reply, so
 // a whole session has to leave, not one card at a time.

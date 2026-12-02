@@ -1055,16 +1055,6 @@ function dirTopicRow(t) {
   card.tabIndex = 0;
   card.title = "Ask about this subject";
   card.appendChild(el("span", "name", t.name));
-  // Who to ask, without a second click. A count alone makes every row look the
-  // same and answers nothing.
-  if (t.lead) {
-    // Say what the name is. A person's name floating mid-row is read as a
-    // label for the row rather than as the answer to "who is the lead".
-    const lead = el("span", "sub row-lead");
-    lead.appendChild(el("span", "row-lead-label", "lead on record"));
-    lead.appendChild(document.createTextNode(t.lead));
-    card.appendChild(lead);
-  }
   const people = t.people + (t.people === 1 ? " person" : " people");
   // Nobody working on something several people know is the finding worth
   // seeing in a list, so it is said rather than left to arithmetic.

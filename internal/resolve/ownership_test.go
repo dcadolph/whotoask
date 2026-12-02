@@ -9,8 +9,8 @@ import (
 	"github.com/dcadolph/whotoask/internal/index"
 )
 
-// TestOwnershipNamesTheRiskLead checks ownership, risk, and the directory name
-// the same lead for one subject. A broad colleague with more focused changes in
+// TestOwnershipNamesTheRiskLead checks ownership and risk name the same lead
+// for one subject. A broad colleague with more focused changes in
 // the area than its owner, the shape that once made ownership name somebody
 // other than the lead risk printed, must not be the actual owner, and the
 // owner of record who leads it holds it.
@@ -46,11 +46,6 @@ func TestOwnershipNamesTheRiskLead(t *testing.T) {
 		}
 		if a.Topic == "payments" && a.Standing != StandingHeld {
 			t.Errorf("payments standing = %q, want held by its lead", a.Standing)
-		}
-	}
-	for _, row := range BuildDirectory(ix).Topics {
-		if row.Lead != lead[row.Name] {
-			t.Errorf("%s: directory lead %q, risk lead %q", row.Name, row.Lead, lead[row.Name])
 		}
 	}
 }

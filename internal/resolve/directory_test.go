@@ -15,10 +15,9 @@ import (
 	"github.com/dcadolph/whotoask/internal/model"
 )
 
-// TestBuildDirectory verifies the directory lists people, channels, teams,
-// and topics with counts, sorted for browsing.
-func TestBuildDirectory(t *testing.T) {
-	t.Parallel()
+// newDirectoryIndex returns an index of two people on one team, the subjects they work on, and
+// one channel.
+func newDirectoryIndex() *index.Index {
 	ix := index.New()
 	ix.Build([]connector.Record{{
 		Kind: connector.KindPerson, Email: "zoe@x.com", Name: "Zoe Lang",
@@ -31,8 +30,14 @@ func TestBuildDirectory(t *testing.T) {
 		Kind: connector.KindChannel, Name: "pay-help", Title: "billing questions",
 		Members: []string{"zoe@x.com"}, Source: "t",
 	}})
+	return ix
+}
 
-	d := BuildDirectory(ix)
+// TestBuildDirectory verifies the directory lists people, channels, teams,
+// and topics with counts, sorted for browsing.
+func TestBuildDirectory(t *testing.T) {
+	t.Parallel()
+	d := BuildDirectory(newDirectoryIndex())
 
 	if len(d.People) != 2 || d.People[0].Name != "Al Ono" || d.People[1].Name != "Zoe Lang" {
 		t.Errorf("people = %+v, want Al then Zoe by name", d.People)
@@ -47,15 +52,38 @@ func TestBuildDirectory(t *testing.T) {
 		d.Teams[0].People != 2 || d.Teams[0].Org != "Payments" {
 		t.Errorf("teams = %+v", d.Teams)
 	}
-	// A subject row says who holds the most of it, so the list answers without
-	// another click, and how many still work on it, so a subject several people
-	// know and nobody touches is visible rather than hidden behind a headcount.
+	// A subject row says how many people are on record and how many still work
+	// on it, and names no one.
 	want := []DirectoryTopic{
-		{Name: "billing", People: 2, Lead: "Al Ono"},
-		{Name: "retries", People: 1, Lead: "Zoe Lang"},
+		{Name: "billing", People: 2},
+		{Name: "retries", People: 1},
 	}
 	if diff := cmp.Diff(want, d.Topics); diff != "" {
 		t.Errorf("topics mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestDirectoryTopicRowsNameNoOne verifies a subject row carries only the subject and its
+// counts, so no reader of the directory gets a list of subjects with a person beside each.
+func TestDirectoryTopicRowsNameNoOne(t *testing.T) {
+	t.Parallel()
+	d := BuildDirectory(newDirectoryIndex())
+	if len(d.Topics) == 0 {
+		t.Fatal("the directory lists no subjects")
+	}
+	for _, row := range d.Topics {
+		raw, err := json.Marshal(row)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		var keys map[string]any
+		if err := json.Unmarshal(raw, &keys); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		want := []string{"active", "name", "people"}
+		if diff := cmp.Diff(want, slices.Sorted(maps.Keys(keys))); diff != "" {
+			t.Errorf("%s row keys mismatch (-want +got):\n%s", row.Name, diff)
+		}
 	}
 }
 

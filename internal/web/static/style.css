@@ -1015,15 +1015,6 @@ section h2 {
   .person-contact { display: none; }
 }
 
-/* A roster row's lead: the label is quiet, the person is not. */
-.row-lead-label {
-  color: var(--muted);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  margin-right: 7px;
-}
-
 /* The profile header reads like a person: face, name, role, and the close
    control at the end of the same row. */
 .modal-head {

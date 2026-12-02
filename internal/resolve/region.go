@@ -98,8 +98,8 @@ func Regions(ix *index.Index, limit int) []Region {
 
 // leads names the person every real subject rests on, in one pass. It is the
 // one definition of a subject's lead on record: risk, departure, joined work,
-// ownership, and the directory all read it, so no two of them can name
-// different people for the same subject.
+// and ownership all read it, so no two of them can name different people for
+// the same subject.
 //
 // Ownership once ranked by focused work alone and named a different person
 // for a subject than risk did. Measured on the generated company, whose true

@@ -76,16 +76,13 @@ type DirectoryTeam struct {
 	Group bool `json:"group,omitempty"`
 }
 
-// DirectoryTopic is one row of the topic directory.
+// DirectoryTopic is one row of the topic directory. A row names no one: who to ask about a
+// subject is the answer to a question, so a row leads to ask.
 type DirectoryTopic struct {
 	// Name is the topic slug, which doubles as its display name.
 	Name string `json:"name"`
 	// People is how many people carry the topic.
 	People int `json:"people"`
-	// Lead is the display name of the subject's lead on record, the same person
-	// risk and ownership name, so a row says who to ask without another click.
-	// Empty when nobody has done work on it beyond being assigned it.
-	Lead string `json:"lead,omitempty"`
 	// Active is how many of those people have worked on it lately. A subject
 	// several people know and nobody still touches is the interesting case, and
 	// a bare head count hides it.
@@ -185,12 +182,8 @@ func BuildDirectory(ix *index.Index) Directory {
 	// empty page.
 	groups := topicGroups(ix)
 	holders := subjectHolders(ix, groups)
-	lead := leads(ix)
 	for name, people := range holders {
 		row := DirectoryTopic{Name: name, People: len(people)}
-		if who := lead[model.ID(name)]; who != "" {
-			row.Lead = personName(ix, who)
-		}
 		for id := range people {
 			p := g.People[id]
 			if p == nil || p.Deactivated() {

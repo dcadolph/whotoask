@@ -819,7 +819,9 @@ without running a query. People are listed by name with their title, team, and
 org. A people row holds the person's id, name, email, title, team, org, the
 deactivated mark, and their manager's id, and says nothing about what the person
 is on record for. The topics section lists each subject with how many people are
-on record for it. The teams section lists each team of record with its org and
+on record for it and how many of them still work on it. A subject row names no
+one: who to ask is the answer to a question, so in the web UI a row runs `ask` on
+the subject. The teams section lists each team of record with its org and
 how many people are on it, and each CODEOWNERS group marked as one. A team row
 names no subjects, since a team is a list of people and never an area. The web
 UI's directory and the MCP tool `whotoask_directory` serve the same rows.
