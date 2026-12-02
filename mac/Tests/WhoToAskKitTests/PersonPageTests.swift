@@ -72,12 +72,15 @@ extension ViewTests {
     @MainActor
     @Suite
     struct PersonPageTests {
-        // noSubject is the empty row's words as recognition reads them, without the period.
-        static let noSubject = String(PersonPage.noSubject.dropLast())
+        // nothingLead opens the empty row, short enough that wrapping never splits it.
+        static let nothingLead = "Nothing in Git"
+        // managersLead opens the empty row's reason for someone with reports.
+        static let managersLead = "Managers often"
 
         // render hosts the page for person at the default width and returns the lines it draws.
         func render(_ person: SamplePerson) async throws -> [String] {
-            let page = PersonPage(person: person.detail, risk: person.risk, model: person.model)
+            let page = PersonPage(person: person.detail, risk: person.risk, model: person.model,
+                                  sources: ["Git", "Slack"])
             let hosted = host(page, size: NSSize(width: PageGrid.Kind.listPane.standard, height: 1600))
             defer { hosted.window.close() }
             await hosted.steady()
@@ -97,7 +100,9 @@ extension ViewTests {
             #expect(!reports.isEmpty)
             #expect(person.risk.isEmpty)
             let got = try await render(person)
-            #expect(count(Self.noSubject, in: got) == 1, "\(got)")
+            #expect(count(Self.nothingLead, in: got) == 1, "\(got)")
+            #expect(count(Self.managersLead, in: got) == 1, "\(got)")
+            #expect(count(PersonPage.worksOnHead, in: got) == 1, "\(got)")
             #expect(count(PersonPage.reportsHead, in: got) == 1, "\(got)")
             for report in reports {
                 #expect(count(report.name, in: got) >= 1, "\(report.name) in \(got)")
@@ -122,7 +127,7 @@ extension ViewTests {
             #expect(!person.risk.isEmpty)
             let got = try await render(person)
             #expect(count(PersonPage.reportsHead, in: got) == 0, "\(got)")
-            #expect(count(Self.noSubject, in: got) == 0, "\(got)")
+            #expect(count(Self.nothingLead, in: got) == 0, "\(got)")
             let email = try #require(person.detail.email)
             #expect(count(email, in: got) == 1, "\(got)")
         }

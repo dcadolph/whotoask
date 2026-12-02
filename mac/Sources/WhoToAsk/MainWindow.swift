@@ -399,7 +399,7 @@ struct MainWindowView: View {
             if let detail = person.detail {
                 PersonPage(person: detail, risk: person.risk, model: person, roles: roles, openPerson: openPerson,
                            openSubject: openSubject, openTeam: openTeam, failed: settings.failedSources,
-                           openSettings: showSettings)
+                           openSettings: showSettings, sources: settings.indexedSources)
             }
         case .loading:
             LoadingPage()
