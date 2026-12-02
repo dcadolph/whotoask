@@ -20,6 +20,20 @@ var bigSourceOrder = []string{ //nolint:gochecknoglobals // Not modified, simpli
 	"org-csv", "codeowners", "slack", "github", "jira", "confluence", "pagerduty", "git",
 }
 
+// rebuilt rebuilds ix in memory from its own source records, the way BuildBigIndex builds it,
+// so a comparison against another rebuild differs only in what the test changed, and not in
+// the vectors a saved index keeps at lower precision.
+func rebuilt(t *testing.T, ix *index.Index) *index.Index {
+	t.Helper()
+	out := index.New()
+	for _, name := range bigSourceOrder {
+		out.Add(ix.SourceRecords(name))
+	}
+	out.AutoJoin()
+	out.Canonicalize()
+	return out
+}
+
 // withoutTeamRecords rebuilds ix from its own source records with every
 // CODEOWNERS team record removed, the way BuildBigIndex builds it.
 func withoutTeamRecords(t *testing.T, ix *index.Index) *index.Index {
@@ -72,10 +86,7 @@ func peopleKeys(ms []model.Match) []peopleKey {
 // labeled with their org chart team, and never among the people.
 func TestTeamsOfRecordOnTheSample(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	k := resolve.NewKeyword(ix)
 	tests := []struct {
 		Query         string
@@ -161,11 +172,8 @@ func TestTeamsOfRecordOnTheSample(t *testing.T) {
 // and order.
 func TestTeamsLeavePeopleRankingUnchanged(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
-	with, without := resolve.NewKeyword(ix), resolve.NewKeyword(withoutTeamRecords(t, ix))
+	ix := bigIndex(t)
+	with, without := resolve.NewKeyword(rebuilt(t, ix)), resolve.NewKeyword(withoutTeamRecords(t, ix))
 	queries := []string{"legal", "benefits", "contracts", "who owns contracts", "kafka lag"}
 	for id := range ix.Graph.Topics {
 		queries = append(queries, string(id))
@@ -201,10 +209,7 @@ func (s stubChat) Chat(context.Context, string, string) (string, error) { return
 // team handle first.
 func TestLLMSummaryNeverNamesATeam(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	tests := []struct {
 		Reply string
 	}{{ // Test 0: An unusable reply falls back to keyword order.

@@ -15,20 +15,17 @@ import (
 func TestEpisodesStoreNoLocalLinks(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		Build func(string) (*index.Index, error)
+		Build func(*testing.T) *index.Index
 		Eps   func(*index.Index) (*episode.Store, error)
 	}{{ // Test 0: The small company.
-		Build: BuildIndex, Eps: BuildEpisodes,
+		Build: buildSmall, Eps: BuildEpisodes,
 	}, { // Test 1: The large company.
-		Build: BuildBigIndex, Eps: BuildBigEpisodes,
+		Build: func(t *testing.T) *index.Index { return bigIndex(t) }, Eps: BuildBigEpisodes,
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
 			t.Parallel()
-			ix, err := test.Build(t.TempDir())
-			if err != nil {
-				t.Fatalf("build index: %v", err)
-			}
+			ix := test.Build(t)
 			store, err := test.Eps(ix)
 			if err != nil {
 				t.Fatalf("build episodes: %v", err)
@@ -74,4 +71,14 @@ func TestStableLinks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// buildSmall builds the small company's index under a temporary directory.
+func buildSmall(t *testing.T) *index.Index {
+	t.Helper()
+	ix, err := BuildIndex(t.TempDir())
+	if err != nil {
+		t.Fatalf("build index: %v", err)
+	}
+	return ix
 }

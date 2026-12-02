@@ -64,10 +64,7 @@ func departedIDs(ix *index.Index) map[model.ID]bool {
 // in Departed below the owner.
 func TestDepartedOnTheSample(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	leaver := sampleLeaver(t, ix)
 	if leaver.Topics["kafka"] == 0 {
 		t.Errorf("the leaver %s holds no kafka weight: %v", leaver.ID, leaver.Topics)
@@ -99,10 +96,7 @@ func TestDepartedOnTheSample(t *testing.T) {
 // under them.
 func TestDepartedLeaveActiveRankingUnchanged(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := rebuilt(t, bigIndex(t))
 	leaver := sampleLeaver(t, ix)
 	plain := withoutAccountStatus(t, ix)
 	if got, want := model.PeopleCount(ix.Graph.People), model.PeopleCount(plain.Graph.People); got != want {
@@ -168,10 +162,7 @@ func TestDepartedLeaveActiveRankingUnchanged(t *testing.T) {
 // way a real workspace sends it: on her Slack record, through the connector.
 func TestDepartedSampleRecordsCarryStatus(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	gone := 0
 	for _, rec := range ix.SourceRecords("slack") {
 		if rec.Kind == connector.KindPerson && rec.Account == model.AccountDeactivated {

@@ -28,6 +28,7 @@ import (
 // own answer key. Put it first and a lone spreadsheet scores 0.633. That is why
 // it is ordered last here, and why any future ablation has to account for it.
 func TestWhatEachSourceIsWorth(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds eight indexes")
 	}
@@ -42,34 +43,34 @@ func TestWhatEachSourceIsWorth(t *testing.T) {
 	// Everything before it is work: what people committed, filed, wrote, and
 	// were paged for.
 	order := []string{"git", "github", "jira", "confluence", "pagerduty", "slack", "codeowners", "org-csv"}
-	only := map[string]bool{}
 	for i, name := range order {
-		only[name] = true
-		set := make(map[string]bool, len(only))
-		for k, v := range only {
-			set[k] = v
+		set := make(map[string]bool, i+1)
+		for _, k := range order[:i+1] {
+			set[k] = true
 		}
-		ix, err := buildIndexFrom(t.TempDir(), BigSpec(), set)
-		if err != nil {
-			t.Fatalf("%d sources: %v", i+1, err)
-		}
-		byStyle, _ := scoreBrain(ix, cases)
-		var top1, top3, asked int
-		for style, tally := range byStyle {
-			if style == "anchored" {
-				continue
+		t.Run(fmt.Sprintf("%d sources", i+1), func(t *testing.T) {
+			t.Parallel()
+			ix, err := buildIndexFrom(t.TempDir(), BigSpec(), set)
+			if err != nil {
+				t.Fatalf("%d sources: %v", i+1, err)
 			}
-			top1 += tally[0]
-			top3 += tally[1]
-			asked += tally[2]
-		}
-		if asked == 0 {
-			t.Logf("%2d sources (+%-11s) nothing answerable", i+1, name)
-			continue
-		}
-		t.Logf("%2d sources (+%-11s) p@1 %.3f  p@3 %.3f  people %d",
-			i+1, name, float64(top1)/float64(asked), float64(top3)/float64(asked),
-			len(ix.Graph.People))
+			byStyle, _ := scoreBrain(ix, cases)
+			var top1, top3, asked int
+			for style, tally := range byStyle {
+				if style == "anchored" {
+					continue
+				}
+				top1 += tally[0]
+				top3 += tally[1]
+				asked += tally[2]
+			}
+			if asked == 0 {
+				t.Logf("%2d sources (+%-11s) nothing answerable", i+1, name)
+				return
+			}
+			t.Logf("%2d sources (+%-11s) p@1 %.3f  p@3 %.3f  people %d",
+				i+1, name, float64(top1)/float64(asked), float64(top3)/float64(asked),
+				len(ix.Graph.People))
+		})
 	}
-	_ = fmt.Sprint()
 }

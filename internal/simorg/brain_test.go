@@ -132,11 +132,7 @@ func scoreBrain(ix *index.Index, cases []brainCase) (map[string][3]int, []string
 // slip past.
 func TestBigCompanyBrain(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	ix, err := BuildBigIndex(dir)
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	c := buildCompany(BigSpec())
 	cases := brainGauntlet(c)
 
@@ -178,10 +174,7 @@ func TestBigCompanyBrain(t *testing.T) {
 // routes that question to.
 func TestEverydayLanguageBrain(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	c := buildCompany(BigSpec())
 	ownerOf := func(topic string) model.ID {
 		for s := range subjects {
@@ -258,10 +251,7 @@ func TestEverydayLanguageBrain(t *testing.T) {
 // bridge.
 func TestSquadOwnedAreasJudgedInTheGauntlet(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
+	ix := bigIndex(t)
 	report := resolve.Ownership(ix)
 	if report.GroupOwned != 0 {
 		t.Errorf("groupOwned = %d, want every squad matched to its team", report.GroupOwned)
@@ -296,10 +286,7 @@ func TestSquadOwnedAreasJudgedInTheGauntlet(t *testing.T) {
 // them. An owner who has left must lead the departed list instead.
 func TestAddedSubjectsNameTheirOwner(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	c := buildCompany(BigSpec())
 	wide := 0
 	for s := firstSubjects; s < len(subjects); s++ {

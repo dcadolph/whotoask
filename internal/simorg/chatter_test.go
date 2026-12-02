@@ -51,10 +51,7 @@ func shownChannels(ms []model.ChannelMatch) []shownMatch {
 // kept.
 func TestResolvePrefixConsistent(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	res := resolve.NewKeyword(ix)
 	tests := []struct {
 		Query string
@@ -106,10 +103,7 @@ func TestResolvePrefixConsistent(t *testing.T) {
 // Filling the limit after the filter brought exactly these back once.
 func TestAnswerDropsTieReach(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	const query = "kafka lag"
 	people, _ := ix.SearchSplit(query, index.EvidenceWindow)
 	var reach []model.ID
@@ -154,10 +148,7 @@ func TestAnswerDropsTieReach(t *testing.T) {
 // names Carlton Halpert and then Phyllis Darmody.
 func TestAnswerFillsPastChatter(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	ans, err := resolve.NewKeyword(ix).Resolve(context.Background(), "contracts", 2)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
@@ -177,10 +168,7 @@ func TestAnswerFillsPastChatter(t *testing.T) {
 // with a recruiter and a benefits channel.
 func TestAnswerDropsChatter(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	res := resolve.NewKeyword(ix)
 	trimmed := 0
 	for _, s := range subjects {

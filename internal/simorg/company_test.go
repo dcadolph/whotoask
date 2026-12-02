@@ -10,10 +10,7 @@ import (
 // Test 0: The big demo company builds at scale with expertise and show names.
 func TestBuildBigIndex(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	t.Logf("people=%d channels=%d", len(ix.Graph.People), len(ix.Graph.Channels))
 
 	names := make([]string, 0, 14)
@@ -84,10 +81,7 @@ func TestBuildBigIndex(t *testing.T) {
 // one of the planted ones, so an empty row in the sample is always worth a look.
 func TestBigCompanyFullyPopulated(t *testing.T) {
 	t.Parallel()
-	ix, err := BuildBigIndex(t.TempDir())
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	c := buildCompany(BigSpec())
 	g := ix.Graph
 	onRecord := resolve.OnRecordPeople(ix)

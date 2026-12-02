@@ -15,11 +15,7 @@ import (
 // graph was simply empty, and the only way that showed was by looking at it.
 func TestGeneratedCompanyHasWorkThatCrossesAreas(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	ix, err := BuildBigIndex(dir)
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 
 	tied := 0
 	for _, topic := range ix.Graph.Topics {
@@ -74,11 +70,7 @@ func TestGeneratedCompanyHasWorkThatCrossesAreas(t *testing.T) {
 // corner of it.
 func TestGeneratedCompanyHasWorkOneLeadHolds(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	ix, err := BuildBigIndex(dir)
-	if err != nil {
-		t.Fatalf("BuildBigIndex: %v", err)
-	}
+	ix := bigIndex(t)
 	regions := resolve.Regions(ix, 0)
 	if len(regions) == 0 {
 		t.Fatal("no joined work found, so the demo shows an empty panel where the finding belongs")
