@@ -361,7 +361,7 @@ struct SearchStateTests {
         _ = try await core.index("org-csv", flags: ["--file", csv.path], now: start.addingTimeInterval(10))
 
         let defaults = try #require(UserDefaults(suiteName: "whotoask-test-\(UUID().uuidString)"))
-        defaults.set(start.addingTimeInterval(1), forKey: SearchModel.lastLookKey)
+        defaults.set(start.addingTimeInterval(1), forKey: LastLook.key)
         let model = SearchModel(core: core, delay: .milliseconds(200), defaults: defaults) { _ in true }
         await model.opened(now: start.addingTimeInterval(11))
         try #require(!model.changes.isEmpty)
@@ -424,18 +424,18 @@ struct SearchStateTests {
 
         await model.opened()
         model.closed()
-        #expect(defaults.object(forKey: SearchModel.lastLookKey) == nil)
+        #expect(defaults.object(forKey: LastLook.key) == nil)
 
         let last = Date(timeIntervalSince1970: 1000)
-        defaults.set(last, forKey: SearchModel.lastLookKey)
+        defaults.set(last, forKey: LastLook.key)
         await model.opened()
         model.closed()
-        #expect(defaults.object(forKey: SearchModel.lastLookKey) as? Date == last)
+        #expect(defaults.object(forKey: LastLook.key) as? Date == last)
 
         try FileManager.default.removeItem(at: changes)
         await model.opened()
         model.closed(now: last.addingTimeInterval(5))
-        #expect(defaults.object(forKey: SearchModel.lastLookKey) as? Date == last.addingTimeInterval(5))
+        #expect(defaults.object(forKey: LastLook.key) as? Date == last.addingTimeInterval(5))
     }
 
     // Test 4: Asking ends when the answer lands, and a core swapped in while a question is out

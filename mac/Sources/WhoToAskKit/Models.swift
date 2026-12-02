@@ -1085,3 +1085,104 @@ public struct AreaChoiceList: Codable, Sendable {
     // choices are the subjects and folders, sorted by name.
     public let choices: [AreaChoice]
 }
+
+// SavedPin is one pinned subject or channel. It never names a person.
+public struct SavedPin: Codable, Hashable, Sendable {
+    // kind says whether the pin is a subject or a channel.
+    public let kind: PinKind
+    // key is the subject's name as the index holds it, or the channel's id.
+    public let key: String
+    // name is the subject's name, or the channel's name without a leading #.
+    public let name: String
+    // present reports whether the index holds the subject or channel now.
+    public let present: Bool
+}
+
+// PinGroupAnswer is one named group of pins, in the order they were pinned.
+public struct PinGroupAnswer: Codable, Hashable, Sendable {
+    // name is the group's name.
+    public let name: String
+    // pins are the group's pins in the order pinned.
+    public let pins: [SavedPin]
+}
+
+// PageRef names one page in the list of pages.
+public struct PageRef: Codable, Hashable, Sendable, Identifiable {
+    // id is the page's id, which Page takes.
+    public let id: String
+    // name is the page's name.
+    public let name: String
+}
+
+// SavedAnswer is everything kept from the app on this Mac: pins in groups, saved asks newest
+// first, and pages by name. It holds no person and no count.
+public struct SavedAnswer: Codable, Equatable, Sendable {
+    // groups are the pin groups in the order they were made.
+    public let groups: [PinGroupAnswer]
+    // asks are the saved questions, newest first.
+    public let asks: [String]
+    // pages are the pages by name, ignoring case.
+    public let pages: [PageRef]
+}
+
+// PageSubject is one subject on a page.
+public struct PageSubject: Codable, Hashable, Sendable {
+    // name is the subject's name as the index holds it.
+    public let name: String
+    // heading is how many people with an open account are on record for it, nil when the index
+    // holds the subject no more.
+    public var heading: Heading? = nil
+    // present reports whether the index holds the subject now.
+    public let present: Bool
+}
+
+// PageChannel is one channel on a page.
+public struct PageChannel: Codable, Hashable, Sendable {
+    // id is the channel's id, which Channel takes.
+    public let id: String
+    // name is the channel name without a leading #.
+    public let name: String
+    // topic is the channel's stated topic, nil when the index holds the channel no more.
+    public var topic: String? = nil
+    // url opens the channel in its source tool, nil when the index holds the channel no more.
+    public var url: String? = nil
+    // present reports whether the index holds the channel now.
+    public let present: Bool
+}
+
+// PageAnswer is one page: its name, its note, and the subjects, channels, and questions on it in
+// the order added. It holds no person field.
+public struct PageAnswer: Codable, Equatable, Sendable, Identifiable {
+    // id is the page's id.
+    public let id: String
+    // name is the page's name.
+    public let name: String
+    // note says what the page is for, empty when there is none.
+    public let note: String
+    // subjects are the subjects on the page.
+    public let subjects: [PageSubject]
+    // channels are the channels on the page.
+    public let channels: [PageChannel]
+    // asks are the questions on the page.
+    public let asks: [String]
+}
+
+// HistoryEntry is one question kept on this Mac and when it was kept.
+public struct HistoryEntry: Codable, Hashable, Sendable {
+    // question is the question as normalized.
+    public let question: String
+    // at is when it was kept, RFC 3339.
+    public let at: String
+}
+
+// HistoryAnswer is every question kept on this Mac, newest first.
+public struct HistoryAnswer: Codable, Equatable, Sendable {
+    // entries are the kept questions, newest first.
+    public let entries: [HistoryEntry]
+}
+
+// RecordedAsk reports whether a question was kept in history.
+public struct RecordedAsk: Codable, Equatable, Sendable {
+    // kept is true when the question was kept, false when it was too long or named a person.
+    public let kept: Bool
+}

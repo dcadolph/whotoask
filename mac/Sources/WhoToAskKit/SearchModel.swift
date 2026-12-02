@@ -52,8 +52,8 @@ public final class SearchModel: ObservableObject {
     private let opener: (URL) -> Bool
     // delay is how long typing must pause before a question is asked.
     private let delay: Duration
-    // defaults keeps the last look across launches.
-    private let defaults: UserDefaults
+    // look keeps the last look across launches.
+    private let look: LastLook
     // pending is the debounced question waiting for typing to pause.
     private var pending: Task<Void, Never>?
     // answered is the query the shown results answer.
@@ -71,7 +71,7 @@ public final class SearchModel: ObservableObject {
         self.core = core
         self.opener = opener
         self.delay = delay
-        self.defaults = defaults
+        look = LastLook(defaults: defaults)
         if core == nil {
             message = openError ?? "The index did not open."
         }
@@ -155,9 +155,6 @@ public final class SearchModel: ObservableObject {
         }
     }
 
-    // lastLookKey is the UserDefaults key for when the menu last closed.
-    public static let lastLookKey = "WhoToAskLastLook"
-
     // opened answers the shown question again, since the index may have changed while the window
     // was closed, then shows what changed since the last look. The first open ever starts the
     // clock and shows nothing, since everything would count as new. A read that fails starts
@@ -168,19 +165,17 @@ public final class SearchModel: ObservableObject {
         if !answered.isEmpty {
             await reask()
         }
-        let last = defaults.object(forKey: Self.lastLookKey) as? Date
+        let last = look.read()
         guard let answer = try? await core.changes(since: last ?? now) else { return }
         lookedRead = true
-        if last == nil {
-            defaults.set(now, forKey: Self.lastLookKey)
-        }
+        look.start(now: now)
         changes = last == nil ? [] : ChangeSummary.lines(answer.changes)
     }
 
     // closed moves the last look to now, if the open that this close ends read the changes.
     public func closed(now: Date = Date()) {
         guard lookedRead else { return }
-        defaults.set(now, forKey: Self.lastLookKey)
+        look.move(now: now)
     }
 
     // typed asks about text once typing pauses, replacing any question still waiting.

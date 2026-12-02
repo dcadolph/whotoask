@@ -440,6 +440,40 @@ struct DecodeTests {
         #expect(hits.map(\.isDeactivated) == [true, false])
         #expect(hits.map(\.role) == ["Account closed, SRE", "Billing"])
     }
+
+    // decodesSaved decodes the pins in their groups, a pin gone from the index, the saved asks,
+    // and the pages.
+    @Test func decodesSaved() throws {
+        let got: SavedAnswer = try Core.decode(fixture("saved"))
+        #expect(got.groups.map(\.name) == ["Pinned", "Old"])
+        #expect(got.groups.first?.pins.map(\.kind) == [.subject, .channel])
+        #expect(got.groups.first?.pins.allSatisfy(\.present) == true)
+        #expect(got.groups.last?.pins.first?.present == false)
+        #expect(got.asks == ["who runs terraform"])
+        #expect(got.pages.map(\.name) == ["Platform on call"])
+        #expect(got.pages.first?.id.count == 16)
+    }
+
+    // decodesPage decodes a page's note and items, with the heading, topic, and link absent on
+    // the items the index holds no more.
+    @Test func decodesPage() throws {
+        let got: PageAnswer = try Core.decode(fixture("page"))
+        #expect(got.name == "Platform on call" && got.note == "What to read first.")
+        #expect(got.subjects.map(\.heading) == [.two, nil])
+        #expect(got.subjects.map(\.present) == [true, false])
+        #expect(got.channels.first?.topic == "kubernetes deploys and oncall")
+        #expect(got.channels.first?.url?.hasPrefix("https://") == true)
+        #expect(got.channels.last?.present == false)
+        #expect(got.channels.last?.topic == nil && got.channels.last?.url == nil)
+        #expect(got.asks == ["who runs terraform"])
+    }
+
+    // decodesHistory decodes the kept questions newest first, each with when it was kept.
+    @Test func decodesHistory() throws {
+        let got: HistoryAnswer = try Core.decode(fixture("history"))
+        #expect(got.entries.map(\.question) == ["who knows billing retries", "who runs terraform"])
+        #expect(got.entries.allSatisfy { IndexFooter.date($0.at) != nil })
+    }
 }
 
 // MyRecordDecodeTests decode the own record answers and check the one line My record shows.

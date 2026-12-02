@@ -28,6 +28,9 @@ public final class Core: @unchecked Sendable {
     private let reads = DispatchQueue(label: "com.dcadolph.whotoask.core.reads", attributes: .concurrent)
     // writes runs Index and Refresh one at a time.
     private let writes = DispatchQueue(label: "com.dcadolph.whotoask.core.writes")
+    // saves runs the writes to pins, saved asks, pages, and history one at a time, apart from
+    // writes, so a pin never waits behind a refresh.
+    private let saves = DispatchQueue(label: "com.dcadolph.whotoask.core.saves")
 
     // init wraps a handle already opened.
     private init(handle: CoreHandle) {
@@ -202,6 +205,92 @@ public final class Core: @unchecked Sendable {
     // importSample loads the sample company bundled at dir into the data directory.
     public func importSample(from dir: URL, now: Date = Date()) async throws -> SampleResult {
         try await run(on: writes) { self.handle.importSample(dir.path, nowUnix: Self.unix(now), error: $0) }
+    }
+
+    // saved returns the pins in their groups, the saved asks newest first, and the pages by name.
+    public func saved() async throws -> SavedAnswer {
+        try await run { self.handle.saved($0) }
+    }
+
+    // pin pins the subject or channel key to group, or to Pinned when group is blank.
+    public func pin(_ kind: PinKind, key: String, group: String = "") async throws -> SavedAnswer {
+        try await run(on: saves) { self.handle.pin(kind.rawValue, key: key, group: group, error: $0) }
+    }
+
+    // unpin takes the pin of kind and key off whatever group holds it.
+    public func unpin(_ kind: PinKind, key: String) async throws -> SavedAnswer {
+        try await run(on: saves) { self.handle.unpin(kind.rawValue, key: key, error: $0) }
+    }
+
+    // movePin moves the pin of kind and key to the end of group, making the group when it is new.
+    public func movePin(_ kind: PinKind, key: String, group: String) async throws -> SavedAnswer {
+        try await run(on: saves) { self.handle.movePin(kind.rawValue, key: key, group: group, error: $0) }
+    }
+
+    // renameGroup renames the pin group from to to, merging into a group that exists.
+    public func renameGroup(_ from: String, to: String) async throws -> SavedAnswer {
+        try await run(on: saves) { self.handle.renameGroup(from, to: to, error: $0) }
+    }
+
+    // saveAsk keeps question ahead of every other saved ask.
+    public func saveAsk(_ question: String) async throws -> SavedAnswer {
+        try await run(on: saves) { self.handle.saveAsk(question, error: $0) }
+    }
+
+    // unsaveAsk removes the saved ask that is the same question.
+    public func unsaveAsk(_ question: String) async throws -> SavedAnswer {
+        try await run(on: saves) { self.handle.unsaveAsk(question, error: $0) }
+    }
+
+    // page returns the page with id and everything on it.
+    public func page(_ id: String) async throws -> PageAnswer {
+        try await run { self.handle.page(id, error: $0) }
+    }
+
+    // createPage makes an empty page named name with note.
+    public func createPage(name: String, note: String) async throws -> PageAnswer {
+        try await run(on: saves) { self.handle.createPage(name, note: note, error: $0) }
+    }
+
+    // editPage gives the page with id a new name and note.
+    public func editPage(_ id: String, name: String, note: String) async throws -> PageAnswer {
+        try await run(on: saves) { self.handle.editPage(id, name: name, note: note, error: $0) }
+    }
+
+    // deletePage deletes the page with id and leaves what was on it wherever else it is kept.
+    public func deletePage(_ id: String) async throws -> SavedAnswer {
+        try await run(on: saves) { self.handle.deletePage(id, error: $0) }
+    }
+
+    // addToPage adds a subject, a channel, or a question to the end of the page with id.
+    public func addToPage(_ id: String, kind: PageItemKind, key: String) async throws -> PageAnswer {
+        try await run(on: saves) { self.handle.add(toPage: id, kind: kind.rawValue, key: key, error: $0) }
+    }
+
+    // removeFromPage takes the item of kind and key off the page with id.
+    public func removeFromPage(_ id: String, kind: PageItemKind, key: String) async throws -> PageAnswer {
+        try await run(on: saves) { self.handle.remove(fromPage: id, kind: kind.rawValue, key: key, error: $0) }
+    }
+
+    // history returns the questions kept on this Mac, newest first.
+    public func history() async throws -> HistoryAnswer {
+        try await run { self.handle.history($0) }
+    }
+
+    // recordAsk keeps question at the top of history at now, and reports whether it was kept. A
+    // question too long or naming a person is not kept and is not an error.
+    public func recordAsk(_ question: String, now: Date = Date()) async throws -> RecordedAsk {
+        try await run(on: saves) { self.handle.recordAsk(question, nowUnix: Self.unix(now), error: $0) }
+    }
+
+    // removeFromHistory drops the kept question that is the same as question.
+    public func removeFromHistory(_ question: String) async throws -> HistoryAnswer {
+        try await run(on: saves) { self.handle.remove(fromHistory: question, error: $0) }
+    }
+
+    // clearHistory deletes every question kept on this Mac.
+    public func clearHistory() async throws -> HistoryAnswer {
+        try await run(on: saves) { self.handle.clearHistory($0) }
     }
 
     // run calls body on queue, the read queue unless given, and decodes its JSON answer.

@@ -65,6 +65,10 @@ final class AppModel: ObservableObject {
     let search: SearchModel
     // settings drives the settings window and owns the open core.
     let settings: SettingsModel
+    // saved holds the pins, saved asks, and pages the window and the owl share.
+    let saved: SavedModel
+    // history holds the questions kept on this Mac and the switch that keeps them.
+    let history: HistoryModel
     // request carries the page the owl opens the main window on.
     let request = WindowRequest()
     // timer checks for a stale index while the app runs.
@@ -84,7 +88,13 @@ final class AppModel: ObservableObject {
             loginItem: SystemLoginItem()
         )
         search = SearchModel(core: settings.core, openError: settings.lines.first) { NSWorkspace.shared.open($0) }
-        settings.onCore = { [weak search] core in search?.use(core) }
+        saved = SavedModel(core: settings.core)
+        history = HistoryModel(core: settings.core)
+        settings.onCore = { [weak search, weak saved, weak history] core in
+            search?.use(core)
+            saved?.use(core)
+            history?.use(core)
+        }
         settings.onSample = { [weak search] sample in search?.sample = sample }
         settings.onEmpty = { [weak search] empty in search?.empty = empty }
         settings.onFailedSources = { [weak search] sources in search?.failedSources = sources }
