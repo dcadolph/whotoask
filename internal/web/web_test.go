@@ -1290,11 +1290,10 @@ func csvHeader(t *testing.T, src, file string) []string {
 	return headers
 }
 
-// exportBodies returns each exportButton call in a script, from its open paren
-// to the matching close paren, so a test reads everything an export writes.
-func exportBodies(t *testing.T, src string) []string {
+// callBodies returns each call in a script that opens with call, such as "copyButton(", from
+// its open paren to the matching close paren, so a test reads everything the call is handed.
+func callBodies(t *testing.T, src, call string) []string {
 	t.Helper()
-	const call = "exportButton("
 	var bodies []string
 	for at := 0; ; {
 		i := strings.Index(src[at:], call)
@@ -1315,7 +1314,7 @@ func exportBodies(t *testing.T, src string) []string {
 			}
 		}
 		if end < 0 {
-			t.Fatalf("the exportButton call at byte %d is not closed", start)
+			t.Fatalf("the %s call at byte %d is not closed", call, start)
 		}
 		bodies = append(bodies, src[start:end+1])
 		at = end + 1
@@ -1371,7 +1370,7 @@ func TestNoPageExportNamesAPerson(t *testing.T) {
 	if got := inColumns.FindString(columns); got != "" {
 		t.Errorf("DIR_COLUMNS exports %q", got)
 	}
-	bodies := exportBodies(t, src)
+	bodies := callBodies(t, src, "exportButton(")
 	if len(bodies) < 3 {
 		t.Fatalf("found %d exports, want the directory, recall, and findings ones", len(bodies))
 	}
@@ -2076,6 +2075,84 @@ func TestExposureAPICarriesNoShare(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"id", "name"}, slices.Sorted(maps.Keys(got.Places[0].Holders[0]))); diff != "" {
 		t.Errorf("holder keys mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// exposureCards are the five exposure findings, each drawn by its subject or directory.
+var exposureCards = []string{"placeCard", "regionCard", "spanCard", "riskCard", "driftCard"} //nolint:gochecknoglobals // Not modified, simplifies testing.
+
+// TestExposureCardsPutNoNumberBesideAName verifies no exposure card or departure check writes a
+// share, a percent, or a count beside a name, and no finding's copy button carries a name out.
+func TestExposureCardsPutNoNumberBesideAName(t *testing.T) {
+	t.Parallel()
+	src := readStatic(t, "app.js")
+	number := regexp.MustCompile(`share|\* ?100|"%"|%"|exp-bar|exp-share|\(" \+ \w+\.length|subjects\(`)
+	named := regexp.MustCompile(`\.(name|lead|person|actual|declared|holders|people|experts)\b`)
+	for _, card := range append(slices.Clone(exposureCards), "checkDeparture") {
+		if m := number.FindString(funcBody(t, src, card)); m != "" {
+			t.Errorf("%s writes %q, a number beside a name", card, m)
+		}
+	}
+	for _, card := range exposureCards {
+		for _, call := range callBodies(t, funcBody(t, src, card), "copyButton(") {
+			if m := named.FindString(call); m != "" {
+				t.Errorf("%s copies %q, which carries a name out", card, m)
+			}
+		}
+	}
+	if m := regexp.MustCompile(`\.exp-share|\.exp-bar`).FindString(readStatic(t, "style.css")); m != "" {
+		t.Errorf("style.css still styles %s", m)
+	}
+	if strings.Contains(readTemplate(t, "index.html"), "A share is") {
+		t.Error("the exposure note still explains a share")
+	}
+}
+
+// TestExposureCardsLeadWithTheSubject verifies every exposure finding opens on its subject or
+// directory and names no one until its head is drawn.
+func TestExposureCardsLeadWithTheSubject(t *testing.T) {
+	t.Parallel()
+	src := readStatic(t, "app.js")
+	for _, card := range exposureCards {
+		body := funcBody(t, src, card)
+		at := strings.Index(body, "card.appendChild(head)")
+		if at < 0 {
+			t.Errorf("%s draws no head; fix this test", card)
+			continue
+		}
+		for _, bad := range []string{"personLink(", "exp-name"} {
+			if strings.Contains(body[:at], bad) {
+				t.Errorf("%s puts %s in its head, so a person leads the card", card, bad)
+			}
+		}
+		first := body[strings.Index(body, "head.appendChild("):]
+		if first = first[:strings.Index(first, "\n")]; !strings.Contains(first, `"exp-topic"`) {
+			t.Errorf("%s opens its head with %q, not its subject", card, first)
+		}
+	}
+}
+
+// TestPlaceCardNamesAWholeListOnly verifies a directory lists its people only when they are
+// everyone who worked there, by name, and otherwise names only the one person it rests on.
+func TestPlaceCardNamesAWholeListOnly(t *testing.T) {
+	t.Parallel()
+	body := funcBody(t, readStatic(t, "app.js"), "placeCard")
+	for _, want := range []string{"holders.length >=", "if (whole)", "cmpText(a.name, b.name)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("placeCard lacks %q", want)
+		}
+	}
+	const branch = "if (sole && holders.length)"
+	at := strings.Index(body, branch)
+	if at < 0 {
+		t.Fatal("placeCard has no branch for a directory that rests on one person")
+	}
+	end := at + strings.Index(body[at:], "}")
+	if !strings.Contains(body[at:end], "holders[0]") {
+		t.Error("placeCard does not name the one person a directory rests on")
+	}
+	if strings.Contains(body[:at]+body[end:], "holders[0]") {
+		t.Error("placeCard names its strongest holder outside the one-person branch")
 	}
 }
 

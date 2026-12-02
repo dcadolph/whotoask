@@ -1263,29 +1263,6 @@ section h2 {
   margin-top: 8px;
   font-size: 13.5px;
 }
-.exp-share {
-  min-width: 42px;
-  color: var(--fg);
-  font-family: var(--mono);
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-.exp-bar {
-  flex: 0 0 120px;
-  height: 6px;
-  background: var(--chip);
-  border-radius: 999px;
-  overflow: hidden;
-}
-.exp-bar-fill {
-  display: block;
-  height: 100%;
-  background: var(--edge);
-  border-radius: 999px;
-}
-.exp-critical .exp-bar-fill { background: var(--danger); }
-.exp-elevated .exp-bar-fill { background: var(--warn); }
 .exp-name { color: var(--muted); }
 .exp-dim {
   color: var(--muted);
@@ -1294,7 +1271,6 @@ section h2 {
 .exp-declared { color: var(--muted); font-family: var(--mono); font-size: 13px; }
 .exp-actual { color: var(--fg); font-family: var(--mono); font-size: 13px; }
 @media (max-width: 620px) {
-  .exp-bar { flex-basis: 60px; }
   .exp-bus { margin-left: 0; }
 }
 

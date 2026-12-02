@@ -821,8 +821,13 @@ UI's directory and the MCP tool `whotoask_directory` serve the same rows.
 
 In the web UI, people are listed by name and in no other order, and no list of
 people can be exported. The subject, team, channel, and exposure exports hold no
-column that names a person and no share beside a name. The recall export keeps
-who was in each conversation, since recall covers only the conversations you
+column that names a person and no share beside a name. The exposure view draws
+each finding by its subject or directory, and names people on a line of their
+own with no number on it. A directory names its people only when they are
+everyone who worked there, and a directory that rests on one person names that
+person. Its copy buttons carry each finding by subject with no name. A departure
+check names the one person asked about and carries no counts. The recall export
+keeps who was in each conversation, since recall covers only the conversations you
 took part in. The org chart draws who reports to whom with no count, mark, or
 filter beside a name, exports nothing, and has no multi-select: a person's
 email, invite, and handle are on their own card, one person at a time. What one

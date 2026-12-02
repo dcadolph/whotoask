@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>whotoask</title>
   <script src="/static/theme.js?v=10"></script>
-  <link rel="stylesheet" href="/static/style.css?v=37">
+  <link rel="stylesheet" href="/static/style.css?v=38">
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
 </head>
 <body{{if .Voting}} data-voting="1"{{end}}>
@@ -208,9 +208,10 @@
         <div id="exp-spans" class="exp-list"></div>
 
         <h3 class="exp-head" id="exp-sec-risk">Knowledge concentration</h3>
-        <p class="exp-note">How each subject's record is split among the people on it. A
-          share is that person's part of the subject's record, which counts declared
-          ownership such as CODEOWNERS as well as activity.</p>
+        <p class="exp-note">Who is on record for each subject, by name, with the lead on
+          record marked. A subject with more than five people named lists its lead and a head
+          count. People a source of record names for the subject with no work on record behind
+          the naming are listed apart.</p>
         <div id="exp-risk" class="exp-list"></div>
         <h3 class="exp-head" id="exp-sec-drift">Where nobody is behind them</h3>
         <p class="exp-note">Name a person and see which subjects they are the only person on
@@ -279,7 +280,7 @@
   </div>
 
   <script src="/static/portable.js?v=1"></script>
-  <script src="/static/app.js?v=45"></script>
+  <script src="/static/app.js?v=46"></script>
   <script src="/static/story.js?v=4"></script>
 </body>
 </html>

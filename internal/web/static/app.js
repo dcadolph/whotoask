@@ -1536,7 +1536,7 @@ async function checkDeparture(who) {
   expDepResult.replaceChildren();
   const candidates = imp.candidates || [];
   if (!imp.person && candidates.length) {
-    // A name several people share is handed back rather than settled by
+    // A name several people have in common is handed back rather than settled by
     // picking one, because the answer is about a particular person.
     expDepResult.appendChild(el("p", "exp-empty",
       person + " matches " + candidates.length + " people. Pick one:"));
@@ -1564,8 +1564,6 @@ async function checkDeparture(who) {
     expDepResult.appendChild(card);
     return;
   }
-  head.appendChild(el("span", "exp-bus", subjects(sole.length) + " alone among active people, "
-    + subjects(top.length) + " as lead"));
   // What leaves with somebody is the one finding here that gets written down
   // somewhere else: a handover note, a succession conversation, a backfill
   // request. It copies as prose rather than as a list of topic names, because
@@ -1573,78 +1571,83 @@ async function checkDeparture(who) {
   head.appendChild(copyButton(() => {
     const lines = ["If " + name + " is out"];
     if (sole.length) {
-      lines.push(name + " is the only active person on record for " + subjects(sole.length)
-        + ": " + sole.join(", ") + ".");
+      lines.push(name + " is the only active person on record for: " + sole.join(", ") + ".");
     }
     if (top.length) {
-      lines.push(name + " is the lead on record for " + subjects(top.length) + ", and others are "
-        + "also on record for them: " + top.join(", ") + ".");
+      lines.push(name + " is the lead on record for these, and others are also on record for "
+        + "them: " + top.join(", ") + ".");
     }
     lines.push(NOT_FOR);
     return lines.join("\n\n");
   }, "copy handover"));
   card.appendChild(head);
   if (sole.length) {
-    card.appendChild(el("p", "exp-also", "Only active person on record (" + sole.length + ")"));
+    card.appendChild(el("p", "exp-also", "Only active person on record"));
     chips(card, sole);
   }
   if (top.length) {
-    card.appendChild(el("p", "exp-also",
-      name + " is the lead on record, others also on record (" + top.length + ")"));
+    card.appendChild(el("p", "exp-also", "Lead on record, others also on record"));
     chips(card, top);
   }
   expDepResult.appendChild(card);
 }
 
-// subjects counts subjects in words, for the departure view.
-function subjects(n) {
-  return n + (n === 1 ? " subject" : " subjects");
-}
-
-// regionCard draws one joined body of work and who it rests on. The subjects
-// are listed in full rather than counted, because the point of the finding is
-// how much one person would take with them.
-// placeCard draws one directory and the people its work rests on.
+// placeCard draws one directory and how many people cover most of its work. Its holders are
+// named only when they are everyone who worked there, by name, since a list cut by strength
+// would choose who is shown. A directory that rests on one person names that person, the way a
+// subject names its lead on record.
 function placeCard(p) {
   const holders = p.holders || [];
   const sole = (p.bus || 0) <= 1;
+  const whole = holders.length > 0 && holders.length >= (p.people || 0);
+  const cover = sole ? "rests on one person" : p.bus + " of " + p.people + " cover most of it";
   const card = el("div", "exp-card " + (sole ? "exp-critical" : "exp-elevated"));
   const head = el("div", "exp-card-head");
   head.appendChild(el("span", "exp-topic", p.dir));
-  head.appendChild(el("span", "exp-bus",
-    sole ? "one person on record" : p.bus + " of " + p.people + " cover it"));
-  head.appendChild(copyButton(() =>
-    p.dir + " on record: " + holders.map((h) => h.name).join(", ")));
+  head.appendChild(el("span", "exp-bus", cover));
+  head.appendChild(copyButton(() => p.dir + ": " + cover));
   card.appendChild(head);
-  const line = el("p", "exp-also");
-  holders.forEach((h, i) => {
-    if (i) line.appendChild(document.createTextNode(", "));
-    line.appendChild(personLink(h.name, h.id));
-  });
-  card.appendChild(line);
+  if (sole && holders.length) {
+    const rests = el("p", "exp-also");
+    rests.appendChild(el("span", "exp-dim", "rests on "));
+    rests.appendChild(personLink(holders[0].name, holders[0].id));
+    card.appendChild(rests);
+  }
+  if (whole) {
+    const line = el("p", "exp-also");
+    line.appendChild(el("span", "exp-dim", "on record "));
+    [...holders].sort((a, b) => cmpText(a.name, b.name)).forEach((h, i) => {
+      if (i) line.appendChild(document.createTextNode(", "));
+      line.appendChild(personLink(h.name, h.id));
+    });
+    card.appendChild(line);
+  } else if (p.people) {
+    card.appendChild(el("p", "exp-also",
+      p.people + (p.people === 1 ? " person" : " people") + " on record"));
+  }
   return card;
 }
 
+// regionCard draws one joined body of work: subjects worked on together that all have the same
+// lead on record. The subjects lead the card and the lead follows on a line of their own, as a
+// way to that person's own record. The copy carries the subjects alone.
 function regionCard(r) {
   const topics = r.topics || [];
   const card = el("div", "exp-card exp-critical");
   const head = el("div", "exp-card-head");
-  const lead = el("span", "exp-topic");
-  lead.appendChild(personLink(r.lead, r.leadId));
-  head.appendChild(lead);
+  head.appendChild(el("span", "exp-topic", topics.join(", ")));
   head.appendChild(el("span", "exp-bus", topics.length + " joined subjects"));
   head.appendChild(copyButton(() =>
-    r.lead + " is the lead on record for all " + topics.length
-      + " of these, and they move together: " + topics.join(", ")));
+    "These " + topics.length + " subjects are worked on together, and one person is the lead"
+      + " on record for all of them: " + topics.join(", ")));
   card.appendChild(head);
-  card.appendChild(el("p", "exp-also", topics.join(", ")));
+  const line = el("p", "exp-also");
+  line.appendChild(el("span", "exp-dim", "lead on record for each "));
+  line.appendChild(personLink(r.lead, r.leadId));
+  card.appendChild(line);
   return card;
 }
 
-// spanCard draws one connection that rests on a single person. It names how
-// many people are on record for the two subjects between them, because that is
-// what makes the finding surprising: the subjects are not short of people on
-// record, the crossing between them is.
 // crossingFigure draws one sole-person connection: each area healthy on its
 // own, the only line between them running through one person. Drawn from the
 // live finding, so the names are whatever the graph actually says.
@@ -1690,22 +1693,26 @@ function escapeHTML(s) {
 }
 function escapeAttr(s) { return escapeHTML(s); }
 
+// spanCard draws one connection between subjects that rests on a single person. The count of
+// people on record for the subjects sits beside the subjects, since it is what makes the
+// finding surprising, and the one person follows on a line of their own.
 function spanCard(sp) {
   const card = el("div", "exp-card exp-critical");
   const head = el("div", "exp-card-head");
   const topics = sp.topics || [];
   head.appendChild(el("span", "exp-topic", topics.join(" + ")));
-  const only = el("span", "exp-bus");
-  only.title = "Counted from focused changes. A sweeping refactor touching "
-    + "hundreds of areas at once is not evidence anyone understands how they connect.";
-  only.appendChild(document.createTextNode("only "));
-  only.appendChild(personLink(sp.person, sp.personId));
-  head.appendChild(only);
+  head.appendChild(el("span", "exp-bus", (sp.on_record || 0) + " on record for them"));
   head.appendChild(copyButton(() =>
-    sp.person + " is the only person on record across " + topics.join(" and ")
-      + ", though " + (sp.on_record || 0) + " people are on record for those subjects individually"));
+    "Only one person is on record across " + topics.join(" and ") + ", though "
+      + (sp.on_record || 0) + " people are on record for those subjects individually"));
   card.appendChild(head);
-  only.appendChild(el("span", "exp-dim", " · " + (sp.on_record || 0) + " on record"));
+  const line = el("p", "exp-also");
+  line.title = "Counted from focused changes. A sweeping refactor touching "
+    + "hundreds of areas at once is not evidence anyone understands how they connect.";
+  line.appendChild(el("span", "exp-dim", "only "));
+  line.appendChild(personLink(sp.person, sp.personId));
+  line.appendChild(el("span", "exp-dim", " has worked across them"));
+  card.appendChild(line);
   return card;
 }
 
@@ -1757,8 +1764,7 @@ function driftCard(d) {
   const head = el("div", "exp-card-head");
   head.appendChild(el("span", "exp-topic", d.topic));
   head.appendChild(copyButton(() =>
-    "The record for " + d.topic + " names " + d.actual
-      + ", not the declared owner " + (d.declared || []).join(", ")));
+    "The work on record for " + d.topic + " is not by its declared owner"));
   card.appendChild(head);
   const row = el("div", "exp-expert");
   row.appendChild(el("span", "exp-dim", "declared"));
