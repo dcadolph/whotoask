@@ -177,12 +177,12 @@ struct SearchPage: View {
             }
         }
         .pointerStyle(.link)
-        .onTapGesture { openPerson(person.id) }
+        .onTapGesture { open(person.id) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(SpokenText.person(name: person.name, role: person.groupedRole, closed: person.isDeactivated,
                                           reasons: person.reasons ?? []))
         .accessibilityAddTraits(marked ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { openPerson(person.id) }
+        .accessibilityAction { open(person.id) }
     }
 
     // channels is the table of channels to ask in, each a link with its topic.
@@ -258,21 +258,29 @@ struct SearchPage: View {
                 }
                 .contentShape(Rectangle())
                 .pointerStyle(.link)
-                .onTapGesture { openPerson(result.id) }
+                .onTapGesture { open(result.id) }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(SpokenText.person(
                     name: result.name, role: Role.line(title: result.title, team: result.team, deactivated: false),
                     closed: result.isDeactivated))
                 .accessibilityAddTraits(.isButton)
-                .accessibilityAction { openPerson(result.id) }
+                .accessibilityAction { open(result.id) }
             }
         }
     }
 
+    // open keeps the question the answer is for, then opens the person's page.
+    private func open(_ id: String) {
+        model.commit()
+        openPerson(id)
+    }
+
     // openMarked opens the marked person's page, asking first if the question is still waiting.
+    // The question is kept once its answer is in.
     private func openMarked() {
         Task {
             if model.people.isEmpty || model.selected == nil { await model.ask(model.query) }
+            model.commit()
             if let row = model.selected, model.people.indices.contains(row) {
                 openPerson(model.people[row].id)
             } else if let first = model.closest.first {

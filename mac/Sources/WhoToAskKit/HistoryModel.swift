@@ -17,7 +17,7 @@ public final class HistoryModel: ObservableObject {
     @Published public private(set) var error: String?
     // keep is the History switch. With it off no question is kept and no core call is made.
     @Published public var keep: Bool {
-        didSet { defaults.set(keep, forKey: Self.keepKey) }
+        didSet { if !rereading { defaults.set(keep, forKey: Self.keepKey) } }
     }
 
     // core is the open index, nil when none is open.
@@ -26,12 +26,22 @@ public final class HistoryModel: ObservableObject {
     private let defaults: UserDefaults
     // epoch counts cores used, so an answer from an old core never lands.
     private var epoch = 0
+    // rereading says keep is being read from defaults, so the read writes nothing back.
+    private var rereading = false
 
     // init reads and writes through core and reads the switch from defaults.
     public init(core: Core?, defaults: UserDefaults = .standard) {
         self.core = core
         self.defaults = defaults
         keep = defaults.object(forKey: Self.keepKey) as? Bool ?? Self.keepByDefault
+    }
+
+    // reread reads the switch from defaults again without writing it, so a Reset that removed
+    // the key leaves it removed and the switch back at its default.
+    public func reread() {
+        rereading = true
+        keep = defaults.object(forKey: Self.keepKey) as? Bool ?? Self.keepByDefault
+        rereading = false
     }
 
     // use switches to core and forgets everything read through the old one. The switch stays.

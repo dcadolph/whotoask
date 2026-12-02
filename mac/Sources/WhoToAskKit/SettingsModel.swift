@@ -332,6 +332,14 @@ public final class SettingsModel: ObservableObject {
     private var lastAttempt: Date?
     // onCore hears every core the model opens, so the search follows a clear.
     public var onCore: ((Core?) -> Void)?
+    // onReset hears a Reset that removed the settings in resetKeys, so a model holding one reads
+    // it again.
+    public var onReset: (() -> Void)?
+    // sectionKey is the UserDefaults key the main window keeps the section it showed last under.
+    nonisolated public static let sectionKey = "WhoToAskSection"
+    // resetKeys are the settings Reset removes with everything else, since it returns the app to
+    // a first install. Clear Index keeps them.
+    public static let resetKeys = [HistoryModel.keepKey, LastLook.key, sectionKey]
     // onSample hears whether the index holds the sample company after each status read.
     public var onSample: ((Bool) -> Void)?
     // onEmpty hears whether the open index holds no one after each status read.
@@ -569,6 +577,8 @@ public final class SettingsModel: ObservableObject {
         }
         if wipeIndex() != nil {
             secrets.delete(SecretName.indexKey)
+            Self.resetKeys.forEach(defaults.removeObject)
+            onReset?()
             lines = ["Reset. Nothing is kept."]
         }
         reopen()

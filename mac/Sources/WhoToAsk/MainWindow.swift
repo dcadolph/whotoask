@@ -79,7 +79,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 
     // built is the sections whose pages exist. A row appears in the unit that builds its page.
     static let built: Set<SidebarItem> = [.search, .home, .subjects, .areas, .channels, .teams, .people, .pages,
-                                          .myRecord]
+                                          .myRecord, .history]
 
     // groups is the sidebar's layout: the items with no group title, then each group, holding
     // only the sections that are built and leaving out a group with none.
@@ -94,7 +94,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     static let shown: [SidebarItem] = groups.flatMap(\.1)
 
     // storeKey is the UserDefaults key the section last shown is kept under.
-    static let storeKey = "WhoToAskSection"
+    static let storeKey = SettingsModel.sectionKey
 
     // first is the section the window opens on: the one stored when it is built, and Home on a
     // first opening or for a stored value that names no built section.
@@ -155,6 +155,8 @@ struct MainWindowView: View {
     @ObservedObject var request: WindowRequest
     // saved holds the pins, saved asks, and pages the window and the owl share.
     @ObservedObject var saved: SavedModel
+    // kept holds the questions kept on this Mac and the switch that keeps them.
+    @ObservedObject var kept: HistoryModel
     // home reads what changed since the last look for Home.
     @StateObject private var home = HomeModel()
     // person reads the person the page shows and what rests on them.
@@ -204,11 +206,12 @@ struct MainWindowView: View {
     @Environment(\.openSettings) private var openSettings
 
     // init reads people and answers through the core settings holds.
-    init(settings: SettingsModel, owl: SearchModel, request: WindowRequest, saved: SavedModel) {
+    init(settings: SettingsModel, owl: SearchModel, request: WindowRequest, saved: SavedModel, history: HistoryModel) {
         self.settings = settings
         self.owl = owl
         self.request = request
         self.saved = saved
+        kept = history
         _open = State(initialValue: SidebarItem.first(UserDefaults.standard.string(forKey: SidebarItem.storeKey)))
         _person = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
         _search = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
@@ -235,6 +238,13 @@ struct MainWindowView: View {
                     HomePage(settings: settings, saved: saved, home: home, openSubject: openSubject,
                              openChannel: openChannel, ask: ask, openSettings: showSettings,
                              sheet: { sheet = $0 })
+                        .toolbar { pageToolbar }
+                }
+            } else if open == .history {
+                NavigationSplitView {
+                    sidebar
+                } detail: {
+                    HistoryPage(history: kept, ask: ask)
                         .toolbar { pageToolbar }
                 }
             } else if open == .myRecord {
@@ -270,7 +280,7 @@ struct MainWindowView: View {
                 if item == .search { askField += 1 }
                 if item != open { go(Place(section: item, item: nil)) }
             },
-            filter: [.search, .home, .myRecord, .areas].contains(open) ? nil : { filterField += 1 }
+            filter: [.search, .home, .myRecord, .areas, .history].contains(open) ? nil : { filterField += 1 }
         ))
         .containerBackground(Palette.behindSidebar.swiftUI, for: .window)
         .frame(minWidth: 920, minHeight: 666)
@@ -286,6 +296,7 @@ struct MainWindowView: View {
         .task {
             person.use(settings.core)
             search.use(settings.core)
+            search.onCommit = { question in Task { await kept.record(question) } }
             mine.use(settings.core)
             record.use(settings.core)
             area.use(settings.core)
@@ -313,7 +324,10 @@ struct MainWindowView: View {
         .onChange(of: request.pending) { _, ask in if ask != nil { take() } }
         .onChange(of: open) { _, item in UserDefaults.standard.set(item.rawValue, forKey: SidebarItem.storeKey) }
         .onAppear { DockPresence.windowOpened() }
-        .onDisappear { DockPresence.windowClosed() }
+        .onDisappear {
+            if open == .search { search.commit() }
+            DockPresence.windowClosed()
+        }
     }
 
     // listPane is the open section's list pane, with its filter, groups, and row tooltips from
@@ -595,11 +609,27 @@ struct MainWindowView: View {
         let question = SavedTarget.ask(search.answered, failure: search.failure)
         let shown = shownTarget
         bar.copyText = { search.answerText }
-        bar.saveAsk = SaveAskItem.make(question, saved: saved)
+        bar.copied = { search.commit() }
+        let save = SaveAskItem.make(question, saved: saved)
+        bar.saveAsk = SaveAskItem(saved: save.saved, enabled: save.enabled) {
+            search.commit()
+            await save.toggle()
+        }
         bar.pin = PinItem.make(shown, saved: saved)
-        bar.addToPage = AddToPageItem.make(open == .search ? question : shown, saved: saved) {
+        let add = AddToPageItem.make(open == .search ? question : shown, saved: saved) {
             sheet = .newPage(adding: $0)
         }
+        bar.addToPage = open != .search ? add : AddToPageItem(
+            pages: add.pages, holding: add.holding, enabled: add.enabled,
+            choose: { id in
+                search.commit()
+                await add.choose(id)
+            },
+            start: {
+                search.commit()
+                add.start()
+            }
+        )
         let subject = record.listError == nil && record.pageError == nil ? record.subject : nil
         bar.mark = MarkItem(marked: subject?.marked != nil, enabled: subject != nil) {
             Task { await record.toggleMark() }
@@ -661,6 +691,7 @@ struct MainWindowView: View {
 
     // apply shows place's section and the row its item names.
     private func apply(_ place: Place) {
+        if open == .search && place.section != .search { search.commit() }
         open = place.section
         wantedPage = nil
         guard let id = place.item else { return }
@@ -1141,6 +1172,8 @@ struct WindowToolbar: ToolbarContent {
     // copyText is the page's text for Copy as Text: absent on a page without the item, and an
     // empty answer when the page has the item and nothing to copy yet.
     var copyText: (() -> String?)? = nil
+    // copied runs once Copy as Text has put the text on the pasteboard.
+    var copied: () -> Void = {}
     // saveAsk is Save Ask on Search, absent on every other page.
     var saveAsk: SaveAskItem? = nil
     // pin is Pin on Subjects and Channels, absent on every other page.
@@ -1206,7 +1239,10 @@ struct WindowToolbar: ToolbarContent {
             ToolbarItemGroup(placement: .primaryAction) {
                 if let copyText {
                     Button("Copy as Text", systemImage: "doc.on.doc") {
-                        if let text = copyText() { Self.copy(text) }
+                        if let text = copyText() {
+                            Self.copy(text)
+                            copied()
+                        }
                     }
                     .disabled(copyText() == nil)
                     .keyboardShortcut("c", modifiers: [.command, .shift])

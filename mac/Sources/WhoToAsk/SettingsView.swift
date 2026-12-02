@@ -54,6 +54,10 @@ struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     // tab is the tab showing.
     @State private var tab: SettingsTab
+    // clearSentence says what Clear Index deletes and what it keeps, in its dialog and on the
+    // Privacy tab.
+    static let clearSentence = "This deletes everything WhoToAsk has indexed on this Mac, with your pins, "
+        + "saved asks, pages, and history. Your tokens and picked folders stay, so Index Now can build it again."
     // confirmingClear shows the Clear Index confirmation.
     @State private var confirmingClear = false
     // confirmingReset shows the Reset WhoToAsk confirmation.
@@ -87,8 +91,7 @@ struct SettingsView: View {
         .confirmationDialog("Clear the index?", isPresented: $confirmingClear) {
             Button("Clear Index", role: .destructive) { Task { await model.clearIndex() } }
         } message: {
-            Text("This deletes everything WhoToAsk has indexed on this Mac. "
-                + "Your tokens and picked folders stay, so Index Now can build it again.")
+            Text(Self.clearSentence)
         }
         .confirmationDialog("Reset WhoToAsk?", isPresented: $confirmingReset) {
             Button("Reset", role: .destructive) { Task { await model.reset() } }
@@ -288,8 +291,7 @@ struct SettingsView: View {
             }
             Section {
                 HStack {
-                    Text("Clear Index deletes everything WhoToAsk has indexed on this Mac. "
-                        + "Your tokens and picked folders stay, so Index Now can build it again.")
+                    Text(Self.clearSentence)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("Clear Index…", role: .destructive) { confirmingClear = true }

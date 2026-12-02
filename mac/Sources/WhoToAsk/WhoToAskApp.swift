@@ -22,7 +22,8 @@ struct WhoToAskApp: App {
         }
         .menuBarExtraStyle(.window)
         Window("WhoToAsk", id: MainWindowID.main) {
-            MainWindowView(settings: app.settings, owl: app.search, request: app.request, saved: app.saved)
+            MainWindowView(settings: app.settings, owl: app.search, request: app.request, saved: app.saved,
+                           history: app.history)
         }
         .defaultSize(width: 1100, height: 720)
         .windowResizability(.contentMinSize)
@@ -95,6 +96,8 @@ final class AppModel: ObservableObject {
             saved?.use(core)
             history?.use(core)
         }
+        settings.onReset = { [weak history] in history?.reread() }
+        search.onCommit = { [weak history] question in Task { await history?.record(question) } }
         settings.onSample = { [weak search] sample in search?.sample = sample }
         settings.onEmpty = { [weak search] empty in search?.empty = empty }
         settings.onFailedSources = { [weak search] sources in search?.failedSources = sources }

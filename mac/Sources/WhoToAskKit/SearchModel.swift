@@ -64,6 +64,10 @@ public final class SearchModel: ObservableObject {
     // lookedRead reports whether the last open read the changes, so a close never moves the last
     // look past changes nobody saw.
     private var lookedRead = false
+    // committed says the answer shown has been handed to onCommit, so it is handed over once.
+    private var committed = false
+    // onCommit hears the answered question once per answer, at the points a person acts on it.
+    public var onCommit: ((String) -> Void)?
 
     // init builds a model over core that opens links with opener. A nil core shows openError.
     public init(core: Core?, openError: String? = nil, delay: Duration = .milliseconds(250),
@@ -95,6 +99,7 @@ public final class SearchModel: ObservableObject {
         changes = []
         me = nil
         answered = ""
+        committed = false
         asks += 1
         asking = false
         failure = nil
@@ -262,6 +267,7 @@ public final class SearchModel: ObservableObject {
     public func submit() async {
         pending?.cancel()
         if let detail, answered == query {
+            commit()
             let links = Self.contactLinks(detail.links ?? [], deactivated: detail.isDeactivated)
             if let link = links.first {
                 openLink(link)
@@ -271,6 +277,7 @@ public final class SearchModel: ObservableObject {
         if answered != query {
             await ask(query)
         }
+        commit()
         guard let target = marked else { return }
         await open(target.id)
     }
@@ -369,8 +376,20 @@ public final class SearchModel: ObservableObject {
         if answered != query {
             await ask(query)
         }
+        commit()
         guard let target = marked else { return }
         await select(target.id)
+    }
+
+    // commit hands the answered question to onCommit, once per answer, and only when the answer
+    // has a row: people, channels, teams, or the closest names. A question asked and left alone
+    // is never committed.
+    public func commit() {
+        let question = answered.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !committed, !question.isEmpty,
+              !(people.isEmpty && channels.isEmpty && teams.isEmpty && closest.isEmpty) else { return }
+        committed = true
+        onCommit?(question)
     }
 
     // escape goes back from a person to the results and reports whether it did, so the key does
@@ -422,6 +441,7 @@ public final class SearchModel: ObservableObject {
         if let row = people.firstIndex(where: { $0.id == id }) {
             selected = row
         }
+        commit()
         let mine = nextGeneration()
         guard let person = await lookUp(id, mine), mine == generation else { return }
         show(person)
@@ -438,6 +458,7 @@ public final class SearchModel: ObservableObject {
 
     // openLink opens one of the shown links, or says it could not.
     public func openLink(_ link: String) {
+        commit()
         guard let url = Self.openable(link), opener(url) else {
             message = "Could not open \(link)."
             return
@@ -516,6 +537,7 @@ public final class SearchModel: ObservableObject {
         self.message = message
         selected = people.isEmpty ? nil : 0
         answered = text
+        committed = false
     }
 
     // noIndex says where to go when nothing is indexed yet.

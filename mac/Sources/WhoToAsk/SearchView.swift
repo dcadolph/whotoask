@@ -64,7 +64,10 @@ struct SearchView: View {
                 await onOpen()
             }
         }
-        .onDisappear { model.closed() }
+        .onDisappear {
+            model.commit()
+            model.closed()
+        }
     }
 
     // top is the band and line's height.
@@ -98,6 +101,7 @@ struct SearchView: View {
     // showWindow opens the main window on the person the card shows, or on Search with the
     // question the field holds, and brings it forward.
     private func showWindow() {
+        if model.detail == nil { model.commit() }
         let target: WindowRequest.Target = model.detail.map { .person($0.id) } ?? .search(model.query)
         request.pending = WindowRequest.Ask(target: target)
         openWindow(id: MainWindowID.main)
