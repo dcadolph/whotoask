@@ -19,6 +19,8 @@ struct HomePage: View {
     let ask: (String) -> Void
     // openSettings opens the settings window.
     let openSettings: () -> Void
+    // sheet opens the window's page or group sheet.
+    var sheet: (SavedSheet) -> Void = { _ in }
     // statusRead says Home's own read of the status finished.
     @State private var statusRead = false
 
@@ -46,7 +48,7 @@ struct HomePage: View {
             case .ready:
                 HomeReady(footer: IndexFooter(settings.status), failed: settings.failedSources,
                           saved: saved, changes: changes, openSettings: openSettings,
-                          openPin: openPin, ask: ask)
+                          openPin: openPin, ask: ask, sheet: sheet)
             }
         }
         .task { await read(status: false) }
@@ -143,6 +145,8 @@ struct HomeReady: View {
     let openPin: (SavedPin) -> Void
     // ask opens Search and asks a question.
     let ask: (String) -> Void
+    // sheet opens the window's page or group sheet.
+    var sheet: (SavedSheet) -> Void = { _ in }
     // shownAll holds the change groups opened in full by Show all.
     @State private var shownAll: Set<String> = []
 
@@ -179,7 +183,10 @@ struct HomeReady: View {
                 if rows.isEmpty { EmptyRow(text: HomePins.empty) }
                 ForEach(rows.indices, id: \.self) { i in
                     switch rows[i] {
-                    case .group(let name): GroupRow(text: name)
+                    case .group(let name):
+                        GroupRow(text: name).contextMenu {
+                            Button("Rename Group…") { sheet(.renameGroup(name)) }
+                        }
                     case .pin(let pin): pinRow(pin, groups: kept.groups.map(\.name))
                     }
                 }
@@ -188,10 +195,11 @@ struct HomeReady: View {
     }
 
     // pinRow is one pin: its kind's symbol, then its name as a link, or in second text with no
-    // link when the index no longer holds it. Its menu unpins it or moves it to another group.
+    // link when the index no longer holds it. Its menu unpins it or moves it to another group or
+    // a new one.
     private func pinRow(_ pin: SavedPin, groups: [String]) -> some View {
         let label = HomePins.label(pin)
-        let others = groups.filter { $0 != HomePins.group(of: pin, in: saved.saved) }
+        let others = HomePins.others(pin, groups: groups, in: saved.saved)
         return HStack(spacing: 6) {
             Image(systemName: HomePins.symbol(pin.kind))
                 .font(.system(size: 12))
@@ -211,12 +219,12 @@ struct HomeReady: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button("Unpin") { Task { await saved.unpin(pin.kind, key: pin.key) } }
-            if !others.isEmpty {
-                Menu("Move to Group") {
-                    ForEach(others, id: \.self) { group in
-                        Button(group) { Task { await saved.movePin(pin.kind, key: pin.key, to: group) } }
-                    }
+            Menu("Move to Group") {
+                ForEach(others, id: \.self) { group in
+                    Button(group) { Task { await saved.movePin(pin.kind, key: pin.key, to: group) } }
                 }
+                if !others.isEmpty { Divider() }
+                Button("New Group…") { sheet(.newGroup(pin)) }
             }
         }
     }
@@ -227,15 +235,15 @@ struct HomeReady: View {
             if let kept = saved.saved {
                 if kept.asks.isEmpty { EmptyRow(text: HomePins.noAsks) }
                 ForEach(kept.asks, id: \.self) { question in
-                    askRow(question, pages: kept.pages)
+                    askRow(question)
                 }
             }
         }
     }
 
     // askRow is one saved question as a link that wraps, with a menu that removes it or puts it
-    // on a page.
-    private func askRow(_ question: String, pages: [PageRef]) -> some View {
+    // on a page or a new one.
+    private func askRow(_ question: String) -> some View {
         TextLink(text: question) { ask(question) }
             .font(.system(size: 13))
             .multilineTextAlignment(.leading)
@@ -247,16 +255,10 @@ struct HomeReady: View {
             .contentShape(Rectangle())
             .contextMenu {
                 Button("Remove Saved Ask") { Task { await saved.toggleAsk(question) } }
-                if !pages.isEmpty {
-                    Menu("Add to Page") {
-                        let holding = saved.pagesHolding(kind: .ask, key: question)
-                        ForEach(pages) { page in
-                            Toggle(page.name, isOn: Binding(
-                                get: { holding.contains(page.id) },
-                                set: { _ in Task { await saved.toggleOnPage(page.id, kind: .ask, key: question) } }
-                            ))
-                        }
-                    }
+                Menu(AddToPageItem.name) {
+                    AddToPageEntries(item: AddToPageItem.make(SavedTarget(kind: .ask, key: question), saved: saved) {
+                        sheet(.newPage(adding: $0))
+                    })
                 }
             }
     }
@@ -345,6 +347,12 @@ enum HomePins {
     // group returns the name of the group that holds pin, nil when none does.
     static func group(of pin: SavedPin, in saved: SavedAnswer?) -> String? {
         saved?.groups.first { $0.pins.contains { $0.kind == pin.kind && $0.key == pin.key } }?.name
+    }
+
+    // others returns the groups pin can move to, every group but its own, by name ignoring case.
+    static func others(_ pin: SavedPin, groups: [String], in saved: SavedAnswer?) -> [String] {
+        let own = group(of: pin, in: saved)
+        return groups.filter { $0 != own }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 }
 

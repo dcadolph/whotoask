@@ -191,6 +191,8 @@ struct MainWindowView: View {
     // peopleStarted says People has had its first selection, so the start row is picked once a
     // window and the row last shown wins after that.
     @State private var peopleStarted = false
+    // sheet is the page or group sheet the window shows, nil when none shows.
+    @State private var sheet: SavedSheet?
     // openSettings opens the settings window.
     @Environment(\.openSettings) private var openSettings
 
@@ -217,15 +219,16 @@ struct MainWindowView: View {
                 } detail: {
                     SearchPage(model: search, openPerson: openPerson, askField: askField,
                                failed: settings.failedSources, openSettings: showSettings)
-                        .toolbar { searchToolbar }
+                        .toolbar { pageToolbar }
                 }
             } else if open == .home {
                 NavigationSplitView {
                     sidebar
                 } detail: {
                     HomePage(settings: settings, saved: saved, home: home, openSubject: openSubject,
-                             openChannel: openChannel, ask: ask, openSettings: showSettings)
-                        .toolbar { toolbar }
+                             openChannel: openChannel, ask: ask, openSettings: showSettings,
+                             sheet: { sheet = $0 })
+                        .toolbar { pageToolbar }
                 }
             } else if open == .myRecord {
                 NavigationSplitView {
@@ -234,7 +237,7 @@ struct MainWindowView: View {
                     MyRecordPage(model: mine, people: people, core: settings.core,
                                  failed: settings.failedSources, openSettings: showSettings,
                                  openSubject: openSubject)
-                        .toolbar { toolbar }
+                        .toolbar { pageToolbar }
                 }
             } else if open == .areas {
                 NavigationSplitView {
@@ -242,7 +245,7 @@ struct MainWindowView: View {
                 } detail: {
                     AreasPage(model: area, failed: settings.failedSources, openSettings: showSettings,
                               openSubject: openSubject)
-                        .toolbar { toolbar }
+                        .toolbar { pageToolbar }
                 }
             } else {
                 NavigationSplitView {
@@ -250,7 +253,7 @@ struct MainWindowView: View {
                 } content: {
                     listPane.navigationSplitViewColumnWidth(216)
                 } detail: {
-                    detailPage.toolbar { open == .subjects ? subjectToolbar : toolbar }
+                    detailPage.toolbar { pageToolbar }
                 }
             }
         }
@@ -264,6 +267,15 @@ struct MainWindowView: View {
         ))
         .containerBackground(Palette.behindSidebar.swiftUI, for: .window)
         .frame(minWidth: 920, minHeight: 666)
+        .sheet(item: $sheet) { SavedSheetView(sheet: $0, saved: saved) }
+        .alert(NotSaved.title, isPresented: Binding(
+            get: { NotSaved.shows(problem: saved.problem, sheet: sheet) },
+            set: { if !$0 { saved.problem = nil } }
+        )) {
+            Button("OK") { saved.problem = nil }
+        } message: {
+            Text(saved.problem ?? "")
+        }
         .task {
             person.use(settings.core)
             search.use(settings.core)
@@ -273,6 +285,7 @@ struct MainWindowView: View {
             search.sample = owl.sample
             search.empty = owl.empty
             if settings.status == nil { await settings.loadStatus() }
+            if !saved.read { await saved.load() }
             await readPeople()
             await readRecord()
             take()
@@ -458,22 +471,41 @@ struct MainWindowView: View {
         )
     }
 
-    // subjectToolbar is the toolbar with Mark Out of Date on the subject the page shows, disabled
-    // while no subject is on the page.
-    private var subjectToolbar: WindowToolbar {
+    // pageToolbar is the toolbar with the open section's items: Copy as Text on the answer
+    // Search shows, Save Ask on its question, Pin on the subject or channel shown, Add to Page on
+    // either, and Mark Out of Date on the subject shown. Each is disabled while there is nothing to
+    // act on.
+    private var pageToolbar: WindowToolbar {
         var bar = toolbar
-        let shown = record.listError == nil && record.pageError == nil ? record.subject : nil
-        bar.mark = MarkItem(marked: shown?.marked != nil, enabled: shown != nil) {
+        let question = SavedTarget.ask(search.answered, failure: search.failure)
+        let shown = shownTarget
+        bar.copyText = { search.answerText }
+        bar.saveAsk = SaveAskItem.make(question, saved: saved)
+        bar.pin = PinItem.make(shown, saved: saved)
+        bar.addToPage = AddToPageItem.make(open == .search ? question : shown, saved: saved) {
+            sheet = .newPage(adding: $0)
+        }
+        let subject = record.listError == nil && record.pageError == nil ? record.subject : nil
+        bar.mark = MarkItem(marked: subject?.marked != nil, enabled: subject != nil) {
             Task { await record.toggleMark() }
         }
-        return bar
+        return bar.kept(for: open)
     }
 
-    // searchToolbar is the toolbar with Copy as Text copying the answer Search shows.
-    private var searchToolbar: WindowToolbar {
-        var bar = toolbar
-        bar.copyText = { search.answerText }
-        return bar
+    // shownTarget is the subject or channel the page shows, nil on any other page or while none
+    // shows.
+    private var shownTarget: SavedTarget? {
+        guard record.listError == nil else { return nil }
+        switch open {
+        case .subjects:
+            guard record.pageError == nil, let subject = record.subject else { return nil }
+            return SavedTarget(kind: .subject, key: subject.subject)
+        case .channels:
+            guard record.channels.indices.contains(channelRow) else { return nil }
+            return SavedTarget(kind: .channel, key: record.channels[channelRow].id)
+        default:
+            return nil
+        }
     }
 
     // here is the page the window shows now.
@@ -949,9 +981,22 @@ struct ListPane: View {
     }
 }
 
+// ToolbarSlot is one item a page's toolbar can hold on its trailing side, in the order they show.
+enum ToolbarSlot: CaseIterable {
+    // copyText is Copy as Text.
+    case copyText
+    // saveAsk is Save Ask.
+    case saveAsk
+    // pin is Pin.
+    case pin
+    // addToPage is Add to Page.
+    case addToPage
+    // mark is Mark Out of Date.
+    case mark
+}
+
 // WindowToolbar is the toolbar: Back and Forward on the leading side, the page's items on the
-// trailing side. An item appears only on the pages section 8.2 of the design note names, and only
-// once its unit builds it, so Pin and Add to Page wait for Home and Pages.
+// trailing side. An item appears only on the pages section 4.6 of the W9 design note names.
 struct WindowToolbar: ToolbarContent {
     // back returns to the last page shown, nil when there is none.
     let back: (() -> Void)?
@@ -960,8 +1005,49 @@ struct WindowToolbar: ToolbarContent {
     // copyText is the page's text for Copy as Text: absent on a page without the item, and an
     // empty answer when the page has the item and nothing to copy yet.
     var copyText: (() -> String?)? = nil
+    // saveAsk is Save Ask on Search, absent on every other page.
+    var saveAsk: SaveAskItem? = nil
+    // pin is Pin on Subjects and Channels, absent on every other page.
+    var pin: PinItem? = nil
+    // addToPage is Add to Page on Subjects, Channels, and Search, absent on every other page.
+    var addToPage: AddToPageItem? = nil
     // mark is Mark Out of Date on the Subjects page, absent on every other page.
     var mark: MarkItem? = nil
+
+    // slots lists the trailing items section holds, in the order they show.
+    static func slots(_ section: SidebarItem) -> [ToolbarSlot] {
+        switch section {
+        case .search: [.copyText, .saveAsk, .addToPage]
+        case .subjects: [.pin, .addToPage, .mark]
+        case .channels: [.pin, .addToPage]
+        default: []
+        }
+    }
+
+    // held lists the trailing items this toolbar holds, in the order it shows them.
+    var held: [ToolbarSlot] {
+        ToolbarSlot.allCases.filter { slot in
+            switch slot {
+            case .copyText: copyText != nil
+            case .saveAsk: saveAsk != nil
+            case .pin: pin != nil
+            case .addToPage: addToPage != nil
+            case .mark: mark != nil
+            }
+        }
+    }
+
+    // kept returns this toolbar with only the trailing items section holds.
+    func kept(for section: SidebarItem) -> WindowToolbar {
+        let keep = Set(Self.slots(section))
+        var bar = self
+        if !keep.contains(.copyText) { bar.copyText = nil }
+        if !keep.contains(.saveAsk) { bar.saveAsk = nil }
+        if !keep.contains(.pin) { bar.pin = nil }
+        if !keep.contains(.addToPage) { bar.addToPage = nil }
+        if !keep.contains(.mark) { bar.mark = nil }
+        return bar
+    }
 
     // body lays out the items. An item with nothing to act on is disabled, never hidden.
     var body: some ToolbarContent {
@@ -975,23 +1061,49 @@ struct WindowToolbar: ToolbarContent {
                 .keyboardShortcut("]", modifiers: .command)
                 .help("Go forward again (⌘])")
         }
-        if let copyText {
+        if !held.isEmpty {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button("Copy as Text", systemImage: "doc.on.doc") {
-                    if let text = copyText() { Self.copy(text) }
+                if let copyText {
+                    Button("Copy as Text", systemImage: "doc.on.doc") {
+                        if let text = copyText() { Self.copy(text) }
+                    }
+                    .disabled(copyText() == nil)
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .help("Copy this answer as plain text (⇧⌘C)")
                 }
-                .disabled(copyText() == nil)
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-                .help("Copy this answer as plain text (⇧⌘C)")
-            }
-        }
-        if let mark {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button(MarkItem.name, systemImage: mark.symbol) { mark.toggle() }
-                    .disabled(!mark.enabled)
-                    .help(mark.help)
-                    .accessibilityLabel(MarkItem.name)
-                    .accessibilityValue(mark.marked ? "Marked" : "")
+                if let saveAsk {
+                    Button(SaveAskItem.name, systemImage: saveAsk.symbol) { Task { await saveAsk.toggle() } }
+                        .disabled(!saveAsk.enabled)
+                        .keyboardShortcut(SaveAskItem.key, modifiers: .command)
+                        .help(saveAsk.help)
+                        .accessibilityLabel(SaveAskItem.name)
+                        .accessibilityValue(saveAsk.value)
+                }
+                if let pin {
+                    Button(PinItem.name, systemImage: pin.symbol) { Task { await pin.toggle() } }
+                        .disabled(!pin.enabled)
+                        .keyboardShortcut(PinItem.key, modifiers: .command)
+                        .help(pin.help)
+                        .accessibilityLabel(PinItem.name)
+                        .accessibilityValue(pin.value)
+                }
+                if let addToPage {
+                    Menu {
+                        AddToPageEntries(item: addToPage)
+                    } label: {
+                        Label(AddToPageItem.name, systemImage: AddToPageItem.symbol)
+                    }
+                    .disabled(!addToPage.enabled)
+                    .help(AddToPageItem.help)
+                    .accessibilityLabel(AddToPageItem.name)
+                }
+                if let mark {
+                    Button(MarkItem.name, systemImage: mark.symbol) { mark.toggle() }
+                        .disabled(!mark.enabled)
+                        .help(mark.help)
+                        .accessibilityLabel(MarkItem.name)
+                        .accessibilityValue(mark.marked ? "Marked" : "")
+                }
             }
         }
     }
@@ -1025,6 +1137,369 @@ struct MarkItem {
         marked
             ? "You marked this subject out of date. Click to undo. Kept on this Mac"
             : "Say this subject's record is out of date. Kept on this Mac"
+    }
+}
+
+// SavedTarget is what Pin, Save Ask, and Add to Page act on: a subject by name, a channel by id,
+// or an asked question. It never holds a person or a team.
+struct SavedTarget: Hashable {
+    // kind says whether the target is a subject, a channel, or a question.
+    let kind: PageItemKind
+    // key is the subject's name, the channel's id, or the question.
+    let key: String
+
+    // pinKind is the pin kind of a subject or a channel, nil for a question.
+    var pinKind: PinKind? {
+        switch kind {
+        case .subject: .subject
+        case .channel: .channel
+        case .ask: nil
+        }
+    }
+
+    // ask returns the answered question as a target, nil when it is blank or its ask failed.
+    static func ask(_ answered: String, failure: String?) -> SavedTarget? {
+        let question = answered.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty, failure == nil else { return nil }
+        return SavedTarget(kind: .ask, key: question)
+    }
+}
+
+// PinItem is Pin on Subjects and Channels: its state on the subject or channel shown and what a
+// click does. It pins to Pinned and unpins from any group.
+struct PinItem {
+    // name is the item's name, the same pinned or not.
+    static let name = "Pin"
+    // key is the item's shortcut with Command.
+    static let key: KeyEquivalent = "d"
+    // pinned says the subject or channel shown is pinned.
+    let pinned: Bool
+    // enabled says a subject or channel is on the page to pin.
+    let enabled: Bool
+    // toggle pins the subject or channel, or unpins it when it is pinned.
+    let toggle: () async -> Void
+
+    // symbol is the pin, filled while the subject or channel is pinned.
+    var symbol: String { pinned ? "pin.fill" : "pin" }
+
+    // help is the tooltip for the item's state.
+    var help: String {
+        pinned ? "Pinned to Home and the owl. Click to unpin (⌘D)" : "Pin this to Home and the owl (⌘D)"
+    }
+
+    // value is what VoiceOver reads after the name.
+    var value: String { pinned ? "Pinned" : "" }
+
+    // make builds the item for target through saved. A missing target or a question has nothing
+    // to pin, so the item is disabled.
+    @MainActor
+    static func make(_ target: SavedTarget?, saved: SavedModel) -> PinItem {
+        guard let target, let kind = target.pinKind else { return PinItem(pinned: false, enabled: false) {} }
+        return PinItem(pinned: saved.isPinned(kind, key: target.key), enabled: true) {
+            await saved.togglePin(kind, key: target.key)
+        }
+    }
+}
+
+// SaveAskItem is Save Ask on Search: its state on the answered question and what a click does.
+struct SaveAskItem {
+    // name is the item's name, the same saved or not.
+    static let name = "Save Ask"
+    // key is the item's shortcut with Command.
+    static let key: KeyEquivalent = "s"
+    // saved says the answered question is a saved ask.
+    let saved: Bool
+    // enabled says a question was answered to save.
+    let enabled: Bool
+    // toggle saves the question, or removes it when it is saved.
+    let toggle: () async -> Void
+
+    // symbol is the bookmark, filled while the question is saved.
+    var symbol: String { saved ? "bookmark.fill" : "bookmark" }
+
+    // help is the tooltip for the item's state.
+    var help: String {
+        saved
+            ? "Kept on Home and in the owl. Click to remove (⌘S)"
+            : "Keep this question on Home and in the owl (⌘S)"
+    }
+
+    // value is what VoiceOver reads after the name.
+    var value: String { saved ? "Saved" : "" }
+
+    // make builds the item for target through saved. A missing target or one that is not a
+    // question has nothing to save, so the item is disabled.
+    @MainActor
+    static func make(_ target: SavedTarget?, saved model: SavedModel) -> SaveAskItem {
+        guard let target, target.kind == .ask else { return SaveAskItem(saved: false, enabled: false) {} }
+        return SaveAskItem(saved: model.isSaved(target.key), enabled: true) {
+            await model.toggleAsk(target.key)
+        }
+    }
+}
+
+// AddToPageEntry is one item of the Add to Page menu.
+enum AddToPageEntry: Hashable, Identifiable {
+    // page is a page by name, checked when the target is already on it.
+    case page(id: String, name: String, checked: Bool)
+    // divider sets the pages apart from New Page….
+    case divider
+    // newPage opens the page sheet and adds the target to the page it makes.
+    case newPage
+
+    // id tells the entries apart.
+    var id: String {
+        switch self {
+        case .page(let id, _, _): "page \(id)"
+        case .divider: "divider"
+        case .newPage: "new page"
+        }
+    }
+}
+
+// AddToPageItem is Add to Page: the pages to put the target on, which of them hold it already,
+// and New Page….
+struct AddToPageItem {
+    // name is the item's name.
+    static let name = "Add to Page"
+    // symbol is the item's SF Symbol.
+    static let symbol = "rectangle.stack.badge.plus"
+    // help is the item's tooltip.
+    static let help = "Add this to one of your pages"
+    // newPage is the words of the menu item that makes a page.
+    static let newPage = "New Page…"
+    // pages are every page.
+    let pages: [PageRef]
+    // holding holds the ids of the pages the target is on.
+    let holding: Set<String>
+    // enabled says there is a target to add.
+    let enabled: Bool
+    // choose adds the target to the page with an id, or takes it off when the page holds it.
+    let choose: (String) async -> Void
+    // start opens the page sheet for a new page that gets the target.
+    let start: () -> Void
+
+    // entries are the menu's items: each page by name ignoring case with its check, a divider,
+    // then New Page…, which stands alone when there are no pages.
+    var entries: [AddToPageEntry] {
+        let sorted = pages.sorted {
+            let order = $0.name.localizedCaseInsensitiveCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+        let rows = sorted.map { AddToPageEntry.page(id: $0.id, name: $0.name, checked: holding.contains($0.id)) }
+        return rows + (rows.isEmpty ? [] : [.divider]) + [.newPage]
+    }
+
+    // make builds the item for target through saved. start gets the target when New Page… is
+    // chosen. With no target the item is disabled.
+    @MainActor
+    static func make(_ target: SavedTarget?, saved: SavedModel,
+                     start: @escaping (SavedTarget) -> Void) -> AddToPageItem {
+        let pages = saved.saved?.pages ?? []
+        guard let target else {
+            return AddToPageItem(pages: pages, holding: [], enabled: false, choose: { _ in }, start: {})
+        }
+        return AddToPageItem(
+            pages: pages, holding: saved.pagesHolding(kind: target.kind, key: target.key), enabled: true,
+            choose: { id in await saved.toggleOnPage(id, kind: target.kind, key: target.key) },
+            start: { start(target) }
+        )
+    }
+}
+
+// AddToPageEntries draws the Add to Page menu's items, for the toolbar and for a context menu.
+struct AddToPageEntries: View {
+    // item holds the pages and what choosing one does.
+    let item: AddToPageItem
+
+    // body lists each page with its check, the divider, and New Page….
+    var body: some View {
+        ForEach(item.entries) { entry in
+            switch entry {
+            case .page(let id, let name, let checked):
+                Toggle(name, isOn: Binding(get: { checked }, set: { _ in Task { await item.choose(id) } }))
+            case .divider:
+                Divider()
+            case .newPage:
+                Button(AddToPageItem.newPage) { item.start() }
+            }
+        }
+    }
+}
+
+// SavedSheet is a sheet the window shows for pages and groups, by section 4.7 of the W9 design
+// note.
+enum SavedSheet: Identifiable, Hashable {
+    // newPage makes a page, then puts the target on it when there is one.
+    case newPage(adding: SavedTarget?)
+    // editPage renames the page with an id or changes its note.
+    case editPage(id: String, name: String, note: String)
+    // newGroup makes a group by moving the pin into it.
+    case newGroup(SavedPin)
+    // renameGroup renames the group with a name.
+    case renameGroup(String)
+
+    // id tells the sheets apart.
+    var id: Self { self }
+
+    // title is the sheet's title.
+    var title: String {
+        switch self {
+        case .newPage: "New Page"
+        case .editPage: "Edit Page"
+        case .newGroup: "New Group"
+        case .renameGroup: "Rename Group"
+        }
+    }
+
+    // action is the words of the sheet's main button.
+    var action: String {
+        switch self {
+        case .newPage: "Create"
+        case .editPage: "Save"
+        case .newGroup: "Move"
+        case .renameGroup: "Rename"
+        }
+    }
+
+    // withNote says the sheet has a Note field, as a page sheet does.
+    var withNote: Bool {
+        switch self {
+        case .newPage, .editPage: true
+        case .newGroup, .renameGroup: false
+        }
+    }
+
+    // width is the sheet's width.
+    var width: CGFloat { withNote ? 420 : 360 }
+
+    // name is the name the field starts with.
+    var name: String {
+        switch self {
+        case .editPage(_, let name, _): name
+        case .renameGroup(let name): name
+        case .newPage, .newGroup: ""
+        }
+    }
+
+    // note is the note the field starts with.
+    var note: String {
+        if case .editPage(_, _, let note) = self { return note }
+        return ""
+    }
+
+    // canSubmit says the main button can act: the name holds more than spaces.
+    static func canSubmit(_ name: String) -> Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+// SavedSheetView is the page or group sheet: its fields, a refusal under them, then Cancel and the
+// main button. A refusal keeps the sheet open, and the main button closes it once the write lands.
+struct SavedSheetView: View {
+    // sheet says which sheet this is.
+    let sheet: SavedSheet
+    // saved makes the write and says why the core refused one.
+    @ObservedObject var saved: SavedModel
+    // name is the text in the Name field.
+    @State private var name: String
+    // note is the text in the Note field.
+    @State private var note: String
+    // refusal says why the core refused the last write, nil before one.
+    @State private var refusal: String?
+    // working says a write is under way, so the main button waits for it.
+    @State private var working = false
+    // dismiss closes the sheet.
+    @Environment(\.dismiss) private var dismiss
+
+    // init starts the fields from what sheet holds.
+    init(sheet: SavedSheet, saved: SavedModel) {
+        self.sheet = sheet
+        self.saved = saved
+        _name = State(initialValue: sheet.name)
+        _note = State(initialValue: sheet.note)
+    }
+
+    // body lays out the title, the fields, the refusal, and the buttons.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(sheet.title).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Form {
+                TextField("Name", text: $name, prompt: sheet.withNote ? Text("Page name") : nil)
+                    .frame(height: 24)
+                if sheet.withNote {
+                    TextField("Note", text: $note, prompt: Text("What this page is for"), axis: .vertical)
+                        .lineLimit(4, reservesSpace: true)
+                        .frame(minHeight: 72, alignment: .top)
+                }
+            }
+            if let refusal {
+                Text(refusal)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.text.swiftUI)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(sheet.action, action: submit)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(working || !SavedSheet.canSubmit(name))
+            }
+        }
+        .padding(20)
+        .frame(width: sheet.width)
+    }
+
+    // submit runs the sheet's write, closing the sheet when it lands and showing why when it was
+    // refused.
+    private func submit() {
+        working = true
+        Task {
+            let why = await write(name.trimmingCharacters(in: .whitespacesAndNewlines))
+            working = false
+            if let why {
+                refusal = why
+            } else {
+                dismiss()
+            }
+        }
+    }
+
+    // write makes the sheet's change with name and returns why it was refused, nil when it landed.
+    // A new page then gets the target the sheet was opened for.
+    private func write(_ name: String) async -> String? {
+        switch sheet {
+        case .newPage(let adding):
+            guard let page = await saved.createPage(name: name, note: note) else { return refused() }
+            if let adding { await saved.toggleOnPage(page.id, kind: adding.kind, key: adding.key) }
+            return nil
+        case .editPage(let id, _, _):
+            return await saved.editPage(id, name: name, note: note) == nil ? refused() : nil
+        case .newGroup(let pin):
+            return await saved.movePin(pin.kind, key: pin.key, to: name) ? nil : refused()
+        case .renameGroup(let from):
+            return await saved.renameGroup(from, to: name) ? nil : refused()
+        }
+    }
+
+    // refused takes the core's sentence from saved, so the sheet shows it in place of the window's
+    // alert.
+    private func refused() -> String {
+        let why = saved.problem ?? "The index is not open."
+        saved.problem = nil
+        return why
+    }
+}
+
+// NotSaved is the window's one alert for a refused write outside a sheet.
+enum NotSaved {
+    // title is the alert's title.
+    static let title = "Not saved"
+
+    // shows says the alert is up: the core refused a write and no sheet is taking the sentence.
+    static func shows(problem: String?, sheet: SavedSheet?) -> Bool {
+        problem != nil && sheet == nil
     }
 }
 
