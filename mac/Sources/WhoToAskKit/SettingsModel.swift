@@ -838,24 +838,6 @@ public final class SettingsModel: ObservableObject {
         Self.failedSources(status?.scopes ?? [], saved: saved)
     }
 
-    // indexedSources names the sources the index has read at least once, by the names a person
-    // knows them by, in the order Settings shows them.
-    public var indexedSources: [String] {
-        Self.indexedSources(status?.scopes ?? [])
-    }
-
-    // sourceOrder is the order Settings shows the sources in.
-    static let sourceOrder = ["git", "org-csv", "codeowners", "slack", "github", "jira", "confluence", "pagerduty"]
-
-    // indexedSources returns the sources in scopes that have run once, once each and in
-    // sourceOrder, with any source it does not know last.
-    static func indexedSources(_ scopes: [IndexScope]) -> [String] {
-        let ran = Set(scopes.filter { $0.ranAt != nil || $0.found != nil }.map(\.source))
-        let known = sourceOrder.filter(ran.contains)
-        let other = ran.subtracting(sourceOrder).sorted()
-        return (known + other).map(SourceLabel.of)
-    }
-
     // refreshFailure says which of scopes failed their last try.
     static func refreshFailure(_ scopes: [IndexScope], saved: Set<String>) -> String? {
         let names = failedSources(scopes, saved: saved).map(SourceLabel.of)

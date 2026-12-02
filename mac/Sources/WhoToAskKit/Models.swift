@@ -7,14 +7,13 @@ public enum Count {
         "\(n) \(n == 1 ? one : many)"
     }
 
-    // list joins parts the way a sentence lists them: "a", "a and b", or "a, b, and c". word
-    // replaces "and", such as "or".
-    public static func list(_ parts: [String], word: String = "and") -> String {
+    // list joins parts the way a sentence lists them: "a", "a and b", or "a, b, and c".
+    public static func list(_ parts: [String]) -> String {
         switch parts.count {
         case 0: ""
         case 1: parts[0]
-        case 2: "\(parts[0]) \(word) \(parts[1])"
-        default: "\(parts.dropLast().joined(separator: ", ")), \(word) \(parts[parts.count - 1])"
+        case 2: "\(parts[0]) and \(parts[1])"
+        default: "\(parts.dropLast().joined(separator: ", ")), and \(parts[parts.count - 1])"
         }
     }
 }

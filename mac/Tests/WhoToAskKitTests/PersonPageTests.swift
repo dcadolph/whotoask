@@ -73,14 +73,13 @@ extension ViewTests {
     @Suite
     struct PersonPageTests {
         // nothingLead opens the empty row, short enough that wrapping never splits it.
-        static let nothingLead = "Nothing in Git"
+        static let nothingLead = "No connected source"
         // managersLead opens the empty row's reason for someone with reports.
         static let managersLead = "Managers often"
 
         // render hosts the page for person at the default width and returns the lines it draws.
         func render(_ person: SamplePerson) async throws -> [String] {
-            let page = PersonPage(person: person.detail, risk: person.risk, model: person.model,
-                                  sources: ["Git", "Slack"])
+            let page = PersonPage(person: person.detail, risk: person.risk, model: person.model)
             let hosted = host(page, size: NSSize(width: PageGrid.Kind.listPane.standard, height: 1600))
             defer { hosted.window.close() }
             await hosted.steady()

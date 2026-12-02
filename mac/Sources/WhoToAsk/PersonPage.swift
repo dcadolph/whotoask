@@ -23,8 +23,6 @@ struct PersonPage: View {
     var failed: [String] = []
     // openSettings opens where a failed source's link goes.
     var openSettings: () -> Void = {}
-    // sources names the sources the index has read, for the row saying nothing names the person.
-    var sources: [String] = []
 
     // worksOnHead and othersHead head the table of what the person works on.
     static let worksOnHead = "Works on"
@@ -177,15 +175,15 @@ struct PersonPage: View {
         }
     }
 
-    // nothingNames is the one row for a person on record for nothing: which sources were read,
-    // and the likely reason, which for someone with reports is that they manage.
-    static func nothingNames(_ name: String, sources: [String], manages: Bool) -> String {
+    // nothingNames is the one row for a person on record for nothing: the likely reason, which
+    // for someone with reports is that they manage, and where to look if it seems wrong.
+    static func nothingNames(_ name: String, manages: Bool) -> String {
         let first = name.split(separator: " ").first.map(String.init) ?? name
-        let read = sources.isEmpty ? "the sources this Mac indexed" : Count.list(sources, word: "or")
         let why = manages
             ? "Managers often show up this way, because their team's work carries their reports' names."
             : "New hires often show up this way until their work lands."
-        return "Nothing in \(read) names \(first) as working on anything. \(why)"
+        return "No connected source names \(first) as working on anything. \(why) "
+            + "If that looks wrong, check the sources in Settings."
     }
 
     // subjects is the three groups of the subjects table, each left out when it holds nothing,
@@ -193,7 +191,7 @@ struct PersonPage: View {
     @ViewBuilder private var subjects: some View {
         if let risk {
             if risk.isEmpty {
-                EmptyRow(text: Self.nothingNames(person.name, sources: sources, manages: !reports.isEmpty))
+                EmptyRow(text: Self.nothingNames(person.name, manages: !reports.isEmpty))
             }
             if !risk.sole.isEmpty {
                 GroupRow(text: PersonRisk.soleHeading)
