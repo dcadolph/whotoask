@@ -33,8 +33,9 @@ template image drawn from the site's mark, so macOS paints it to suit the bar.
 Opening the app from Finder or Spotlight opens the main window. A launch at login leaves it shut.
 While the window is open the app shows in the Dock and Command Tab, and it leaves both when the
 window closes. The window is a sidebar, a list pane on sections that list things, and the page.
-Its sections today are Search (⌘F), Subjects (⌘2), Areas (⌘3), Channels (⌘4), Teams (⌘5), People
-(⌘6), and My record (⌘8), each in the Go menu. Search
+Its sections today are Search (⌘F), Home (⌘1), Subjects (⌘2), Areas (⌘3), Channels (⌘4), Teams
+(⌘5), People (⌘6), Pages (⌘7), My record (⌘8), and History (⌘Y), each in the Go menu. The window
+opens on Home the first time and on the section last shown after that. Search
 takes a question or a name and shows every reason a person is on record in full, best match
 first, with Copy as Text (⇧⌘C) for the answer. People lists everyone by name, with a filter
 (⌥⌘F) on name, title, and team, and opens one person's page at a time. A subject's page shows its
@@ -59,8 +60,11 @@ from `site/logo.svg` when the app is built, and the question, then the answer on
 then the keys that act on it. Typing asks who to talk to. Return opens a Slack DM with the marked
 person, or shows them when the index has no Slack link for them, and Up and Down move the mark.
 Command Return shows a short card for the marked person, and Command O opens the window on the
-same question or person. When the index changed since the panel was last open, one line says so
-and names nobody.
+same question or person. Tab moves the mark from the people to the channels to ask in, Shift Tab
+moves it back, and Return on a marked channel opens it. With an empty field the panel lists the
+pins and saved asks, with More on Home when there are more. Return opens a marked pin in the
+window and asks a marked question in the panel. When the index changed since the panel was last
+open, one line says so, names nobody, and links to Home.
 
 A person's page in the window shows their manager and team, each opening its own page, and
 how to reach them. Under that is what `whotoask risk PERSON` prints, through the core's
@@ -75,9 +79,39 @@ because it is not a person. The owl's card never shows these lists.
 
 Every page fills the window's width. Past the default size its columns widen together, so a wide
 window shows wider tables rather than empty space. Only sentences that stand outside a table keep
-a reading width. A name that matches several people is refused as the command line refuses
-it, and a team of record is refused because it is not a person. The owl's card never shows these
-lists.
+a reading width.
+
+Home shows the user's pins in named groups, their saved asks, and what joined or left the index
+since they last looked, under the index's age and any source that failed. Changes are names in
+groups, alphabetical, with no count and no date. When everything in the index is new, one line
+says so instead. Pin (⌘D) on a subject or a channel puts it on Home and in the owl, and a pin's
+menu on Home moves it between groups. Save Ask (⌘S) on Search keeps the question, and clicking it
+asks it again. On a first run, with an empty index, Home is the app icon, one sentence, and three
+ways to start: Choose Folder… for a git repository, Add a Source…, and Load Sample Company.
+
+A page on Pages is a name, a note, and the subjects, channels, and saved asks the user added with
+Add to Page in the toolbar. It never holds a person or a team. New Page (⌘N), Edit Page, and
+Delete Page sit in the toolbar, and deleting a page asks first and removes only the page. History
+lists the questions asked on this Mac, newest first, with a Keep history switch and Clear
+History…. A question is kept only once its answer was used, and never when it names a person.
+History shows in the window only, never in the owl. Pins, saved asks, pages, and history live in
+the data directory under the index's key. Clear Index and Reset delete them with the rest, and
+forgetting a person removes every pin, saved ask, page item, and question that names them.
+
+Links open the window and never change anything. The app registers the `whotoask` scheme, and
+Copy Link to This Page in the Edit menu copies the link to the page shown. It is offered on Home,
+Pages, History, a subject, and a channel, so a link never names a person, a team, or a question
+the user asked. A link that does not parse is dropped with no window and no sound.
+
+| Link                                  | Opens                                      |
+|---------------------------------------|--------------------------------------------|
+| `whotoask://home`                     | Home                                       |
+| `whotoask://pages`                    | Pages                                      |
+| `whotoask://history`                  | History                                    |
+| `whotoask://search?q=who%20runs%20ci` | Search asking the question, or empty       |
+| `whotoask://subject/services%2Fpay`   | That subject, by any of its names          |
+| `whotoask://channel/infra`            | That channel, by id or name                |
+| `whotoask://page/9f2c41d07a3be815`    | That page, or "Page not found"             |
 
 My record is its own section in the main window's sidebar: the one record in the index that is
 the user's own. The core's `MyRecord` call says which it is and how that is known. An index run of GitHub, Jira, or
@@ -94,7 +128,8 @@ Settings holds the tokens, Jira and Confluence sites, and scopes for each source
 git folder, org chart CSV, and CODEOWNERS file it reads. Tokens go to the app's Keychain
 under the same names the command line reads from the environment. Scopes and picked places
 go there too, since they name what a person reads and the preferences file is plain. Index Now reads every
-source set up, Refresh Now replays every scope indexed before, and Wipe deletes the index.
+source set up, Refresh Now replays every scope indexed before, and Clear Index deletes the index
+with the pins, saved asks, pages, and history.
 While either runs, Settings shows the source it is on and its newest progress line, and Cancel
 stops it. A canceled Index saves nothing for the source it was on, and a canceled Refresh keeps
 the scopes that finished and records no failed try for the one it stopped.
