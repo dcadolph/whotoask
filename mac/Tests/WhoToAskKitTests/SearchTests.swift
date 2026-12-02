@@ -146,7 +146,7 @@ struct SearchTests {
         #expect(model.detail?.id == carol.id)
     }
 
-    // Test 6: The arrow keys mark a row and stop at both ends, Enter opens the marked person and
+    // Test 6: The arrow keys mark a row and stop at the top, Enter opens the marked person and
     // not the first, the hint names whom Enter reaches and whether it messages or shows them, a
     // field not answered yet promises neither, and a new answer marks the first row again.
     // Billing kafka lists four people, and only the fourth, Pam Vance, has no link.
@@ -177,7 +177,6 @@ struct SearchTests {
         await model.submit()
         #expect(opened.urls.map(\.absoluteString) == [want])
         #expect(model.detail == nil)
-        model.moveDown()
         model.moveDown()
         #expect(model.selected == 3)
         let last = model.people[3]
@@ -268,8 +267,9 @@ struct SearchTests {
         #expect(model.selected == 2)
     }
 
-    // Test 10: An arrow key returns the person it marked, which the window speaks, and nothing at
-    // either end, on a person page, or with no results.
+    // Test 10: An arrow key returns the words for what it marked, which the window speaks: a
+    // person's name, or "#name" past the last person, and nothing at the top, on a person page,
+    // or with no results.
     @Test func movesSayWhoIsMarked() async throws {
         let dir = try demoDir()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -280,12 +280,14 @@ struct SearchTests {
         await model.ask(model.query)
         try #require(model.people.count == 4)
         #expect(model.moveUp() == nil)
-        #expect(model.moveDown()?.id == model.people[1].id)
-        #expect(model.moveDown()?.id == model.people[2].id)
-        #expect(model.moveDown()?.id == model.people[3].id)
-        #expect(model.moveDown() == nil)
-        #expect(model.selected == 3)
-        #expect(model.moveUp()?.id == model.people[2].id)
+        #expect(model.moveDown() == model.people[1].name)
+        #expect(model.moveDown() == model.people[2].name)
+        #expect(model.moveDown() == model.people[3].name)
+        let channel = try #require(model.channels.first)
+        #expect(model.moveDown() == "#\(channel.name)")
+        #expect(model.selected == nil && model.channelMark == 0)
+        #expect(model.moveUp() == model.people[3].name)
+        #expect(model.moveUp() == model.people[2].name)
         await model.showMarked()
         try #require(model.detail != nil)
         #expect(model.moveUp() == nil)

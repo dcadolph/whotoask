@@ -12,7 +12,7 @@ struct WhoToAskApp: App {
     // body declares the menu bar item, the main window, and the settings window.
     var body: some Scene {
         MenuBarExtra {
-            SearchView(model: app.search, request: app.request) {
+            SearchView(model: app.search, request: app.request, saved: app.saved) {
                 app.settings.reopenIfClosed()
                 await app.settings.loadStatus()
                 await app.settings.refreshIfStale()

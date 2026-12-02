@@ -11,6 +11,8 @@ struct SearchView: View {
     @ObservedObject var model: SearchModel
     // request hands the main window the page the owl opens it on.
     let request: WindowRequest
+    // saved holds the pins and saved asks the owl shows while its field is empty.
+    @ObservedObject var saved: SavedModel
     // onOpen runs each time the window opens, after the changes are read.
     var onOpen: () async -> Void = {}
     // speak hands a name to VoiceOver to read aloud.
@@ -46,7 +48,7 @@ struct SearchView: View {
                     OwlFailedLine(line: line)
                 }
                 if model.detail == nil, !model.changes.isEmpty {
-                    ChangesLine()
+                    ChangesLine { open(Self.homeTarget) }
                 }
                 KeyHints(hints: KeyHints.owl(model))
             }
@@ -59,11 +61,15 @@ struct SearchView: View {
         .background(WindowFitter(height: height))
         .onAppear {
             focused = true
+            model.openPin = { pin in open(Self.target(pin)) }
+            model.rest = OwlRest.rows(saved.saved).rows
             Task {
                 await model.opened()
+                await saved.load()
                 await onOpen()
             }
         }
+        .onChange(of: saved.saved) { _, kept in model.rest = OwlRest.rows(kept).rows }
         .onDisappear {
             model.commit()
             model.closed()
@@ -94,7 +100,8 @@ struct SearchView: View {
 
     // measuredBody is the body, reporting its full height.
     private var measuredBody: some View {
-        OwlBody(model: model, openInWindow: showWindow)
+        OwlBody(model: model, more: OwlRest.rows(saved.saved).more, openInWindow: showWindow,
+                openPin: { open(Self.target($0)) }, openHome: { open(Self.homeTarget) })
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight = $0 }
     }
 
@@ -102,17 +109,29 @@ struct SearchView: View {
     // question the field holds, and brings it forward.
     private func showWindow() {
         if model.detail == nil { model.commit() }
-        let target: WindowRequest.Target = model.detail.map { .person($0.id) } ?? .search(model.query)
+        open(model.detail.map { .person($0.id) } ?? .search(model.query))
+    }
+
+    // open opens the main window on target and brings it forward.
+    private func open(_ target: WindowRequest.Target) {
         request.pending = WindowRequest.Ask(target: target)
         openWindow(id: MainWindowID.main)
         DockPresence.windowOpened()
     }
 
-    // announce says the name of the person the arrow keys just marked to VoiceOver, since focus
-    // stays in the field and the mark alone is never spoken.
-    private func announce(_ person: AskPerson?) {
-        guard let person else { return }
-        speak(person.name)
+    // homeTarget is the window page See Home and More on Home open.
+    static let homeTarget = WindowRequest.Target.section(.home)
+
+    // target is the window page a pin opens: Subjects on its subject or Channels on its channel.
+    static func target(_ pin: SavedPin) -> WindowRequest.Target {
+        pin.kind == .channel ? .channel(pin.key) : .subject(pin.key)
+    }
+
+    // announce says what the keys just marked to VoiceOver, since focus stays in the field and
+    // the mark alone is never spoken.
+    private func announce(_ words: String?) {
+        guard let words else { return }
+        speak(words)
     }
 }
 
@@ -124,8 +143,8 @@ struct OwlBand: View {
     @ObservedObject var model: SearchModel
     // focused keeps the cursor in the field.
     var focused: FocusState<Bool>.Binding
-    // announce speaks a newly marked name.
-    let announce: (AskPerson?) -> Void
+    // announce speaks the words for a newly marked row.
+    let announce: (String?) -> Void
     // openWindow opens the window on what the panel shows.
     let openWindow: () -> Void
 
@@ -133,6 +152,8 @@ struct OwlBand: View {
     static let lineHeight: CGFloat = 20
     // inset is the space above and below the question.
     static let inset: CGFloat = 18
+    // backTab is the key Shift Tab types.
+    static let backTab = KeyEquivalent("\u{19}")
 
     // body lays the parts out 16, 12, 8, 8, and 10 apart, leading to trailing, on the first line.
     var body: some View {
@@ -187,6 +208,12 @@ struct OwlBand: View {
             return .handled
         }
         .onKeyPress(.escape) { model.escape() ? .handled : .ignored }
+        .onKeyPress(keys: [.tab, Self.backTab]) { press in
+            let back = press.key == Self.backTab || press.modifiers.contains(.shift)
+            guard let words = back ? model.toPeople() : model.toChannels() else { return .ignored }
+            announce(words)
+            return .handled
+        }
         .onKeyPress(keys: [.return]) { press in
             guard press.modifiers.contains(.command) else { return .ignored }
             Task { await model.showMarked() }
@@ -227,8 +254,14 @@ struct OwlArt: View {
 struct OwlBody: View {
     // model holds what the panel shows.
     @ObservedObject var model: SearchModel
+    // more says the resting lists hold more than the owl shows.
+    var more = false
     // openInWindow opens the window on what the panel shows.
     let openInWindow: () -> Void
+    // openPin opens the window on a pin.
+    var openPin: (SavedPin) -> Void = { _ in }
+    // openHome opens the window on Home.
+    var openHome: () -> Void = {}
 
     // body picks the state and pads it 8 from every side.
     var body: some View {
@@ -242,12 +275,91 @@ struct OwlBody: View {
                 if model.sample {
                     PanelLabel(text: "Sample company")
                 }
-                ResultsView(model: model)
+                if model.resting {
+                    OwlRestList(model: model, more: more, openPin: openPin, openHome: openHome)
+                } else {
+                    ResultsView(model: model)
+                }
             }
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 8)
         .frame(width: SearchView.width, alignment: .leading)
+    }
+}
+
+// OwlRestList is the owl at rest by section 5.1 of the W9 design note: the pins the index holds
+// now under "Pins", the saved asks under "Saved asks", and "More on Home" when there are more.
+// A label with no rows is left out. A past question is never here.
+struct OwlRestList: View {
+    // model holds the rows and the mark.
+    @ObservedObject var model: SearchModel
+    // more says there are more pins or asks than the owl shows.
+    let more: Bool
+    // openPin opens the window on a pin.
+    let openPin: (SavedPin) -> Void
+    // openHome opens the window on Home.
+    let openHome: () -> Void
+
+    // moreLink is the words of the link to Home.
+    static let moreLink = "More on Home"
+
+    // body lists the pins, then the asks, then the link.
+    var body: some View {
+        let rows = Array(model.rest.enumerated())
+        let pins = rows.filter { if case .pin = $0.element { true } else { false } }
+        let asks = rows.filter { if case .ask = $0.element { true } else { false } }
+        VStack(alignment: .leading, spacing: 0) {
+            if !pins.isEmpty { PanelLabel(text: "Pins") }
+            ForEach(pins, id: \.offset) { index, row in
+                if case .pin(let pin) = row {
+                    Button { openPin(pin) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: HomePins.symbol(pin.kind))
+                                .font(.system(size: 12))
+                                .foregroundStyle(Palette.secondText.swiftUI)
+                                .accessibilityHidden(true)
+                            Text(HomePins.label(pin)).font(.system(size: 13)).foregroundStyle(Palette.text.swiftUI)
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .background { MarkBackground(marked: model.restMark == index) }
+                    .accessibilityAddTraits(model.restMark == index ? .isSelected : [])
+                }
+            }
+            if !asks.isEmpty { PanelLabel(text: "Saved asks") }
+            ForEach(asks, id: \.offset) { index, row in
+                if case .ask(let question) = row {
+                    Button { Task { await model.askSaved(question) } } label: {
+                        Text(question)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.text.swiftUI)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 8)
+                            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .background { MarkBackground(marked: model.restMark == index) }
+                    .accessibilityAddTraits(model.restMark == index ? .isSelected : [])
+                }
+            }
+            if more {
+                Button(Self.moreLink, action: openHome)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.link.swiftUI)
+                    .underline()
+                    .pointerStyle(.link)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            }
+        }
     }
 }
 
@@ -361,8 +473,10 @@ struct ResultsView: View {
             }
             if !model.channels.isEmpty {
                 PanelLabel(text: "Ask in")
-                ForEach(model.channels, id: \.name) { channel in
+                ForEach(Array(model.channels.enumerated()), id: \.element.name) { index, channel in
                     ChannelRow(channel: channel, model: model)
+                        .background { MarkBackground(marked: model.channelMark == index) }
+                        .accessibilityAddTraits(model.channelMark == index ? .isSelected : [])
                 }
             }
             if !model.teams.isEmpty {

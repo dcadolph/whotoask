@@ -198,8 +198,9 @@ struct SearchPage: View {
             .padding(.top, 8)
             .padding(.bottom, 7)
             .overlay(alignment: .bottom) { Palette.controlEdge.swiftUI.frame(height: 1) }
-            ForEach(model.channels, id: \.name) { channel in
+            ForEach(Array(model.channels.enumerated()), id: \.element.name) { index, channel in
                 let app = ChatApp.name(for: channel.url)
+                let marked = model.channelMark == index
                 ruled {
                     Group {
                         if let link = channel.url, SearchModel.openable(link) != nil {
@@ -224,6 +225,16 @@ struct SearchPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .background {
+                    if marked {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Palette.mutedFill.swiftUI)
+                            .overlay(RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(Palette.controlEdge.swiftUI, lineWidth: 1))
+                            .padding(.horizontal, -8)
+                    }
+                }
+                .accessibilityAddTraits(marked ? .isSelected : [])
             }
         }
     }
@@ -279,8 +290,13 @@ struct SearchPage: View {
     // The question is kept once its answer is in.
     private func openMarked() {
         Task {
-            if model.people.isEmpty || model.selected == nil { await model.ask(model.query) }
+            let channelMarked = model.channelMark != nil && model.answered == model.query
+            if (model.people.isEmpty || model.selected == nil) && !channelMarked { await model.ask(model.query) }
             model.commit()
+            if let channel = model.markedChannel {
+                if let link = channel.url, SearchModel.openable(link) != nil { model.openLink(link) }
+                return
+            }
             if let row = model.selected, model.people.indices.contains(row) {
                 openPerson(model.people[row].id)
             } else if let first = model.closest.first {

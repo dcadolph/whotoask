@@ -11,6 +11,12 @@ final class WindowRequest: ObservableObject {
         case search(String)
         // person is People on the person with the id.
         case person(String)
+        // section is a section with no row picked, such as Home.
+        case section(SidebarItem)
+        // subject is Subjects on the subject with the name, by any folded name.
+        case subject(String)
+        // channel is Channels on the channel with the id or name.
+        case channel(String)
     }
 
     // Ask is one request, told apart from an equal one before it so asking twice still lands.
@@ -190,10 +196,31 @@ struct KeyHints: View {
     }
 
     // owl picks the hints for what the owl shows. Return messages a person with a Slack link and
-    // shows anyone else, and the hint says which.
+    // shows anyone else, opens a marked channel or pin, or asks a marked saved question, and the
+    // hint says which. Tab and Shift Tab show while they would move the mark.
     @MainActor
     static func owl(_ model: SearchModel) -> [KeyHint] {
         let window = KeyHint(key: "⌘O", word: "Window", help: "Open the window on what this shows")
+        if model.resting {
+            switch model.restRow {
+            case .pin: return [KeyHint(key: "↩", word: "Open", help: "Open the marked pin in the window"), window]
+            case .ask: return [KeyHint(key: "↩", word: "Ask", help: "Ask the marked question here"), window]
+            case nil: return [window]
+            }
+        }
+        if model.detail == nil, let channel = model.markedChannel {
+            var hints: [KeyHint] = []
+            if let url = channel.url, SearchModel.openable(url) != nil {
+                hints.append(KeyHint(key: "↩", word: "Open",
+                                     help: "Open the marked channel in \(ChatApp.name(for: url))"))
+            }
+            if !model.people.isEmpty {
+                hints.append(KeyHint(key: "⇧⇥", word: "People", help: "Mark the first person again"))
+            }
+            return hints + [window]
+        }
+        let channels = model.channels.isEmpty
+            ? [] : [KeyHint(key: "⇥", word: "Channels", help: "Mark the first channel to ask in")]
         if let detail = model.detail {
             let links = SearchModel.contactLinks(detail.links ?? [], deactivated: detail.isDeactivated)
             let slack = links.contains { $0.lowercased().hasPrefix("slack:") }
@@ -206,24 +233,38 @@ struct KeyHints: View {
             return [
                 KeyHint(key: "↩", word: "Message", help: "Open a Slack message to the marked person"),
                 KeyHint(key: "⌘↩", word: "Person", help: "Show the marked person here"),
-                window,
-            ]
+            ] + channels + [window]
         }
-        return [KeyHint(key: "↩", word: "Person", help: "Show the marked person here"), window]
+        return [KeyHint(key: "↩", word: "Person", help: "Show the marked person here")] + channels + [window]
     }
 }
 
-// ChangesLine says the index changed since the owl was last opened. It never names a person.
+// ChangesLine says the index changed since the owl was last opened, with a link to Home, where
+// the changes are. It never names a person.
 struct ChangesLine: View {
-    // body draws the sentence under a row rule.
+    // openHome opens the window on Home.
+    let openHome: () -> Void
+
+    // sentence is the line's words.
+    static let sentence = "The index changed since you last looked."
+    // link is the words of the link to Home.
+    static let link = "See Home"
+
+    // body draws the sentence and the link under a row rule.
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Palette.rowRule.swiftUI.frame(height: 1)
-            Text("The index changed since you last looked.")
-                .font(.system(size: 12))
-                .foregroundStyle(Palette.secondText.swiftUI)
-                .frame(maxWidth: .infinity, minHeight: 27, alignment: .leading)
-                .padding(.horizontal, 16)
+            HStack(spacing: 4) {
+                Text(Self.sentence).foregroundStyle(Palette.secondText.swiftUI)
+                Button(Self.link, action: openHome)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.link.swiftUI)
+                    .underline()
+                    .pointerStyle(.link)
+            }
+            .font(.system(size: 12))
+            .frame(maxWidth: .infinity, minHeight: 27, alignment: .leading)
+            .padding(.horizontal, 16)
         }
     }
 }

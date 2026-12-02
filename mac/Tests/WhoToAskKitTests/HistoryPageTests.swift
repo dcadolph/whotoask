@@ -178,7 +178,7 @@ extension ViewTests {
             }
             #expect(history.entries.count == 5)
             let model = SearchModel(core: core, delay: .milliseconds(1), defaults: defaults, opener: Opened().open)
-            let got = try await drawn(SearchView(model: model, request: WindowRequest()),
+            let got = try await drawn(SearchView(model: model, request: WindowRequest(), saved: SavedModel(core: core)),
                                       size: NSSize(width: SearchView.width, height: 500))
             #expect(model.query.isEmpty)
             #expect(!got.isEmpty)

@@ -740,9 +740,33 @@ struct MainWindowView: View {
             ask(question)
         case .person(let id):
             openPerson(id)
+        case .section(let item):
+            go(Self.place(item))
+        case .subject(let name):
+            Task {
+                await record.showSubject(name)
+                if record.pageError == nil, let subject = record.subject {
+                    openSubject(subject.subject)
+                } else {
+                    ask(name)
+                }
+            }
+        case .channel(let idOrName):
+            Task {
+                if let channel = try? await settings.core?.channel(idOrName) {
+                    openChannel(channel.id)
+                } else {
+                    ask(idOrName)
+                }
+            }
         case nil:
             break
         }
+    }
+
+    // place is the page a section target opens: the section with no row picked.
+    static func place(_ section: SidebarItem) -> Place {
+        Place(section: section, item: nil)
     }
 
     // ask opens Search and asks question at once, since its field only asks again as it is typed in.

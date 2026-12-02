@@ -38,7 +38,8 @@ struct SearchWindow {
         let spoken = Spoken()
         let core = try Core.open(dir: dir, key: "", secrets: CoreMemorySecrets(MemorySecrets()))
         let model = SearchModel(core: core, delay: delay, opener: opened.open)
-        let view = SearchView(model: model, request: WindowRequest(), speak: { spoken.names.append($0) })
+        let view = SearchView(model: model, request: WindowRequest(), saved: SavedModel(core: core),
+                              speak: { spoken.names.append($0) })
             .environment(\._colorSchemeContrast, contrast)
         let hosted = host(AnyView(view), size: NSSize(width: SearchView.width, height: 500))
         return SearchWindow(
@@ -260,18 +261,19 @@ extension ViewTests {
             search.hosted.expectUntouched()
         }
 
-        // Test 5: Each arrow press that moves the mark hands VoiceOver the newly marked name, and a
-        // press at either end hands it nothing.
+        // Test 5: Each arrow press that moves the mark hands VoiceOver the newly marked name, or
+        // "#name" past the last person, and a press at the top hands it nothing.
         @Test func arrowsSpeakEachMove() async throws {
             let search = try SearchWindow.open()
             defer { search.close() }
             #expect(await search.ask("billing kafka", people: 4))
             let names = search.model.people.map(\.name)
+            let channel = "#\(try #require(search.model.channels.first).name)"
             for _ in 0..<4 { search.hosted.press(.down) }
-            #expect(search.spoken.names == [names[1], names[2], names[3]])
-            for _ in 0..<4 { search.hosted.press(.up) }
+            #expect(search.spoken.names == [names[1], names[2], names[3], channel])
+            for _ in 0..<5 { search.hosted.press(.up) }
             #expect(search.spoken.names == [
-                names[1], names[2], names[3], names[2], names[1], names[0],
+                names[1], names[2], names[3], channel, names[3], names[2], names[1], names[0],
             ])
             search.hosted.expectUntouched()
         }

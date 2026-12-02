@@ -25,6 +25,16 @@ public final class SearchModel: ObservableObject {
     // selected is the index into people of the row the arrow keys mark, nil when there is no one.
     // A new answer marks the first row.
     @Published public private(set) var selected: Int?
+    // channelMark is the channel row Return acts on, nil when a person or nothing is marked. At
+    // most one of selected and channelMark is set.
+    @Published public private(set) var channelMark: Int?
+    // rest is the pins and saved asks the owl shows while its field is empty. A new list clears
+    // the mark on it.
+    @Published public var rest: [OwlRestRow] = [] {
+        didSet { restMark = nil }
+    }
+    // restMark is the resting row Return acts on, nil before Down marks one.
+    @Published public private(set) var restMark: Int?
     // message says why there is nothing to show, such as an index not built yet.
     @Published public private(set) var message: String?
     // changes say who and what joined or left since the menu last closed.
@@ -68,6 +78,8 @@ public final class SearchModel: ObservableObject {
     private var committed = false
     // onCommit hears the answered question once per answer, at the points a person acts on it.
     public var onCommit: ((String) -> Void)?
+    // openPin opens the window on a pin Return acts on while the field is empty.
+    public var openPin: ((SavedPin) -> Void)?
 
     // init builds a model over core that opens links with opener. A nil core shows openError.
     public init(core: Core?, openError: String? = nil, delay: Duration = .milliseconds(250),
@@ -96,6 +108,8 @@ public final class SearchModel: ObservableObject {
         detail = nil
         risk = nil
         selected = nil
+        channelMark = nil
+        restMark = nil
         changes = []
         me = nil
         answered = ""
@@ -185,6 +199,7 @@ public final class SearchModel: ObservableObject {
 
     // typed asks about text once typing pauses, replacing any question still waiting.
     public func typed(_ text: String) {
+        restMark = nil
         pending?.cancel()
         pending = Task { [delay] in
             try? await Task.sleep(for: delay)
@@ -266,6 +281,10 @@ public final class SearchModel: ObservableObject {
     // the answer, Enter does nothing.
     public func submit() async {
         pending?.cancel()
+        if detail == nil, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            await actOnRest()
+            return
+        }
         if let detail, answered == query {
             commit()
             let links = Self.contactLinks(detail.links ?? [], deactivated: detail.isDeactivated)
@@ -278,6 +297,12 @@ public final class SearchModel: ObservableObject {
             await ask(query)
         }
         commit()
+        if let channel = markedChannel {
+            if let url = channel.url, Self.openable(url) != nil {
+                openLink(url)
+            }
+            return
+        }
         guard let target = marked else { return }
         await open(target.id)
     }
@@ -343,28 +368,118 @@ public final class SearchModel: ObservableObject {
         return people[selected]
     }
 
-    // moveDown marks the next row, stays on the last one, and returns the person it marked, nil
-    // when the mark did not move.
-    @discardableResult
-    public func moveDown() -> AskPerson? {
-        guard detail == nil, let selected else { return nil }
-        return mark(min(selected + 1, people.count - 1))
+    // markedChannel is the channel the marked channel row shows, nil when no channel is marked.
+    public var markedChannel: AskChannel? {
+        guard let channelMark, channels.indices.contains(channelMark) else { return nil }
+        return channels[channelMark]
     }
 
-    // moveUp marks the row before, stays on the first one, and returns the person it marked, nil
-    // when the mark did not move.
-    @discardableResult
-    public func moveUp() -> AskPerson? {
-        guard detail == nil, let selected else { return nil }
-        return mark(max(selected - 1, 0))
+    // resting says the owl shows its pins and saved asks: the field is empty, no person shows, the
+    // index is not empty, nothing needs saying, and there is something to show.
+    public var resting: Bool {
+        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && detail == nil && !empty
+            && message == nil && !rest.isEmpty
     }
 
-    // mark marks row and returns its person, or nil when row was marked already, so the window
-    // speaks a name only when the mark moved.
-    private func mark(_ row: Int) -> AskPerson? {
-        guard row != selected else { return nil }
+    // restRow is the resting row the mark is on, nil when none is marked.
+    public var restRow: OwlRestRow? {
+        guard let restMark, rest.indices.contains(restMark) else { return nil }
+        return rest[restMark]
+    }
+
+    // moveDown marks the next row and returns the words VoiceOver speaks for it, nil when the mark
+    // did not move. Past the last person it marks the first channel, and while the owl rests the
+    // first Down marks its first row.
+    @discardableResult
+    public func moveDown() -> String? {
+        guard detail == nil else { return nil }
+        if resting {
+            return markRest(restMark.map { min($0 + 1, rest.count - 1) } ?? 0)
+        }
+        if let selected {
+            if selected < people.count - 1 { return markPerson(selected + 1) }
+            return channels.isEmpty ? nil : markChannel(0)
+        }
+        if let channelMark {
+            return markChannel(min(channelMark + 1, channels.count - 1))
+        }
+        return nil
+    }
+
+    // moveUp marks the row before and returns the words VoiceOver speaks for it, nil when the mark
+    // did not move. Up from the first channel marks the last person.
+    @discardableResult
+    public func moveUp() -> String? {
+        guard detail == nil else { return nil }
+        if resting {
+            guard let restMark else { return nil }
+            return markRest(max(restMark - 1, 0))
+        }
+        if let selected {
+            return markPerson(max(selected - 1, 0))
+        }
+        if let channelMark {
+            if channelMark > 0 { return markChannel(channelMark - 1) }
+            return people.isEmpty ? nil : markPerson(people.count - 1)
+        }
+        return nil
+    }
+
+    // toChannels marks the first channel and returns its words, nil when there is none or it is
+    // marked already.
+    @discardableResult
+    public func toChannels() -> String? {
+        guard detail == nil, !channels.isEmpty, channelMark != 0 else { return nil }
+        return markChannel(0)
+    }
+
+    // toPeople marks the first person and returns their name, nil when there is none or they are
+    // marked already.
+    @discardableResult
+    public func toPeople() -> String? {
+        guard detail == nil, !people.isEmpty, selected != 0 else { return nil }
+        return markPerson(0)
+    }
+
+    // markPerson marks the person on row and returns their name, nil when they were marked
+    // already.
+    private func markPerson(_ row: Int) -> String? {
+        guard people.indices.contains(row), row != selected else { return nil }
         selected = row
-        return marked
+        channelMark = nil
+        return people[row].name
+    }
+
+    // markChannel marks the channel on row and returns "#name", nil when it was marked already.
+    private func markChannel(_ row: Int) -> String? {
+        guard channels.indices.contains(row), row != channelMark else { return nil }
+        channelMark = row
+        selected = nil
+        return "#\(channels[row].name)"
+    }
+
+    // markRest marks the resting row and returns its words, nil when it was marked already.
+    private func markRest(_ row: Int) -> String? {
+        guard rest.indices.contains(row), row != restMark else { return nil }
+        restMark = row
+        return rest[row].words
+    }
+
+    // actOnRest acts on the marked resting row: a pin opens in the window, and a saved question is
+    // put in the field and asked here. With no mark it does nothing.
+    public func actOnRest() async {
+        switch restRow {
+        case .pin(let pin): openPin?(pin)
+        case .ask(let question): await askSaved(question)
+        case nil: break
+        }
+    }
+
+    // askSaved puts a saved question in the field and asks it here. Asking alone keeps nothing in
+    // History.
+    public func askSaved(_ question: String) async {
+        query = question
+        await ask(question)
     }
 
     // showMarked shows the marked person in place of the results, which Command-Return does. As
@@ -405,6 +520,10 @@ public final class SearchModel: ObservableObject {
     // person otherwise.
     public var enterHint: String? {
         guard let detail else {
+            if answered == query, let channel = markedChannel {
+                guard let url = channel.url, Self.openable(url) != nil else { return nil }
+                return "Enter opens #\(channel.name) in \(ChatApp.name(for: url))."
+            }
             let nobody = query.isEmpty || (answered == query && people.isEmpty)
             if nobody {
                 return nil
@@ -536,6 +655,7 @@ public final class SearchModel: ObservableObject {
         self.closest = closest
         self.message = message
         selected = people.isEmpty ? nil : 0
+        channelMark = people.isEmpty && !channels.isEmpty ? 0 : nil
         answered = text
         committed = false
     }
