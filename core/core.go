@@ -1315,22 +1315,21 @@ func (h *Handle) ForgetPerson(id string) (out string, err error) {
 	return toJSON(v)
 }
 
-// Recall finds past conversations about query that person took part in. person
-// is an email or a source identifier such as slack:U123; the answer covers only
-// that person's own conversations.
-func (h *Handle) Recall(person, query string, limit int) (out string, err error) {
+// Recall finds past conversations about query that the user took part in: the person My record
+// ties to them, by a sign-in or a pick. It takes no person, so no caller can read anyone else's
+// conversations, and it refuses when no record is tied.
+func (h *Handle) Recall(query string, limit int) (out string, err error) {
 	defer rescue("recall", &err)
 	l, err := h.built()
 	if err != nil {
 		return "", err
 	}
-	res := l.eng.Recaller(l.episodes)
-	who := res.Who(strings.TrimSpace(person))
-	if who == "" {
-		return "", errors.New("core: recall needs a person, such as an email or slack:U123")
+	me, err := h.store.OwnRecord(l.eng.Index())
+	if err != nil {
+		return "", fmt.Errorf("core: recall: %w", err)
 	}
-	ans := res.Resolve(context.Background(),
-		recall.Query{Text: strings.TrimSpace(query), Person: who, Limit: clampLimit(limit)})
+	ans := l.eng.Recaller(l.episodes).Resolve(context.Background(),
+		recall.Query{Text: strings.TrimSpace(query), Person: me, Limit: clampLimit(limit)})
 	return toJSON(ans)
 }
 

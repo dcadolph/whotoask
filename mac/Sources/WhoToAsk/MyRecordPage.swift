@@ -242,7 +242,7 @@ struct MyRecordPage: View {
             return
         }
         await model.showMe()
-        conversations = (try? await core?.recall(me.person, query: "", limit: 10).episodes) ?? []
+        conversations = (try? await core?.recall(query: "", limit: 10).episodes) ?? []
     }
 
     // title is the serif page title.

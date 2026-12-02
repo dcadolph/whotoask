@@ -11,6 +11,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -189,6 +190,13 @@ func TestHandleCalls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	if _, err := h.ClaimSelf("angela@example.com", time.Now().Unix()); err != nil {
+		t.Fatalf("ClaimSelf: %v", err)
+	}
+	untied, err := Open(newTestDataDir(t, nil), "")
+	if err != nil {
+		t.Fatalf("Open untied: %v", err)
+	}
 	tests := []struct {
 		Call         func() (string, error)
 		WantContains string
@@ -203,11 +211,11 @@ func TestHandleCalls(t *testing.T) {
 		Call: func() (string, error) { return h.Person("angela@example.com") }, WantContains: `"Angela Malone"`,
 	}, { // Test 4: Unknown person.
 		Call: func() (string, error) { return h.Person("nobody@nowhere.example") }, WantErr: "unknown person",
-	}, { // Test 5: Recall for the demo person.
-		Call:         func() (string, error) { return h.Recall("angela@example.com", "billing retries", 5) },
+	}, { // Test 5: Recall for your own record.
+		Call:         func() (string, error) { return h.Recall("billing retries", 5) },
 		WantContains: `"episodes":[{`,
-	}, { // Test 6: Recall with no person.
-		Call: func() (string, error) { return h.Recall("", "billing", 5) }, WantErr: "needs a person",
+	}, { // Test 6: Recall with no record tied.
+		Call: func() (string, error) { return untied.Recall("billing", 5) }, WantErr: "no record is tied to you",
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
@@ -226,6 +234,47 @@ func TestHandleCalls(t *testing.T) {
 				t.Errorf("result %s does not contain %s", got, test.WantContains)
 			}
 		})
+	}
+}
+
+// TestRecallFollowsYourOwnRecord verifies Recall answers for whichever record My record ties to
+// the user, not for a fixed person.
+func TestRecallFollowsYourOwnRecord(t *testing.T) {
+	t.Parallel()
+	h, err := Open(newTestDataDir(t, nil), "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	l, err := h.built()
+	if err != nil {
+		t.Fatalf("built: %v", err)
+	}
+	var pick model.ID
+	for _, id := range slices.Sorted(maps.Keys(l.eng.Index().Graph.People)) {
+		if id != "angela@example.com" && !id.IsTeam() {
+			pick = id
+			break
+		}
+	}
+	if pick == "" {
+		t.Fatal("the sample holds nobody but angela")
+	}
+	if _, err := h.ClaimSelf(string(pick), time.Now().Unix()); err != nil {
+		t.Fatalf("ClaimSelf: %v", err)
+	}
+	raw, err := h.Recall("", 5)
+	if err != nil {
+		t.Fatalf("Recall: %v", err)
+	}
+	var got struct {
+		// Person is whose conversations recall read.
+		Person string `json:"person"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("decode: %v\n%s", err, raw)
+	}
+	if diff := cmp.Diff(string(pick), got.Person); diff != "" {
+		t.Errorf("person mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -362,7 +411,7 @@ func TestUnopenedHandle(t *testing.T) {
 			func() (string, error) { return h.Ask("billing", 5) },
 			func() (string, error) { return h.Search("billing", 5) },
 			func() (string, error) { return h.Person("angela@example.com") },
-			func() (string, error) { return h.Recall("angela@example.com", "billing", 5) },
+			func() (string, error) { return h.Recall("billing", 5) },
 			func() (string, error) { return h.Departure("angela@example.com") },
 			func() (string, error) { return h.Status(0) },
 			func() (string, error) { return h.ChangesSince(0) },
@@ -542,7 +591,7 @@ func TestUnbuiltHandle(t *testing.T) {
 		func() (string, error) { return h.Ask("billing", 5) },
 		func() (string, error) { return h.Search("billing", 5) },
 		func() (string, error) { return h.Person("angela@example.com") },
-		func() (string, error) { return h.Recall("angela@example.com", "billing", 5) },
+		func() (string, error) { return h.Recall("billing", 5) },
 		func() (string, error) { return h.Departure("angela@example.com") },
 		func() (string, error) { return h.Subjects() },
 		func() (string, error) { return h.Subject("billing") },
@@ -1569,7 +1618,7 @@ func TestPanicBecomesError(t *testing.T) {
 		Call: func(_ *testing.T, h *Handle) (string, error) { return h.Person("a@example.com") },
 	}, { // Test 3: Recall.
 		Handle: noEngine, WantMsg: "recall: ",
-		Call: func(_ *testing.T, h *Handle) (string, error) { return h.Recall("a@example.com", "x", 1) },
+		Call: func(_ *testing.T, h *Handle) (string, error) { return h.Recall("x", 1) },
 	}, { // Test 4: Status.
 		Handle: noEngine, WantMsg: "status: ",
 		Call: func(_ *testing.T, h *Handle) (string, error) { return h.Status(now) },

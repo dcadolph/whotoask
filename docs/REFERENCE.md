@@ -1163,7 +1163,7 @@ Keychain are the app's to delete.
 | `Handle.Ask(q, limit)`           | The `ask --json` answer, keyword order only.                |
 | `Handle.Search(q, limit)`        | The `search --json` results.                                |
 | `Handle.Person(id)`              | The full profile of one person, as JSON, with `links`.      |
-| `Handle.Recall(who, q, limit)`   | The `recall --json` answer for one person.                  |
+| `Handle.Recall(q, limit)`        | The `recall --json` answer for your own record, refused when none is tied. |
 | `Handle.Status(nowUnix)`         | Counts, seal state, and index age at the host's clock.      |
 | `Handle.ChangesSince(sinceUnix)` | Who and what joined or left after the host's last look.     |
 | `Handle.Index(src, flags, now)`  | The source, its refresh scope, and the progress log.        |

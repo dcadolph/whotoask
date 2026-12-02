@@ -165,9 +165,10 @@ public final class Core: @unchecked Sendable {
         try await run { self.handle.people(limit, error: $0) }
     }
 
-    // recall returns the conversations person took part in about query.
-    public func recall(_ person: String, query: String, limit: Int = 5) async throws -> RecallAnswer {
-        try await run { self.handle.recall(person, query: query, limit: limit, error: $0) }
+    // recall returns the conversations the user took part in about query, from the record My
+    // record ties to them. It takes no person, and it throws when no record is tied.
+    public func recall(query: String, limit: Int = 5) async throws -> RecallAnswer {
+        try await run { self.handle.recall(query, limit: limit, error: $0) }
     }
 
     // status reports what the index holds and how old it is at now.

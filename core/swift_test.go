@@ -117,6 +117,13 @@ func TestSwiftFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open risk: %v", err)
 	}
+	recaller, err := Open(newTestDataDir(t, nil), "")
+	if err != nil {
+		t.Fatalf("Open recaller: %v", err)
+	}
+	if _, err := recaller.ClaimSelf("angela@example.com", now.Unix()); err != nil {
+		t.Fatalf("ClaimSelf recaller: %v", err)
+	}
 	mine, err := Open(newRiskDataDir(t), "")
 	if err != nil {
 		t.Fatalf("Open mine: %v", err)
@@ -178,7 +185,7 @@ func TestSwiftFixtures(t *testing.T) {
 		{"search", func() (string, error) { return h.Search("angela", 3) }},
 		{"person", func() (string, error) { return h.Person("angela@example.com") }},
 		{"people", func() (string, error) { return h.People(3) }},
-		{"recall", func() (string, error) { return h.Recall("angela@example.com", "billing retries", 2) }},
+		{"recall", func() (string, error) { return recaller.Recall("billing retries", 2) }},
 		{"status", func() (string, error) { return h.Status(built.Unix() + 3600) }},
 		{"index", func() (string, error) { return w.Index("git", flags, now.Unix()) }},
 		{"refresh", func() (string, error) { return w.Refresh("", now.Add(time.Hour).Unix()) }},
