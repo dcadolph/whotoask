@@ -82,17 +82,43 @@ struct ColumnHead: View {
 
     // body sets both heads.
     var body: some View {
-        HStack(spacing: PageGrid.gap) {
-            Text(a).frame(width: grid.a, alignment: .leading).accessibilityAddTraits(.isHeader)
-            Text(b).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+        HeadLabel {
+            HStack(spacing: PageGrid.gap) {
+                Text(a).frame(width: grid.a, alignment: .leading).accessibilityAddTraits(.isHeader)
+                Text(b).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+            }
         }
-        .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(Palette.secondText.swiftUI)
-        .padding(.top, 8)
-        .padding(.bottom, 7)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.page.swiftUI)
-        .overlay(alignment: .bottom) { Palette.controlEdge.swiftUI.frame(height: 1) }
+    }
+}
+
+// HeadLabel is a head in 11 semibold second text, 8 above and 7 below, closed by the control
+// edge, on the page color so it can stay pinned while rows scroll under it.
+struct HeadLabel<Content: View>: View {
+    // content is the head's words.
+    let content: Content
+
+    // init sets content as the head.
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    // body sets the head over its rule.
+    var body: some View {
+        content
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Palette.secondText.swiftUI)
+            .padding(.top, 8)
+            .padding(.bottom, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.page.swiftUI)
+            .overlay(alignment: .bottom) { Palette.controlEdge.swiftUI.frame(height: 1) }
+    }
+}
+
+extension HeadLabel where Content == AnyView {
+    // init sets text as the head, marked as a header for VoiceOver.
+    init(_ text: String) {
+        content = AnyView(Text(text).accessibilityAddTraits(.isHeader))
     }
 }
 

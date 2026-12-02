@@ -78,7 +78,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     }
 
     // built is the sections whose pages exist. A row appears in the unit that builds its page.
-    static let built: Set<SidebarItem> = [.search, .subjects, .areas, .channels, .teams, .people, .myRecord]
+    static let built: Set<SidebarItem> = [.search, .home, .subjects, .areas, .channels, .teams, .people, .myRecord]
 
     // groups is the sidebar's layout: the items with no group title, then each group, holding
     // only the sections that are built and leaving out a group with none.
@@ -91,6 +91,16 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 
     // shown is the built sections in sidebar order.
     static let shown: [SidebarItem] = groups.flatMap(\.1)
+
+    // storeKey is the UserDefaults key the section last shown is kept under.
+    static let storeKey = "WhoToAskSection"
+
+    // first is the section the window opens on: the one stored when it is built, and Home on a
+    // first opening or for a stored value that names no built section.
+    static func first(_ stored: String?) -> SidebarItem {
+        guard let stored, let item = SidebarItem(rawValue: stored), built.contains(item) else { return .home }
+        return item
+    }
 }
 
 // WindowKeys is what the Go menu acts on while the main window is in front.
@@ -142,6 +152,10 @@ struct MainWindowView: View {
     @ObservedObject var owl: SearchModel
     // request is the page the owl asks the window to show.
     @ObservedObject var request: WindowRequest
+    // saved holds the pins, saved asks, and pages the window and the owl share.
+    @ObservedObject var saved: SavedModel
+    // home reads what changed since the last look for Home.
+    @StateObject private var home = HomeModel()
     // person reads the person the page shows and what rests on them.
     @StateObject private var person: SearchModel
     // search asks the questions the Search page shows.
@@ -158,8 +172,8 @@ struct MainWindowView: View {
     @State private var channelRow = 0
     // teamRow is the Teams row the page shows.
     @State private var teamRow = 0
-    // open is the section the window shows.
-    @State private var open: SidebarItem = .search
+    // open is the section the window shows, kept under storeKey so the next opening shows it.
+    @State private var open: SidebarItem
     // selected is the list pane row the page shows.
     @State private var selected = 0
     // history holds the pages shown before this one, the last one shown last.
@@ -181,10 +195,12 @@ struct MainWindowView: View {
     @Environment(\.openSettings) private var openSettings
 
     // init reads people and answers through the core settings holds.
-    init(settings: SettingsModel, owl: SearchModel, request: WindowRequest) {
+    init(settings: SettingsModel, owl: SearchModel, request: WindowRequest, saved: SavedModel) {
         self.settings = settings
         self.owl = owl
         self.request = request
+        self.saved = saved
+        _open = State(initialValue: SidebarItem.first(UserDefaults.standard.string(forKey: SidebarItem.storeKey)))
         _person = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
         _search = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
         _mine = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
@@ -202,6 +218,14 @@ struct MainWindowView: View {
                     SearchPage(model: search, openPerson: openPerson, askField: askField,
                                failed: settings.failedSources, openSettings: showSettings)
                         .toolbar { searchToolbar }
+                }
+            } else if open == .home {
+                NavigationSplitView {
+                    sidebar
+                } detail: {
+                    HomePage(settings: settings, saved: saved, home: home, openSubject: openSubject,
+                             openChannel: openChannel, ask: ask, openSettings: showSettings)
+                        .toolbar { toolbar }
                 }
             } else if open == .myRecord {
                 NavigationSplitView {
@@ -236,7 +260,7 @@ struct MainWindowView: View {
                 if item == .search { askField += 1 }
                 if item != open { go(Place(section: item, item: nil)) }
             },
-            filter: [.search, .myRecord, .areas].contains(open) ? nil : { filterField += 1 }
+            filter: [.search, .home, .myRecord, .areas].contains(open) ? nil : { filterField += 1 }
         ))
         .containerBackground(Palette.behindSidebar.swiftUI, for: .window)
         .frame(minWidth: 920, minHeight: 666)
@@ -257,6 +281,7 @@ struct MainWindowView: View {
         .onChange(of: subjectRow) { _, row in Task { await showSubject(row) } }
         .onChange(of: teamRow) { _, row in Task { await showTeam(row) } }
         .onChange(of: request.pending) { _, ask in if ask != nil { take() } }
+        .onChange(of: open) { _, item in UserDefaults.standard.set(item.rawValue, forKey: SidebarItem.storeKey) }
         .onAppear { DockPresence.windowOpened() }
         .onDisappear { DockPresence.windowClosed() }
     }
@@ -521,14 +546,19 @@ struct MainWindowView: View {
     private func take() {
         switch request.take() {
         case .search(let question):
-            go(Place(section: .search, item: nil))
-            search.query = question
-            Task { await search.ask(question) }
+            ask(question)
         case .person(let id):
             openPerson(id)
         case nil:
             break
         }
+    }
+
+    // ask opens Search and asks question at once, since its field only asks again as it is typed in.
+    private func ask(_ question: String) {
+        go(Place(section: .search, item: nil))
+        search.query = question
+        Task { await search.ask(question) }
     }
 
     // showSettings opens the settings window, where a source's failure and the way to index are.

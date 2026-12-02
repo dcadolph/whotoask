@@ -76,3 +76,69 @@ public final class HomeModel: ObservableObject {
         lookedRead = false
     }
 }
+
+// HomeState is what Home shows, from what has been read so far.
+public enum HomeState: Equatable, Sendable {
+    // failed is a core that did not open or a read that failed, with why.
+    case failed(String)
+    // loading is the index's status still being read.
+    case loading
+    // firstRun is an empty index that holds no sample company.
+    case firstRun
+    // ready is an index with something in it.
+    case ready
+
+    // statusFailed says why Home cannot show when the status read finished with nothing.
+    public static let statusFailed = "What the index holds could not be read."
+
+    // pick chooses the state. A core that did not open comes first, then a failed read of the
+    // saved items or the changes, then the status still loading, then an empty index.
+    public static func pick(coreOpen: Bool, status: IndexStatus?, statusRead: Bool, savedError: String?,
+                            changesError: String?) -> HomeState {
+        guard coreOpen else { return .failed("The index is not open.") }
+        if let savedError { return .failed(savedError) }
+        if let changesError { return .failed(changesError) }
+        guard statusRead else { return .loading }
+        guard let status else { return .failed(statusFailed) }
+        return status.people == 0 && !status.sample ? .firstRun : .ready
+    }
+}
+
+// HomeChangeGroup is one group of Home's changes column: its label and its names, as the core
+// orders them. It holds no count.
+public struct HomeChangeGroup: Equatable, Sendable {
+    // label names the group, such as "Joined".
+    public let label: String
+    // names are the people, teams, or channels in the group, a channel as "#name".
+    public let names: [String]
+}
+
+// HomeChanges is what Home's changes column shows: one line when everything in the index is new,
+// or the groups that changed in order.
+public enum HomeChanges: Equatable, Sendable {
+    // everythingNew is an index whose every person joined since the last look.
+    case everythingNew
+    // groups are the groups with names, in order, empty when nothing changed.
+    case groups([HomeChangeGroup])
+
+    // everythingNewLine is the column's one line when everything is new.
+    public static let everythingNewLine = "Everything in the index is new since you last looked."
+
+    // groups sorts changes into Home's groups, leaving out a group with no names. When the people
+    // who joined number at least the people the index holds, and the index holds someone, every
+    // name would list, so it gives everythingNew in their place.
+    public static func groups(_ changes: IndexChanges, people: Int) -> HomeChanges {
+        let joined = changes.peopleJoined ?? []
+        if people > 0 && joined.count >= people { return .everythingNew }
+        let channel = { (names: [String]?) in (names ?? []).map { "#\($0)" } }
+        let all = [
+            HomeChangeGroup(label: "Joined", names: joined),
+            HomeChangeGroup(label: "No longer in the index", names: changes.peopleLeft ?? []),
+            HomeChangeGroup(label: "Teams added", names: changes.teamsAdded ?? []),
+            HomeChangeGroup(label: "Teams removed", names: changes.teamsRemoved ?? []),
+            HomeChangeGroup(label: "Channels added", names: channel(changes.channelsAdded)),
+            HomeChangeGroup(label: "Channels removed", names: channel(changes.channelsRemoved)),
+        ]
+        return .groups(all.filter { !$0.names.isEmpty })
+    }
+}

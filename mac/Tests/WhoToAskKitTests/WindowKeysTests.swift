@@ -23,10 +23,22 @@ struct WindowKeysTests {
 
     // Test 2: The Go menu lists every built section, in sidebar order, and nothing unbuilt.
     @Test func goMenuListsBuiltSections() {
-        #expect(SidebarItem.shown == [.search, .subjects, .areas, .channels, .teams, .people, .myRecord])
+        #expect(SidebarItem.shown == [.search, .home, .subjects, .areas, .channels, .teams, .people, .myRecord])
     }
 
-    // Test 3: Typing jumps to the first shown row that starts with the letters, ignoring case
+    // Test 3: The window opens on Home the first time and for a stored section that is not
+    // built or not a section, and on the stored section after that.
+    @Test func firstSectionIsHome() {
+        #expect(SidebarItem.storeKey == "WhoToAskSection")
+        #expect(SidebarItem.first(nil) == .home)
+        #expect(SidebarItem.first("sources") == .home)
+        #expect(SidebarItem.first("nowhere") == .home)
+        #expect(SidebarItem.first("search") == .search)
+        #expect(SidebarItem.first("subjects") == .subjects)
+        #expect(SidebarItem.first("home") == .home)
+    }
+
+    // Test 4: Typing jumps to the first shown row that starts with the letters, ignoring case
     // and accents, and finds nothing for letters no row starts with.
     @Test(arguments: [
         ("d", 2),
