@@ -79,7 +79,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 
     // built is the sections whose pages exist. A row appears in the unit that builds its page.
     static let built: Set<SidebarItem> = [.search, .home, .subjects, .areas, .channels, .teams, .people, .pages,
-                                          .myRecord, .history]
+                                          .myRecord, .history, .sources]
 
     // groups is the sidebar's layout: the items with no group title, then each group, holding
     // only the sections that are built and leaving out a group with none.
@@ -251,7 +251,7 @@ struct MainWindowView: View {
                     sidebar
                 } detail: {
                     SearchPage(model: search, openPerson: openPerson, askField: askField,
-                               failed: settings.failedSources, openSettings: showSettings)
+                               failed: settings.failedSources, openSources: openSources)
                         .toolbar { pageToolbar }
                 }
             } else if open == .home {
@@ -260,7 +260,7 @@ struct MainWindowView: View {
                 } detail: {
                     HomePage(settings: settings, saved: saved, home: home, openSubject: openSubject,
                              openChannel: openChannel, ask: ask, openSettings: showSettings,
-                             sheet: { sheet = $0 })
+                             openSources: openSources, sheet: { sheet = $0 })
                         .toolbar { pageToolbar }
                 }
             } else if open == .history {
@@ -270,12 +270,19 @@ struct MainWindowView: View {
                     HistoryPage(history: kept, ask: ask)
                         .toolbar { pageToolbar }
                 }
+            } else if open == .sources {
+                NavigationSplitView {
+                    sidebar
+                } detail: {
+                    SourcesPage(settings: settings, openSettings: showSettings)
+                        .toolbar { pageToolbar }
+                }
             } else if open == .myRecord {
                 NavigationSplitView {
                     sidebar
                 } detail: {
                     MyRecordPage(model: mine, people: people, core: settings.core,
-                                 failed: settings.failedSources, openSettings: showSettings,
+                                 failed: settings.failedSources, openSources: openSources,
                                  openSubject: openSubject)
                         .toolbar { pageToolbar }
                 }
@@ -283,7 +290,7 @@ struct MainWindowView: View {
                 NavigationSplitView {
                     sidebar
                 } detail: {
-                    AreasPage(model: area, failed: settings.failedSources, openSettings: showSettings,
+                    AreasPage(model: area, failed: settings.failedSources, openSources: openSources,
                               openSubject: openSubject)
                         .toolbar { pageToolbar }
                 }
@@ -303,7 +310,7 @@ struct MainWindowView: View {
                 if item == .search { askField += 1 }
                 if item != open { go(Place(section: item, item: nil)) }
             },
-            filter: [.search, .home, .myRecord, .areas, .history].contains(open) ? nil : { filterField += 1 },
+            filter: [.search, .home, .myRecord, .areas, .history, .sources].contains(open) ? nil : { filterField += 1 },
             link: Self.link(open, subject: shownTarget?.kind == .subject ? shownTarget?.key : nil,
                             channel: shownTarget?.kind == .channel ? shownTarget?.key : nil,
                             page: wantedPage == nil && saved.page?.id == shownPage ? shownPage : nil)
@@ -423,12 +430,12 @@ struct MainWindowView: View {
         if let error = record.listError {
             FailedRead(error: error) { Task { await readRecord() } }
         } else if record.read && count == 0 {
-            EmptySection(symbol: open.symbol, sentence: Self.emptySentence(open), link: "Open Settings",
-                         action: showSettings)
+            EmptySection(symbol: open.symbol, sentence: Self.emptySentence(open), link: Self.emptyLink,
+                         action: openSources)
         } else if open == .channels {
             if record.channels.indices.contains(channelRow) {
                 ChannelPage(channel: record.channels[channelRow], headings: record.headings,
-                            slackFailed: settings.failedSources.contains("slack"), openSettings: showSettings,
+                            slackFailed: settings.failedSources.contains("slack"), openSources: openSources,
                             openSubject: openSubject, openLink: { person.openLink($0) })
             } else {
                 LoadingPage()
@@ -438,7 +445,7 @@ struct MainWindowView: View {
                 Task { open == .subjects ? await showSubject(subjectRow) : await showTeam(teamRow) }
             }
         } else if open == .subjects, let subject = record.subject {
-            SubjectPage(subject: subject, roles: roles, failed: settings.failedSources, openSettings: showSettings,
+            SubjectPage(subject: subject, roles: roles, failed: settings.failedSources, openSources: openSources,
                         openPerson: openPerson, openSubject: openSubject, openChannel: openChannel, openTeam: openTeam,
                         markError: record.markError, undo: { Task { await record.toggleMark() } })
         } else if open == .teams, let team = record.team {
@@ -447,6 +454,9 @@ struct MainWindowView: View {
             LoadingPage()
         }
     }
+
+    // emptyLink is the words of the link a section with nothing in it shows, by section 11.2.
+    static let emptyLink = "Open Sources and data"
 
     // emptySentence says a section holds nothing yet, by section 11.2.
     static func emptySentence(_ item: SidebarItem) -> String {
@@ -586,14 +596,14 @@ struct MainWindowView: View {
             FailedRead(error: error) { Task { await readPeople() } }
         case .empty:
             EmptySection(symbol: SidebarItem.people.symbol, sentence: "Nobody is in the index yet.",
-                         link: "Open Settings", action: showSettings)
+                         link: Self.emptyLink, action: openSources)
         case .personFailed(let error):
             FailedRead(error: error) { Task { await show(selected) } }
         case .person:
             if let detail = person.detail {
                 PersonPage(person: detail, risk: person.risk, model: person, roles: roles, openPerson: openPerson,
                            openSubject: openSubject, openTeam: openTeam, failed: settings.failedSources,
-                           openSettings: showSettings)
+                           openSources: openSources, openSettings: showSettings)
             }
         case .loading:
             LoadingPage()
@@ -615,7 +625,9 @@ struct MainWindowView: View {
 
     // sidebar is the sidebar column at its fixed width.
     private var sidebar: some View {
-        SidebarView(open: open, footer: IndexFooter(settings.status)) { go(Place(section: $0, item: nil)) }
+        SidebarView(open: open, footer: IndexFooter(settings.status), failed: settings.failedSources) {
+            go(Place(section: $0, item: nil))
+        }
             .navigationSplitViewColumnWidth(200)
     }
 
@@ -628,15 +640,24 @@ struct MainWindowView: View {
     }
 
     // pageToolbar is the toolbar with the open section's items: Copy as Text on the answer
-    // Search shows, Save Ask on its question, Pin on the subject or channel shown, Add to Page on
-    // either, and Mark Out of Date on the subject shown. Each is disabled while there is nothing to
-    // act on.
+    // Search shows and on Sources and data, Save Ask on its question, Pin on the subject or channel
+    // shown, Add to Page on either, Mark Out of Date on the subject shown, and Refresh Now and Open
+    // Settings on Sources and data. Each is disabled while there is nothing to act on.
     private var pageToolbar: WindowToolbar {
         var bar = toolbar
         let question = SavedTarget.ask(search.answered, failure: search.failure)
         let shown = shownTarget
-        bar.copyText = { search.answerText }
-        bar.copied = { search.commit() }
+        if open == .sources {
+            bar.copyText = { settings.status.map { SourcesData($0, now: settings.statusAt).text } }
+            bar.copied = {}
+        } else {
+            bar.copyText = { search.answerText }
+            bar.copied = { search.commit() }
+        }
+        bar.refreshNow = RefreshNowItem(enabled: RefreshNowItem.can(settings.status, busy: settings.busy)) {
+            Task { await settings.refresh() }
+        }
+        bar.openSettings = showSettings
         let save = SaveAskItem.make(question, saved: saved)
         bar.saveAsk = SaveAskItem(saved: save.saved, enabled: save.enabled) {
             search.commit()
@@ -819,9 +840,14 @@ struct MainWindowView: View {
         Task { await search.ask(question) }
     }
 
-    // showSettings opens the settings window, where a source's failure and the way to index are.
+    // showSettings opens the settings window, where tokens, folders, and the way to index are.
     private func showSettings() {
         SettingsWindow.open(openSettings)
+    }
+
+    // openSources opens Sources and data, where each source's failure says why.
+    private func openSources() {
+        go(Self.place(.sources))
     }
 
     // openPerson opens People on the person with id, so Back returns to the answer.
@@ -885,6 +911,8 @@ struct SidebarView: View {
     let open: SidebarItem
     // footer names the index and says when it was built.
     let footer: IndexFooter
+    // failed are the sources that failed their last run, which the Sources and data row marks.
+    var failed: [String] = []
     // choose opens a section.
     let choose: (SidebarItem) -> Void
     // scheme picks the open row's fill strength.
@@ -910,15 +938,25 @@ struct SidebarView: View {
         Button {
             choose(item)
         } label: {
-            Label {
-                Text(item.title)
-            } icon: {
-                Image(systemName: item.symbol).frame(width: 20)
+            HStack(spacing: 8) {
+                Label {
+                    Text(item.title)
+                } icon: {
+                    Image(systemName: item.symbol).frame(width: 20)
+                }
+                    .fontWeight(item == open ? .semibold : .regular)
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let failure = Self.failure(item, failed: failed) {
+                    Image(systemName: SidebarFailure.symbol)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.failure.swiftUI)
+                        .padding(.trailing, 8)
+                        .help(failure.help)
+                        .accessibilityLabel(failure.label)
+                }
             }
-                .fontWeight(item == open ? .semibold : .regular)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(item.help)
@@ -932,6 +970,13 @@ struct SidebarView: View {
                     .padding(.horizontal, 10)
                 : nil
         )
+    }
+
+    // failure is the failure symbol item's row carries, by section 6.4: only Sources and data
+    // carries one, and only while a source failed its last run. Nil when the row carries none.
+    static func failure(_ item: SidebarItem, failed: [String]) -> SidebarFailure? {
+        guard item == .sources, let line = FailedSourceLine(failed) else { return nil }
+        return SidebarFailure(help: "\(line.lead) \(failed.count == 1 ? "its" : "their") last run.")
     }
 
     // footerLines names the index and says when it was last built.
@@ -949,6 +994,18 @@ struct SidebarView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Index: \(footer.name). \(footer.age).")
     }
+}
+
+// SidebarFailure is the failure symbol on the Sources and data row: crimson, the one fixed color
+// in the sidebar, on the open row too. The row has no room for the word "failed" in sight, so
+// its tooltip and VoiceOver label carry it.
+struct SidebarFailure: Equatable {
+    // symbol is the symbol's SF Symbol.
+    static let symbol = "exclamationmark.triangle.fill"
+    // help names the sources, as in "Slack failed its last run.".
+    let help: String
+    // label is what VoiceOver reads.
+    var label = "A source failed."
 }
 
 // ListPane is the list pane: a pinned filter bar, then one row per item, with the row the page
@@ -1227,6 +1284,10 @@ enum ToolbarSlot: CaseIterable {
     case mark
     // pageItems is New Page, Edit Page, and Delete Page.
     case pageItems
+    // refreshNow is Refresh Now.
+    case refreshNow
+    // openSettings is Open Settings.
+    case openSettings
 }
 
 // WindowToolbar is the toolbar: Back and Forward on the leading side, the page's items on the
@@ -1251,6 +1312,10 @@ struct WindowToolbar: ToolbarContent {
     var mark: MarkItem? = nil
     // pageItems is New Page, Edit Page, and Delete Page on Pages, absent on every other page.
     var pageItems: PageItems? = nil
+    // refreshNow is Refresh Now on Sources and data, absent on every other page.
+    var refreshNow: RefreshNowItem? = nil
+    // openSettings opens the settings window from Sources and data, absent on every other page.
+    var openSettings: (() -> Void)? = nil
 
     // slots lists the trailing items section holds, in the order they show.
     static func slots(_ section: SidebarItem) -> [ToolbarSlot] {
@@ -1259,6 +1324,7 @@ struct WindowToolbar: ToolbarContent {
         case .subjects: [.pin, .addToPage, .mark]
         case .channels: [.pin, .addToPage]
         case .pages: [.pageItems]
+        case .sources: [.copyText, .refreshNow, .openSettings]
         default: []
         }
     }
@@ -1273,6 +1339,8 @@ struct WindowToolbar: ToolbarContent {
             case .addToPage: addToPage != nil
             case .mark: mark != nil
             case .pageItems: pageItems != nil
+            case .refreshNow: refreshNow != nil
+            case .openSettings: openSettings != nil
             }
         }
     }
@@ -1287,6 +1355,8 @@ struct WindowToolbar: ToolbarContent {
         if !keep.contains(.addToPage) { bar.addToPage = nil }
         if !keep.contains(.mark) { bar.mark = nil }
         if !keep.contains(.pageItems) { bar.pageItems = nil }
+        if !keep.contains(.refreshNow) { bar.refreshNow = nil }
+        if !keep.contains(.openSettings) { bar.openSettings = nil }
         return bar
     }
 
@@ -1359,6 +1429,17 @@ struct WindowToolbar: ToolbarContent {
                         .disabled(!pageItems.shown)
                         .help(PageItems.deleteHelp)
                 }
+                if let refreshNow {
+                    Button(RefreshNowItem.name, systemImage: RefreshNowItem.symbol) { refreshNow.refresh() }
+                        .disabled(!refreshNow.enabled)
+                        .keyboardShortcut(RefreshNowItem.key, modifiers: .command)
+                        .help(RefreshNowItem.help)
+                }
+                if let openSettings {
+                    // The app menu's Settings item holds ⌘,, so this item names the key and binds none.
+                    Button(OpenSettingsItem.name, systemImage: OpenSettingsItem.symbol) { openSettings() }
+                        .help(OpenSettingsItem.help)
+                }
             }
         }
     }
@@ -1393,6 +1474,39 @@ struct MarkItem {
             ? "You marked this subject out of date. Click to undo. Kept on this Mac"
             : "Say this subject's record is out of date. Kept on this Mac"
     }
+}
+
+// RefreshNowItem is Refresh Now on Sources and data: whether it can act and what a click does.
+struct RefreshNowItem {
+    // name is the item's name.
+    static let name = "Refresh Now"
+    // symbol is the item's SF Symbol.
+    static let symbol = "arrow.clockwise"
+    // key is the item's shortcut with Command.
+    static let key: KeyEquivalent = "r"
+    // help is the item's tooltip.
+    static let help = "Read every source again now (⌘R)"
+    // enabled says a refresh can run now.
+    let enabled: Bool
+    // refresh reads every source again.
+    let refresh: () -> Void
+
+    // can says a refresh can run: an index was built, it is not the sample company, and no run is
+    // going.
+    static func can(_ status: IndexStatus?, busy: String?) -> Bool {
+        guard let status, busy == nil else { return false }
+        return status.builtAt != nil && !status.sample
+    }
+}
+
+// OpenSettingsItem is Open Settings on Sources and data, which opens the settings window.
+enum OpenSettingsItem {
+    // name is the item's name.
+    static let name = "Open Settings"
+    // symbol is the item's SF Symbol.
+    static let symbol = "gearshape"
+    // help is the item's tooltip.
+    static let help = "Tokens, folders, and Open at login are in Settings (⌘,)"
 }
 
 // PageItems is New Page, Edit Page, and Delete Page on Pages. Edit and Delete act on the page

@@ -639,11 +639,18 @@ public final class SettingsModel: ObservableObject {
         await refresh(onItsOwn: false)
     }
 
+    // retry replays every scope source recorded, and no other source, as Retry on Sources and
+    // data asks.
+    public func retry(_ source: String) async {
+        await refresh(onItsOwn: false, only: [source])
+    }
+
     // refresh runs a refresh a person started, or the app on its own when onItsOwn is set, and
     // says which in the busy label and the first line. It reads a picked place that moved from
-    // where it is now before the core replays every recorded scope, and holds access to every
-    // place that resolves until the run ends.
-    private func refresh(onItsOwn: Bool) async {
+    // where it is now before the core replays every recorded scope of the sources in only, or of
+    // every source when only is empty, and holds access to every place that resolves until the
+    // run ends.
+    private func refresh(onItsOwn: Bool, only: [String] = []) async {
         await run(onItsOwn ? "Refreshing on its own" : "Refreshing") { core in
             let status = try await core.status()
             if status.builtAt == nil {
@@ -657,13 +664,14 @@ public final class SettingsModel: ObservableObject {
             self.started(onItsOwn ? .refreshedOnItsOwn : .refreshed)
             var moved: (lines: [String], canceled: Bool) = ([], false)
             if !status.sample {
-                moved = await self.readMoved(core, opened, status.scopes)
+                let replayed = status.scopes.filter { only.isEmpty || only.contains($0.source) }
+                moved = await self.readMoved(core, opened, replayed)
             }
             if moved.canceled {
                 self.ran = nil
                 return moved.lines + ["Canceled."]
             }
-            let result = try await core.refresh()
+            let result = try await core.refresh(only)
             if result.results.isEmpty, result.canceled != true {
                 self.ran = nil
                 return moved.lines + [Self.nothingRefreshed]

@@ -102,17 +102,18 @@ enum ClosedMark {
 
 // FailedSourceNote is the line of section 11.3 under a page's sub line when sources failed their
 // last run: the failure symbol and the sources' names with "failed" in crimson, then what may be
-// out of date in text color, and a link to where to see why. It shows nothing when none failed.
+// out of date in text color, and a link to Sources and data, where each failure says why. It shows
+// nothing when none failed.
 struct FailedSourceNote: View {
     // sources are the sources that failed, as the core names them.
     let sources: [String]
-    // open opens where the link goes.
+    // open opens Sources and data.
     let open: () -> Void
 
-    // link is the link's words. It names Settings until the Sources and data page is built.
-    static let link = "Open Settings"
+    // link is the link's words.
+    static let link = "Open Sources and data"
     // target is the URL the link carries, caught before it leaves the app.
-    static let target = URL(string: "whotoask-window:settings")!
+    static let target = URL(string: "whotoask-window:sources")!
 
     // body is the symbol and one text that wraps, with the link inside it.
     var body: some View {

@@ -29,13 +29,13 @@ extension ViewTests {
             await area.loadChoices()
             #expect(await area.add(subject.name))
             let pages: [AnyView] = [
-                AnyView(SubjectPage(subject: answer, roles: [:], failed: ["slack"], openSettings: {},
+                AnyView(SubjectPage(subject: answer, roles: [:], failed: ["slack"], openSources: {},
                                     openPerson: { _ in }, openSubject: { _ in }, openChannel: { _ in },
                                     openTeam: { _ in })),
                 AnyView(ChannelPage(channel: channel, headings: record.headings, slackFailed: false,
-                                    openSettings: {}, openSubject: { _ in }, openLink: { _ in })),
+                                    openSources: {}, openSubject: { _ in }, openLink: { _ in })),
                 AnyView(TeamPage(team: shown, roles: [:], openPerson: { _ in }, openSubject: { _ in })),
-                AnyView(AreasPage(model: area, failed: [], openSettings: {}, openSubject: { _ in })),
+                AnyView(AreasPage(model: area, failed: [], openSources: {}, openSubject: { _ in })),
             ]
             for (n, page) in pages.enumerated() {
                 let hosted = host(page, size: NSSize(width: 700, height: 600))
@@ -74,7 +74,7 @@ extension ViewTests {
             await record.toggleMark()
             let answer = try #require(record.subject)
             #expect(answer.marked != nil)
-            let page = SubjectPage(subject: answer, roles: [:], failed: [], openSettings: {},
+            let page = SubjectPage(subject: answer, roles: [:], failed: [], openSources: {},
                                    openPerson: { _ in }, openSubject: { _ in }, openChannel: { _ in },
                                    openTeam: { _ in }, undo: {})
             let hosted = host(page, size: NSSize(width: 700, height: 600))

@@ -24,6 +24,6 @@ struct NothingNamesTests {
         let text = PersonPage.nothingNames("Cher", manages: false)
         let linked = text.runs.filter { $0.link != nil }.map { String(text[$0.range].characters) }
         #expect(linked == [PersonPage.settingsLink])
-        #expect(text.runs.first { $0.link != nil }?.link == FailedSourceNote.target)
+        #expect(text.runs.first { $0.link != nil }?.link == PersonPage.settingsTarget)
     }
 }

@@ -14,8 +14,8 @@ struct MyRecordPage: View {
     let core: Core?
     // failed are the sources that failed their last run.
     var failed: [String] = []
-    // openSettings opens where a failed source's link goes.
-    var openSettings: () -> Void = {}
+    // openSources opens Sources and data, where a failed source's link goes.
+    var openSources: () -> Void = {}
     // openSubject opens a subject's page.
     var openSubject: (String) -> Void = { _ in }
     // conversations are the user's most recent conversations, newest first.
@@ -62,7 +62,7 @@ struct MyRecordPage: View {
                 let role = [person.title, person.team].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
                 if !role.isEmpty { second(role).padding(.top, 4) }
                 if let email = person.email, !email.isEmpty { second(email).textSelection(.enabled) }
-                FailedSourceNote(sources: failed, open: openSettings)
+                FailedSourceNote(sources: failed, open: openSources)
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 0) {
                         head("What the index says about you")
@@ -213,7 +213,7 @@ struct MyRecordPage: View {
     private var untied: some View {
         VStack(alignment: .leading, spacing: 0) {
             title("My record")
-            FailedSourceNote(sources: failed, open: openSettings)
+            FailedSourceNote(sources: failed, open: openSources)
             if let me = model.me {
                 Text(me.line)
                     .font(.system(size: 13))

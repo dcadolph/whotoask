@@ -9,8 +9,8 @@ struct AreasPage: View {
     @ObservedObject var model: AreaModel
     // failed are the sources that failed their last run.
     let failed: [String]
-    // openSettings opens where a failure is explained.
-    let openSettings: () -> Void
+    // openSources opens Sources and data, where a failure is explained.
+    let openSources: () -> Void
     // openSubject opens a subject's page.
     let openSubject: (String) -> Void
     // width is the width the page is given.
@@ -32,7 +32,7 @@ struct AreasPage: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .measured()
                     .padding(.top, 4)
-                FailedSourceNote(sources: failed, open: openSettings)
+                FailedSourceNote(sources: failed, open: openSources)
                 AreaField(model: model).padding(.top, 16)
                 if let note = model.note {
                     Text(note)

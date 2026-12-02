@@ -177,7 +177,7 @@ extension ViewTests {
             #expect(!opened.contains(.showAll("Joined")))
 
             let ready = HomeReady(footer: IndexFooter(homeStatus(people: 200)), failed: ["slack"],
-                                  saved: SavedModel(core: nil), changes: changes, openSettings: {},
+                                  saved: SavedModel(core: nil), changes: changes, openSources: {},
                                   openPin: { _ in }, ask: { _ in })
             let hosted = host(ready, size: NSSize(width: 900, height: 700))
             defer { hosted.window.close() }

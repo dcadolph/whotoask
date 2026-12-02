@@ -293,8 +293,8 @@ struct SubjectPage: View {
     let roles: [String: String]
     // failed are the sources that failed their last run.
     let failed: [String]
-    // openSettings opens where a failure is explained.
-    let openSettings: () -> Void
+    // openSources opens Sources and data, where a failure is explained.
+    let openSources: () -> Void
     // openPerson opens a person's page.
     let openPerson: (String) -> Void
     // openSubject opens another subject's page.
@@ -317,7 +317,7 @@ struct SubjectPage: View {
                 .foregroundStyle(Palette.secondText.swiftUI)
                 .measured()
                 .padding(.top, 4)
-            FailedSourceNote(sources: failed, open: openSettings)
+            FailedSourceNote(sources: failed, open: openSources)
             markNote
             HStack(alignment: .top, spacing: PageGrid.gap) {
                 FactCell(label: "Where to ask") { channels }.frame(width: grid.a, alignment: .leading)
@@ -475,8 +475,8 @@ struct ChannelPage: View {
     let headings: [String: Heading]
     // slackFailed says Slack failed its last run.
     let slackFailed: Bool
-    // openSettings opens where a failure is explained.
-    let openSettings: () -> Void
+    // openSources opens Sources and data, where a failure is explained.
+    let openSources: () -> Void
     // openSubject opens a subject's page.
     let openSubject: (String) -> Void
     // openLink opens the channel in its own app.
@@ -493,7 +493,7 @@ struct ChannelPage: View {
                 .measured()
                 .padding(.top, 4)
             if slackFailed {
-                FailedSourceNote(sources: ["slack"], open: openSettings)
+                FailedSourceNote(sources: ["slack"], open: openSources)
             }
             if !channel.url.isEmpty, SearchModel.openable(channel.url) != nil {
                 let app = ChatApp.name(for: channel.url)

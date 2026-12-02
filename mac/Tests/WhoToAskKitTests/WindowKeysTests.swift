@@ -24,7 +24,7 @@ struct WindowKeysTests {
     // Test 2: The Go menu lists every built section, in sidebar order, and nothing unbuilt.
     @Test func goMenuListsBuiltSections() {
         #expect(SidebarItem.shown == [.search, .home, .subjects, .areas, .channels, .teams, .people, .pages, .myRecord,
-                                     .history])
+                                     .history, .sources])
     }
 
     // Test 3: The window opens on Home the first time and for a stored section that is not
@@ -32,7 +32,7 @@ struct WindowKeysTests {
     @Test func firstSectionIsHome() {
         #expect(SidebarItem.storeKey == "WhoToAskSection")
         #expect(SidebarItem.first(nil) == .home)
-        #expect(SidebarItem.first("sources") == .home)
+        #expect(SidebarItem.first("sources") == .sources)
         #expect(SidebarItem.first("nowhere") == .home)
         #expect(SidebarItem.first("search") == .search)
         #expect(SidebarItem.first("subjects") == .subjects)

@@ -34,7 +34,8 @@ Opening the app from Finder or Spotlight opens the main window. A launch at logi
 While the window is open the app shows in the Dock and Command Tab, and it leaves both when the
 window closes. The window is a sidebar, a list pane on sections that list things, and the page.
 Its sections today are Search (⌘F), Home (⌘1), Subjects (⌘2), Areas (⌘3), Channels (⌘4), Teams
-(⌘5), People (⌘6), Pages (⌘7), My record (⌘8), and History (⌘Y), each in the Go menu. The window
+(⌘5), People (⌘6), Pages (⌘7), My record (⌘8), History (⌘Y), and Sources and data (⌘9), each in
+the Go menu. The window
 opens on Home the first time and on the section last shown after that. Search
 takes a question or a name and shows every reason a person is on record in full, best match
 first, with Copy as Text (⇧⌘C) for the answer. People lists everyone by name, with a filter
@@ -48,7 +49,9 @@ subjects and folders the index offers and files each subject under how many peop
 account are on record for it, the four counts the `risk --area` command prints. Back and Forward (⌘[ and
 ⌘]) walk the pages shown. A closed account is marked "Account closed" in ink beside a name that
 keeps its full strength. A source that failed its last run is named in crimson with a symbol
-near the top of each page, and a read that fails shows why with Retry.
+near the top of each page, with a link to Sources and data, and the Sources and data row in the
+sidebar carries the same symbol until the source works again. A read that fails shows why with
+Retry.
 
 The window's colors are WhoToAsk's warm browns and oranges, in light and dark and with Increase
 Contrast. They are code in the kit's `Palette`, held to their values and contrast floors by a
@@ -112,6 +115,16 @@ the user asked. A link that does not parse is dropped with no window and no soun
 | `whotoask://subject/services%2Fpay`   | That subject, by any of its names          |
 | `whotoask://channel/infra`            | That channel, by id or name                |
 | `whotoask://page/9f2c41d07a3be815`    | That page, or "Page not found"             |
+
+Sources and data says what this Mac reads and what it holds. Each recorded run of a source shows
+its scope, the day and time it last worked, and what it found, or "Failed." in crimson with the
+reason, the time of the try, and Retry, which runs that source again. Under it are the hosts each
+source contacted, from the host log, with the source and when, and a host that gave no answer
+marked failed. Then the totals the index holds: people, people kept out, subjects, channels,
+conversations, the policy in force, and whether it is sealed. None of it names a person. Copy as
+Text (⇧⌘C) copies the page as plain text, Refresh Now (⌘R) reads every source again, and Clear
+Index… deletes the index after asking. The page reads and never edits a source. Tokens, folders,
+and the unlock stay in Settings, which Open Settings in the toolbar opens.
 
 My record is its own section in the main window's sidebar: the one record in the index that is
 the user's own. The core's `MyRecord` call says which it is and how that is known. An index run of GitHub, Jira, or

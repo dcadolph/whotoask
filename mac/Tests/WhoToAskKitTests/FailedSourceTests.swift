@@ -42,7 +42,7 @@ struct FailedSourceTests {
         let line = try #require(FailedSourceLine(["slack"]))
         let text = FailedSourceNote.words(line)
         #expect(String(text.characters)
-            == "Slack failed its last run. People and channels from Slack may be out of date. Open Settings")
+            == "Slack failed its last run. People and channels from Slack may be out of date. Open Sources and data")
         let linked = text.runs.filter { $0.link != nil }.map { String(text[$0.range].characters) }
         #expect(linked == [FailedSourceNote.link])
         #expect(text.runs.first { $0.link != nil }?.link == FailedSourceNote.target)

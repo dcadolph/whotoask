@@ -19,6 +19,8 @@ struct HomePage: View {
     let ask: (String) -> Void
     // openSettings opens the settings window.
     let openSettings: () -> Void
+    // openSources opens Sources and data, where a failed source's link goes.
+    var openSources: () -> Void = {}
     // sheet opens the window's page or group sheet.
     var sheet: (SavedSheet) -> Void = { _ in }
     // statusRead says Home's own read of the status finished.
@@ -47,7 +49,7 @@ struct HomePage: View {
                 HomeFirstRun(settings: settings, openSettings: openSettings)
             case .ready:
                 HomeReady(footer: IndexFooter(settings.status), failed: settings.failedSources,
-                          saved: saved, changes: changes, openSettings: openSettings,
+                          saved: saved, changes: changes, openSources: openSources,
                           openPin: openPin, ask: ask, sheet: sheet)
             }
         }
@@ -139,8 +141,8 @@ struct HomeReady: View {
     @ObservedObject var saved: SavedModel
     // changes are the change groups, nil before the first read.
     let changes: HomeChanges?
-    // openSettings opens where a failure is explained.
-    let openSettings: () -> Void
+    // openSources opens Sources and data, where a failure is explained.
+    let openSources: () -> Void
     // openPin opens a pin's subject or channel.
     let openPin: (SavedPin) -> Void
     // ask opens Search and asks a question.
@@ -157,7 +159,7 @@ struct HomeReady: View {
     var body: some View {
         HomeFrame { grid in
             HomeTitle(footer: footer)
-            FailedSourceNote(sources: failed, open: openSettings)
+            FailedSourceNote(sources: failed, open: openSources)
             let tracks = grid.homeTracks
             Grid(alignment: .topLeading, horizontalSpacing: PageGrid.gap, verticalSpacing: 0) {
                 GridRow(alignment: .bottom) {

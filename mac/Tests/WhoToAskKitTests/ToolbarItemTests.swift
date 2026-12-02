@@ -131,7 +131,8 @@ struct ToolbarItemTests {
 
     // Test 3: Search holds Copy as Text, Save Ask, and Add to Page, Subjects holds Pin, Add to
     // Page, and Mark Out of Date, Channels holds Pin and Add to Page, Pages holds its own three,
-    // every other section holds none, and the item keys meet no section key.
+    // Sources and data holds Copy as Text, Refresh Now, and Open Settings, every other section
+    // holds none, and the item keys meet no section key.
     @Test func itemsPerSection() {
         let all = WindowToolbar(
             back: nil, forward: nil, copyText: { nil },
@@ -139,7 +140,9 @@ struct ToolbarItemTests {
             pin: PinItem(pinned: false, enabled: false) {},
             addToPage: AddToPageItem(pages: [], holding: [], enabled: false, choose: { _ in }, start: {}),
             mark: MarkItem(marked: false, enabled: false) {},
-            pageItems: PageItems(shown: false, new: {}, edit: {}, delete: {})
+            pageItems: PageItems(shown: false, new: {}, edit: {}, delete: {}),
+            refreshNow: RefreshNowItem(enabled: false) {},
+            openSettings: {}
         )
         #expect(all.held == ToolbarSlot.allCases)
         #expect(WindowToolbar(back: nil, forward: nil).held.isEmpty)
@@ -148,12 +151,13 @@ struct ToolbarItemTests {
             .subjects: [.pin, .addToPage, .mark],
             .channels: [.pin, .addToPage],
             .pages: [.pageItems],
+            .sources: [.copyText, .refreshNow, .openSettings],
         ]
         for section in SidebarItem.allCases {
             #expect(all.kept(for: section).held == want[section, default: []], "\(section)")
         }
         let keys = SidebarItem.allCases.map { String($0.key.character) }
-        for key in [PinItem.key, SaveAskItem.key, PageItems.newKey] {
+        for key in [PinItem.key, SaveAskItem.key, PageItems.newKey, RefreshNowItem.key] {
             #expect(!keys.contains(String(key.character)), "\(key.character)")
         }
         #expect(PinItem.key != SaveAskItem.key)

@@ -21,7 +21,9 @@ struct PersonPage: View {
     var openTeam: (String) -> Void = { _ in }
     // failed are the sources that failed their last run.
     var failed: [String] = []
-    // openSettings opens where a failed source's link goes.
+    // openSources opens Sources and data, where a failed source's link goes.
+    var openSources: () -> Void = {}
+    // openSettings opens Settings, where the empty row's link goes.
     var openSettings: () -> Void = {}
 
     // worksOnHead and othersHead head the table of what the person works on.
@@ -45,7 +47,7 @@ struct PersonPage: View {
             VStack(alignment: .leading, spacing: 0) {
                 PageTitle(text: person.name)
                 roleLine.padding(.top, 4)
-                FailedSourceNote(sources: failed, open: openSettings)
+                FailedSourceNote(sources: failed, open: openSources)
                 facts.padding(.top, 16)
                 ColumnHead(a: Self.worksOnHead, b: Self.othersHead).padding(.top, 16)
                 subjects
@@ -177,6 +179,8 @@ struct PersonPage: View {
 
     // settingsLink is the words of the empty row's link to Settings.
     static let settingsLink = "check the sources in Settings"
+    // settingsTarget is the URL that link carries, caught before it leaves the app.
+    static let settingsTarget = URL(string: "whotoask-window:settings")!
 
     // nothingNames is the one row for a person on record for nothing: the likely reason, which
     // for someone with reports is that they manage, and a link to Settings if it seems wrong.
@@ -188,7 +192,7 @@ struct PersonPage: View {
         var link = AttributedString(settingsLink)
         link.foregroundColor = Palette.link.swiftUI
         link.underlineStyle = .single
-        link.link = FailedSourceNote.target
+        link.link = settingsTarget
         let lead = "No connected source names \(first) as working on anything. \(why) If that looks wrong, "
         return AttributedString(lead) + link + AttributedString(".")
     }
