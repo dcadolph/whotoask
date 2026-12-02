@@ -756,16 +756,6 @@ func scoreByTerms(
 			idf = 1 + math.Log(float64(universe)/float64(len(posting)))
 		}
 		for id, w := range posting {
-			// Weight saturates past the cap logarithmically instead of being cut
-			// off. A hard cut made every strong profile identical up there, and
-			// the verbosity normalizer below then handed the win to whoever had
-			// the thinnest profile overall: the person with one line in a
-			// CODEOWNERS file outranked the owner with years of work. Log growth
-			// keeps the guarantee both directions: more real evidence never
-			// scores less, and no amount of repetition can run away with it.
-			if w > termWeightCap {
-				w = termWeightCap * (1 + math.Log(w/termWeightCap))
-			}
 			// The normalizer floors at one: an above-average profile is
 			// discounted for verbosity, but a sparse or decayed profile gets
 			// no boost, since its raw weight already says how little is there.
@@ -777,11 +767,39 @@ func scoreByTerms(
 			// most. The stop is what keeps breadth from dividing an owner's
 			// evidence away entirely.
 			norm := min(max(1, 1-bm25B+bm25B*(lens.byID[id]/lens.avg)), normCap)
+			sat, div := saturated(w, norm)
 			// mapsum: one add per id for each term, and terms walk in slice order.
-			scores[id] += hit.penalty * idf * (w * (bm25K1 + 1)) / (w + bm25K1*norm)
+			scores[id] += hit.penalty * idf * (sat * (bm25K1 + 1)) / (sat + bm25K1*div)
 		}
 	}
 	return scores, matched
+}
+
+// saturated returns the weight one term scores with and the verbosity divisor
+// that goes with it. Up to the cap the weight stands and the divisor is norm,
+// which is plain BM25. Past the cap the weight grows logarithmically instead of
+// being cut off. A hard cut made every strong profile identical up there, and
+// the verbosity discount then handed the win to whoever had the thinnest
+// profile overall: the person with one line in a CODEOWNERS file outranked the
+// owner with years of work. Log growth keeps the guarantee both directions:
+// more real evidence never scores less, and no amount of repetition can run
+// away with it.
+//
+// Past the cap the discount comes off the weight before the weight is
+// compressed, and the divisor is one. Dividing the compressed weight instead
+// costs far more than normCap allows: at a norm of 1.75 a weight of 147 scored
+// as a weight of 20 does, seven times down, and the owner of a subject many
+// people hold ranked below every one of them who had touched it lightly. Taken
+// from the weight, the discount is the same share at every weight. Of two
+// people past the cap, the one with more weight on the subject ranks first
+// unless the other's profile is so much smaller that the discount covers the
+// difference, and normCap bounds that at 1.75 times.
+func saturated(w, norm float64) (weight, divisor float64) {
+	discounted := w / norm
+	if discounted <= termWeightCap {
+		return w, norm
+	}
+	return termWeightCap * (1 + math.Log(discounted/termWeightCap)), 1
 }
 
 // appendUnique appends s to list when it is not already present, keeping the

@@ -982,7 +982,10 @@ only mildly, for a measured reason: the people who own the most of an
 organization are also the people who appear in the most of it, and discounting
 them heavily for that hands their own subjects to whoever passed through once.
 Removing the discount is worse again, since then whoever appears most often
-wins everything. Recency decay and feedback votes then scale the result.
+wins everything. The discount comes off a person's weight on the subject before
+that weight is compressed, so it costs the same share however much work stands
+behind it, and never more than 1.75 times. Recency decay and feedback votes
+then scale the result.
 
 How often somebody touched a subject counts one for one at first and
 logarithmically after that, so an owner with three hundred commits in an area
