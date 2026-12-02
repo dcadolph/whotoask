@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 	"io"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -15,10 +14,6 @@ import (
 	"github.com/dcadolph/whotoask/internal/recall"
 	"github.com/dcadolph/whotoask/internal/render"
 )
-
-// meEnv names the environment variable identifying who is asking, so the
-// answer can be scoped to that person's own conversations.
-const meEnv = "WHOTOASK_ME"
 
 // newRecallCmd builds the recall command, which finds the conversation where
 // something was worked out before.
@@ -171,17 +166,6 @@ func warnUnexplained(cmd *cobra.Command, ans recall.Answer, explain bool) {
 		"--how found no kept conversation to work from. The words are kept by "+
 			"`whotoask index --episodes --archive`. Without them, "+
 			"recall still names who helped and links back to the conversation itself.")
-}
-
-// gitEmail returns the configured git email, which is usually the same address
-// the work tools know a person by. It returns an empty string when git is
-// absent or unconfigured.
-func gitEmail() string {
-	out, err := exec.Command("git", "config", "--get", "user.email").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
 }
 
 // warnEmptyRecall explains an empty answer on stderr, separating a question

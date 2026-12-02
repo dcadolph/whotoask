@@ -48,9 +48,9 @@ type FeedbackFunc func(feedback.Entry) error
 // the person is unknown.
 type PersonFunc func(id string) (resolve.JSONProfile, bool)
 
-// RecallFunc answers what one person worked through before. The person is
-// always named, so an answer can only ever cover their own conversations.
-type RecallFunc func(ctx context.Context, person, query string, limit int) (recall.Answer, error)
+// RecallFunc answers what the user worked through before. Whose conversations it reads is
+// fixed when the function is built, so a request names no one and cannot ask as anyone else.
+type RecallFunc func(ctx context.Context, query string, limit int) (recall.Answer, error)
 
 // ModeInfo tells the UI whether an answer mode or provider can answer right
 // now and what it uses or is missing.
@@ -104,16 +104,17 @@ type Config struct {
 	Search SearchFunc
 	// Modes reports answer-mode readiness at /api/modes; nil disables it.
 	Modes ModesFunc
-	// Recall answers what one person worked through before, at /api/recall;
-	// nil disables it. The request names the person, and nothing here proves
-	// that name, so a caller who can reach this endpoint can ask as anyone.
-	// Set it only where the caller can only be the person running whotoask.
+	// Recall answers what the user worked through before, at /api/recall. Nil disables it.
+	// It answers only for the user's own record, bound when it is built, and a request that
+	// names anyone is refused. Set it only where the caller can only be the person running
+	// whotoask.
 	Recall RecallFunc
-	// RecallMe is the identity the recall view starts with, usually the
-	// person running whotoask. It is a starting point, not an authorization:
-	// the caller can change it, which is why recall is served on loopback
-	// only.
-	RecallMe string
+	// Me is the canonical id of the user's own record, which recall answers for and the org
+	// chart's My team button jumps to. Empty when no record is tied.
+	Me string
+	// MeName is the display name of the user's own record, shown read only beside the recall
+	// view's title. Empty when no record is tied.
+	MeName string
 	// Brief renders the knowledge-risk brief as one self-contained page, at
 	// /report/risk.html, so the finding on screen can be handed to somebody
 	// who does not have whotoask. Nil leaves the route unregistered.
@@ -360,9 +361,8 @@ func indexHandler(tmpl *template.Template, cfg Config) http.HandlerFunc {
 		Version string
 		// Recall reports whether the recall view is available.
 		Recall bool
-		// RecallMe is the identity the recall view starts with, which the
-		// person can change.
-		RecallMe string
+		// MeName is whose recall the view shows. Nothing on the page can change it.
+		MeName string
 		// Exposure reports whether the exposure view is available.
 		Exposure bool
 		// CLI reports whether the command line view is available.
@@ -372,7 +372,7 @@ func indexHandler(tmpl *template.Template, cfg Config) http.HandlerFunc {
 		// Voting reports whether the server records feedback votes.
 		Voting bool
 	}{
-		Version: cfg.Version, Recall: cfg.Recall != nil, RecallMe: cfg.RecallMe,
+		Version: cfg.Version, Recall: cfg.Recall != nil, MeName: cfg.MeName,
 		Exposure: cfg.Exposure != nil, CLI: cfg.CLI != nil, Brief: cfg.Brief != nil,
 		Voting: cfg.Feedback != nil,
 	}
@@ -397,7 +397,7 @@ func orgchartHandler(tmpl *template.Template, cfg Config) http.HandlerFunc {
 		Version string
 		// Me is the person running whotoask, for the "My team" jump.
 		Me string
-	}{Version: cfg.Version, Me: cfg.RecallMe}
+	}{Version: cfg.Version, Me: cfg.Me}
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/orgchart" {
 			http.NotFound(w, r)
@@ -504,8 +504,9 @@ func modelDownMessage(mode, provider string) string {
 	return who + " did not answer, and the server log has the cause." + keywordWorks
 }
 
-// recallHandler answers what the named person worked through before. The
-// person is required: recall never searches across the organization.
+// recallHandler answers what the user worked through before. Whose conversations it reads was
+// fixed when the server started, so a request that names anyone is refused rather than read:
+// recall never answers for someone else and never searches across the organization.
 func recallHandler(fn RecallFunc, logw io.Writer) http.HandlerFunc {
 	if fn == nil {
 		panic("web: recallHandler requires a Recall function")
@@ -514,15 +515,14 @@ func recallHandler(fn RecallFunc, logw io.Writer) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 
 		// An empty query is valid: recall then returns the conversations you
-		// took part in, most recent first. A person is still required.
+		// took part in, most recent first.
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
 		if tooLong(w, query) {
 			return
 		}
-		person := strings.TrimSpace(r.URL.Query().Get("me"))
-		if person == "" {
+		if r.URL.Query().Has("me") {
 			writeError(w, http.StatusBadRequest,
-				"missing me: recall returns only conversations you took part in")
+				"recall answers only for your own record and takes no name")
 			return
 		}
 		const maxLimit = 25
@@ -532,8 +532,12 @@ func recallHandler(fn RecallFunc, logw io.Writer) http.HandlerFunc {
 				limit = n
 			}
 		}
-		ans, err := fn(r.Context(), person, query, limit)
+		ans, err := fn(r.Context(), query, limit)
 		if err != nil {
+			if errors.Is(err, ErrNoIdentity) {
+				writeError(w, http.StatusForbidden, err.Error())
+				return
+			}
 			if errors.Is(err, ErrBadRequest) {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return

@@ -915,11 +915,6 @@ section h2 {
 }
 
 /* Recall: past conversations, who was in them, and the way back. */
-.recall-me {
-  flex: 1 1 16rem;
-  min-width: 0;
-}
-
 .recall-note,
 .recall-scope {
   color: var(--muted);
@@ -1129,8 +1124,7 @@ section h2 {
 .recall-title { font-size: 1.25rem; font-weight: 650; letter-spacing: -0.01em; color: var(--fg); margin: 0; }
 .recall-head .recall-note { margin: 0.4rem 0 0; max-width: 48ch; }
 .recall-as { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.8rem; color: var(--muted); font-family: var(--mono); white-space: nowrap; }
-.recall-head .recall-me { flex: 0 0 auto; width: 12rem; padding: 0.45rem 0.7rem; border: 1px solid var(--edge); border-radius: 9px; background: var(--bg); color: var(--fg); font: inherit; font-size: 0.82rem; }
-.recall-head .recall-me:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.recall-who { color: var(--fg); }
 .recall-controls { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 0.8rem; }
 .recall-search { display: flex; align-items: center; gap: 0.5rem; flex: 1 1 16rem; min-width: 12rem; height: 2.5rem; padding: 0 0.8rem; border: 1px solid var(--edge); border-radius: 10px; background: var(--card); transition: border-color 0.14s, box-shadow 0.14s; }
 .recall-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }

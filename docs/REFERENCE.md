@@ -276,8 +276,8 @@ sources.
 Recall is also a Slack command (`/whotoask recall ...` or `recall ...` in a
 mention), where it answers only to the person who asked, and an MCP tool
 (`whotoask_recall`), which answers only for your own record and takes no person.
-The web app serves it on localhost only: the serve token gates the server, not
-one person's history.
+The web app serves it on localhost only, for the own record `serve` reads when
+it starts, and shows whose it is. A request naming anyone is refused.
 
 ## whotoask near
 
@@ -980,7 +980,6 @@ override a stored value.
 | `WHOTOASK_GEMINI_KEY`           | llm gemini provider    | Gemini API key.                       |
 | `WHOTOASK_SERVE_TOKEN`          | serve, demo        | Bearer token; required to bind beyond localhost. |
 | `WHOTOASK_POLICY_FILE`          | all commands       | Extra policy file; a locked `/etc/whotoask/policy.json` overrides it. |
-| `WHOTOASK_ME`                   | recall, serve      | Who is asking, so recall covers your own conversations. |
 | `WHOTOASK_INDEX_KEY`            | index encryption   | Base64 32-byte key that enables at-rest encryption. |
 | `WHOTOASK_INDEX_PASSPHRASE`     | index encryption   | Passphrase for at-rest encryption; prompted if unset on a terminal. |
 | `WHOTOASK_NOW`                  | all commands       | Pins the clock to one RFC 3339 time, e.g. `2026-11-01T12:00:00Z`, for reproducible output in tests and benchmarks. An unparseable value is an error. |

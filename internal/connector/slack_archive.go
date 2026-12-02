@@ -78,7 +78,7 @@ func (s *Slack) enrichThreads(ctx context.Context, eps []episode.Episode, byID m
 // addParticipants folds the people who spoke into the participant list. Slack
 // names only the first five repliers on a thread parent, so without this the
 // sixth person to help, or anyone quoted, could not find the thread again with
-// recall --me.
+// recall.
 func addParticipants(ep *episode.Episode, msgs []slack.Message, byID map[string]slack.User) {
 	seen := make(map[model.ID]bool, len(ep.Participants))
 	for _, p := range ep.Participants {

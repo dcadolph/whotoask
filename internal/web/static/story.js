@@ -66,9 +66,7 @@
       async prep() {
         if (!top) return null;
         location.hash = "#/recall";
-        const me = document.getElementById("recall-me");
         const q = document.getElementById("recall-q");
-        if (me) me.value = top.id || top.email || "";
         if (q) q.value = "billing retries";
         if (typeof openRecall === "function") openRecall();
         return waitFor("#recall-list .card");

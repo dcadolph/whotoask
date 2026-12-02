@@ -991,7 +991,7 @@ func TestQueryLengthIsBounded(t *testing.T) {
 			return resolve.Answer{}, nil
 		},
 		Search: func(_ string, _ int) []resolve.SearchResult { return nil },
-		Recall: func(_ context.Context, _, _ string, _ int) (recall.Answer, error) {
+		Recall: func(_ context.Context, _ string, _ int) (recall.Answer, error) {
 			return recall.Answer{}, nil
 		},
 	})
@@ -1011,7 +1011,7 @@ func TestQueryLengthIsBounded(t *testing.T) {
 	}, { // Test 2: Past the bound on search.
 		Name: "long search", Target: "/api/search?q=" + url.QueryEscape(long), WantCode: http.StatusBadRequest,
 	}, { // Test 3: Past the bound on recall, which otherwise allows an empty query.
-		Name: "long recall", Target: "/api/recall?me=jane@x.com&q=" + url.QueryEscape(long),
+		Name: "long recall", Target: "/api/recall?q=" + url.QueryEscape(long),
 		WantCode: http.StatusBadRequest,
 	}}
 	for testNum, test := range tests {
@@ -1192,6 +1192,29 @@ func readStatic(t *testing.T, name string) string {
 		t.Fatalf("read %s: %v", name, err)
 	}
 	return string(b)
+}
+
+// funcBody returns the source of the function named name in a script, from its declaration to
+// its closing brace. A top-level function closes at the first unindented brace, and one declared
+// one tab deep, inside a wrapping function, closes at the first brace one tab deep.
+func funcBody(t *testing.T, src, name string) string {
+	t.Helper()
+	start := strings.Index(src, "function "+name+"(")
+	if start < 0 {
+		t.Fatalf("%s is gone; fix this test", name)
+	}
+	if strings.HasSuffix(src[:start], "async ") {
+		start -= len("async ")
+	}
+	closing := "\n}"
+	if strings.HasSuffix(src[:start], "\n\t") {
+		closing = "\n\t}"
+	}
+	end := strings.Index(src[start:], closing)
+	if end < 0 {
+		t.Fatalf("%s is not closed", name)
+	}
+	return src[start : start+end+len(closing)]
 }
 
 // readTemplate returns a shipped page template.
@@ -1515,21 +1538,7 @@ func TestEveryInsightCardCanBeCopied(t *testing.T) {
 	// written down somewhere else: what leaves with a person, which goes into a
 	// handover note or a backfill request.
 	for _, card := range []string{"regionCard", "spanCard", "riskCard", "driftCard", "checkDeparture"} {
-		start := strings.Index(src, "function "+card+"(")
-		if start < 0 {
-			start = strings.Index(src, "async function "+card+"(")
-		}
-		if start < 0 {
-			t.Errorf("%s is gone; fix this test", card)
-			continue
-		}
-		// The card body runs to the next top-level close brace.
-		end := strings.Index(src[start:], "\n}")
-		if end < 0 {
-			t.Errorf("%s is not closed", card)
-			continue
-		}
-		if !strings.Contains(src[start:start+end], "copyButton(") {
+		if !strings.Contains(funcBody(t, src, card), "copyButton(") {
 			t.Errorf("%s has no copy control, so the finding cannot leave the screen", card)
 		}
 	}
@@ -1564,7 +1573,7 @@ func TestTheNavSaysWhichQuestionEachGroupAnswers(t *testing.T) {
 	}
 
 	full := render(t, Config{
-		Recall:   func(context.Context, string, string, int) (recall.Answer, error) { return recall.Answer{}, nil },
+		Recall:   func(context.Context, string, int) (recall.Answer, error) { return recall.Answer{}, nil },
 		Exposure: func() Exposure { return Exposure{} },
 	})
 	for _, group := range []string{"Who works on what", "How it was done", "Where it is thin"} {
@@ -1606,26 +1615,88 @@ func TestEveryNamedPersonIsAWayToThatPerson(t *testing.T) {
 	// One helper, so a card added later gets the behavior by using it rather
 	// than by remembering to wire a click handler.
 	for _, card := range []string{"channelCard", "regionCard", "spanCard", "driftCard"} {
-		start := strings.Index(src, "function "+card+"(")
-		if start < 0 {
-			t.Errorf("%s is gone; fix this test", card)
-			continue
-		}
-		end := strings.Index(src[start:], "\n}")
-		if end < 0 {
-			t.Errorf("%s is not closed", card)
-			continue
-		}
-		if !strings.Contains(src[start:start+end], "personLink(") {
+		if !strings.Contains(funcBody(t, src, card), "personLink(") {
 			t.Errorf("%s names a person but offers no way to reach them", card)
 		}
 	}
 	// A name with no identifier behind it has to stay plain text. A button that
 	// opens nothing is worse than a label, since it invites the click.
-	link := src[strings.Index(src, "function personLink("):]
-	link = link[:strings.Index(link, "\n}")]
-	if !strings.Contains(link, "if (!id)") {
+	if !strings.Contains(funcBody(t, src, "personLink"), "if (!id)") {
 		t.Error("personLink does not fall back to plain text without an id")
+	}
+}
+
+// TestRecallViewShowsWhoseItIs verifies the recall view names whose record it reads, read
+// only, and that nothing on the page can name anyone else: no input in its head and no name in
+// the request the script sends.
+func TestRecallViewShowsWhoseItIs(t *testing.T) {
+	t.Parallel()
+	render := func(t *testing.T, meName string) string {
+		t.Helper()
+		h, err := Handler(Config{
+			Ask: func(_ context.Context, _, _, _ string, _ int) (resolve.Answer, error) {
+				return resolve.Answer{}, nil
+			},
+			Recall: func(context.Context, string, int) (recall.Answer, error) { return recall.Answer{}, nil },
+			MeName: meName,
+		})
+		if err != nil {
+			t.Fatalf("Handler: %v", err)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		return rec.Body.String()
+	}
+	if page := render(t, "Tamsin Vey"); !strings.Contains(page, `class="recall-who">Tamsin Vey<`) {
+		t.Error("the recall view does not say whose record it reads")
+	}
+	if page := render(t, ""); strings.Contains(page, "recall-as") {
+		t.Error("the recall view names someone with no record tied")
+	}
+	tmpl := readTemplate(t, "index.html")
+	head, toolbar := strings.Index(tmpl, `class="recall-head"`), strings.Index(tmpl, `class="recall-toolbar"`)
+	if head < 0 || toolbar < head {
+		t.Fatal("the recall view's head is gone; fix this test")
+	}
+	if strings.Contains(tmpl[head:toolbar], "<input") {
+		t.Error("the recall view's head takes input, so the page can ask as someone else")
+	}
+	src := readStatic(t, "app.js")
+	run := funcBody(t, src, "runRecall")
+	for _, bad := range []string{"me=", "recallMe"} {
+		if strings.Contains(run, bad) {
+			t.Errorf("runRecall holds %q, so a request can name someone", bad)
+		}
+	}
+	if strings.Contains(src, `getElementById("recall-me")`) {
+		t.Error("app.js still reads a recall-me field")
+	}
+}
+
+// TestMyTeamJumpsToYourOwnRecord verifies the org chart is handed the user's own record by its
+// canonical id and finds it by that id.
+func TestMyTeamJumpsToYourOwnRecord(t *testing.T) {
+	t.Parallel()
+	dir := resolve.Directory{People: []resolve.DirectoryPerson{{ID: "jane@x.com", Name: "Jane Roe"}}}
+	h, err := Handler(Config{
+		Ask: func(_ context.Context, _, _, _ string, _ int) (resolve.Answer, error) {
+			return resolve.Answer{}, nil
+		},
+		Directory: &dir, Me: "jane@x.com",
+	})
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orgchart", nil))
+	if !strings.Contains(rec.Body.String(), `data-me="jane@x.com"`) {
+		t.Errorf("the org chart is not handed the own record: %.300s", rec.Body.String())
+	}
+	if !strings.Contains(funcBody(t, readStatic(t, "orgchart.js"), "jumpToMe"), "id === me") {
+		t.Error("jumpToMe does not find the own record by its id")
 	}
 }
 

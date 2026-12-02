@@ -666,7 +666,7 @@ non-zero. To prove the seal came from your install, publish the output of
   encryption key.
 - `whotoask ask [--mode keyword|semantic|llm] [--limit N] [--pretty] QUESTION`
   answers who to talk to.
-- `whotoask recall [--me EMAIL] [--meaning] QUESTION` finds the past conversation
+- `whotoask recall [--meaning] QUESTION` finds the past conversation
   where something was worked out, and who was in it.
 - `whotoask directory [people|channels|teams|topics]` lists what is indexed.
 - `whotoask status` shows the counts, per-source sizes, build time, whether

@@ -141,10 +141,17 @@ func TestDemoServesAndStops(t *testing.T) {
 	if got := getOK(t, addr, "/api/exposure"); !json.Valid(got) {
 		t.Errorf("exposure is not JSON: %.80q", got)
 	}
-	recall := getOK(t, addr, "/api/recall?q="+url.QueryEscape("payment webhook retries")+
-		"&me="+url.QueryEscape(demoPerson))
+	recall := getOK(t, addr, "/api/recall?q="+url.QueryEscape("payment webhook retries"))
 	if !json.Valid(recall) {
 		t.Errorf("recall is not JSON: %.80q", recall)
+	}
+	named, err := http.Get("http://" + addr + "/api/recall?me=bob%40example.com")
+	if err != nil {
+		t.Fatalf("recall naming someone: %v", err)
+	}
+	_ = named.Body.Close()
+	if named.StatusCode != http.StatusBadRequest {
+		t.Errorf("recall naming someone: status = %d, want 400", named.StatusCode)
 	}
 
 	stderr, err := stop()

@@ -3,10 +3,13 @@ package cmd
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -14,8 +17,10 @@ import (
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/episode"
 	"github.com/dcadolph/whotoask/internal/index"
+	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/seal"
+	"github.com/dcadolph/whotoask/internal/web"
 )
 
 // TestLoopbackAddr verifies which listen addresses count as loopback-only.
@@ -155,6 +160,51 @@ func TestAttestFnMemoryKeyWritesNothing(t *testing.T) {
 			_, err := os.Stat(opts.dir().AttestKey())
 			if got := err == nil; got != test.WantKeyFile {
 				t.Errorf("signing key on disk = %t, want %t (stat: %v)", got, test.WantKeyFile, err)
+			}
+		})
+	}
+}
+
+// TestRecallFnAnswersOnlyForYourOwnRecord verifies the page's recall answers for the record
+// bound when serve starts and for no one else, and refuses with how to tie one when none is.
+func TestRecallFnAnswersOnlyForYourOwnRecord(t *testing.T) {
+	t.Parallel()
+	store := episode.New()
+	store.Add(episode.Episode{ID: "e1"})
+	ix := index.New()
+	tests := []struct {
+		Me          model.ID
+		NoMe        error
+		WantPerson  string
+		Want        error
+		WantErrText string
+	}{{ // Test 0: The bound record answers.
+		Me: "jane@x.com", WantPerson: "jane@x.com",
+	}, { // Test 1: Another bound record answers as itself.
+		Me: "ann@x.com", WantPerson: "ann@x.com",
+	}, { // Test 2: No record tied refuses with how.
+		NoMe: fmt.Errorf("%w: test", engine.ErrNoIdentity), Want: web.ErrNoIdentity,
+		WantErrText: "then restart serve",
+	}, { // Test 3: No record and no reason still refuses.
+		Want: web.ErrNoIdentity,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			cfg := webConfig{addr: "127.0.0.1:8765", episodes: store, me: test.Me, noMe: test.NoMe}
+			fn := recallFn(engine.New(ix, policy.Default()), cfg, "")
+			if fn == nil {
+				t.Fatal("recallFn is off on loopback with no token")
+			}
+			ans, err := fn(context.Background(), "billing", 5)
+			if !errors.Is(err, test.Want) {
+				t.Fatalf("err = %v, want %v", err, test.Want)
+			}
+			if err != nil && !strings.Contains(err.Error(), test.WantErrText) {
+				t.Errorf("err = %q, want it to say %q", err, test.WantErrText)
+			}
+			if diff := cmp.Diff(test.WantPerson, ans.Person); diff != "" {
+				t.Errorf("person mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

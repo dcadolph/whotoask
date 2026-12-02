@@ -170,7 +170,7 @@ func (s *Slack) Fetch(ctx context.Context) ([]Record, error) {
 	if noEmail > 0 {
 		// A user with no email keys on the opaque slack:UID and joins nothing,
 		// so their Slack activity splits from the same person's git, GitHub, and
-		// Jira work, and recall --me finds none of their Slack episodes. Surface
+		// Jira work, and recall finds none of their Slack episodes. Surface
 		// the count so the missing scope is visible rather than silently halving
 		// the graph.
 		fmt.Fprintf(s.opts.Log,

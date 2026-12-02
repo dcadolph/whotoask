@@ -22,7 +22,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/simorg"
 )
 
-// demoPerson is who the demo's recall view starts as: the engineer the sample
+// demoPerson is the one record the demo's recall view answers for: the engineer the sample
 // conversations involve.
 const demoPerson = "angela@example.com"
 
@@ -90,10 +90,10 @@ set becomes an open relay to your paid account.`,
 			defer func() { _ = os.RemoveAll(dir) }()
 
 			buildIndex, buildEpisodes := simorg.BuildIndex, simorg.BuildEpisodes
-			recallMe, query := demoPerson, demoQuery
+			demoMe, query := demoPerson, demoQuery
 			if big {
 				buildIndex, buildEpisodes = simorg.BuildBigIndex, simorg.BuildBigEpisodes
-				recallMe, query = simorg.BigDemoPerson()
+				demoMe, query = simorg.BigDemoPerson()
 			}
 
 			fmt.Fprintln(cmd.ErrOrStderr(), "whotoask demo: indexing a simulated company (sample data only)")
@@ -112,10 +112,10 @@ set becomes an open relay to your paid account.`,
 				return saveDemo(cmd, ix, cfg.episodes, saveIndex, embed, cfg)
 			}
 			// The demo is public sample data, so it serves open with no token
-			// and, having no real user, starts recall as the person the sample
+			// and, having no real user, answers recall only as the person the sample
 			// conversations were had with.
 			cfg.public = true
-			cfg.recallMe = recallMe
+			cfg.me = ix.Canonical(model.ID(demoMe))
 
 			link := "http://" + cfg.addr + "/?q=" + url.QueryEscape(query)
 			fmt.Fprintf(cmd.ErrOrStderr(),

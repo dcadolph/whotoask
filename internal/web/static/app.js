@@ -23,7 +23,6 @@ const dirView = document.getElementById("view-directory");
 const recallView = document.getElementById("view-recall");
 const recallForm = document.getElementById("recall-form");
 const recallQuery = document.getElementById("recall-q");
-const recallMe = document.getElementById("recall-me");
 const recallStatus = document.getElementById("recall-status");
 const recallList = document.getElementById("recall-list");
 const recallScope = document.getElementById("recall-scope");
@@ -1098,29 +1097,28 @@ function scheduleRecall() {
 }
 
 if (recallQuery) recallQuery.addEventListener("input", scheduleRecall);
-if (recallMe) recallMe.addEventListener("input", scheduleRecall);
 if (recallSince) recallSince.addEventListener("change", applyRecallFilters);
 
-// runRecall fetches the conversations you took part in. With no topic it
-// returns your most recent ones; a topic narrows them. It then rebuilds the
-// source filter and renders through applyRecallFilters.
+// sentence capitalizes a server message and ends it with a period, so an API error reads as a
+// sentence on the page.
+function sentence(s) {
+  const t = String(s || "").trim();
+  if (!t) return t;
+  return t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
+}
+
+// runRecall fetches the conversations you took part in, from your own record, which the
+// server fixed when it started. With no topic it returns your most recent ones, and a topic
+// narrows them. It then rebuilds the source filter and renders through applyRecallFilters.
 async function runRecall() {
-  const me = recallMe.value.trim();
   const query = recallQuery.value.trim();
-  if (!me) {
-    recallStatus.textContent = "Set who you are to see your conversations.";
-    recallList.replaceChildren();
-    if (recallSources) recallSources.replaceChildren();
-    return;
-  }
   recallStatus.textContent = "Looking\u2026";
   try {
-    const res = await fetch(
-      "/api/recall?me=" + encodeURIComponent(me) +
-      (query ? "&q=" + encodeURIComponent(query) : "") + "&limit=25");
+    const res = await fetch("/api/recall?limit=25" +
+      (query ? "&q=" + encodeURIComponent(query) : ""));
     const data = await res.json();
     if (!res.ok) {
-      recallStatus.textContent = data.error || "Recall is unavailable.";
+      recallStatus.textContent = sentence(data.error) || "Recall is unavailable.";
       recallList.replaceChildren();
       if (recallSources) recallSources.replaceChildren();
       return;

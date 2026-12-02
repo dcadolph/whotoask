@@ -42,7 +42,9 @@ guarantees in one place.
   `whotoask me pick` lets you pick your record by hand once, and only a reset
   changes the pick. The file
   holds the person each source named and when, and nothing else. It is a view of
-  your own machine and gives nobody else a view of anything.
+  your own machine and gives nobody else a view of anything. Recall answers only
+  for this record, on the command line, the MCP tool, the web page, and the app,
+  and takes no name on any of them.
 - The subjects you mark out of date in the app live at `~/.whotoask/stale.json`,
   same permissions, sealed with the same key as the index. A mark holds a subject's
   name and when you set it, and never a person. Only that subject's own page reads

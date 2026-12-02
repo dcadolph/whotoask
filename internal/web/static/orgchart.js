@@ -493,7 +493,7 @@
 		var meL = me.toLowerCase(), hit = null;
 		nodes.forEach(function (n, id) {
 			if (hit || n.kind !== "person") return;
-			if ((n.email || "").toLowerCase() === meL || n.name.toLowerCase() === meL) hit = id;
+			if (id === me || (n.email || "").toLowerCase() === meL || n.name.toLowerCase() === meL) hit = id;
 		});
 		if (hit) focusNode(hit); else toast("You (" + me + ") are not in this org.");
 	}

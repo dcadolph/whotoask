@@ -56,8 +56,11 @@ type webConfig struct {
 	openaiURL string
 	// episodes holds the conversations recall answers from; nil disables it.
 	episodes *episode.Store
-	// recallMe is the identity the recall view starts with.
-	recallMe string
+	// me is the user's own record, the one identity recall answers for. Empty when none is
+	// tied, and then noMe says why.
+	me model.ID
+	// noMe is why no record is tied, shown in place of recall. Nil when me is set.
+	noMe error
 	// fbStrength is how hard votes move ranking.
 	fbStrength string
 	// places are the directories the indexed work rests on. They are supplied
@@ -101,8 +104,13 @@ session cookie. Put TLS in front of it for anything beyond a trusted network.`,
 			if cfg.episodes, err = opts.loadEpisodes(cmd); err != nil {
 				return err
 			}
-			if cfg.recallMe = os.Getenv(meEnv); cfg.recallMe == "" {
-				cfg.recallMe = gitEmail()
+			st, err := opts.store()
+			if err != nil {
+				return err
+			}
+			cfg.me, cfg.noMe = st.OwnRecord(ix)
+			if cfg.noMe != nil && !errors.Is(cfg.noMe, engine.ErrNoIdentity) {
+				return cfg.noMe
 			}
 			eng := engine.New(ix, opts.pol)
 			store := applyFeedback(eng, opts, cmd.ErrOrStderr())
@@ -130,8 +138,8 @@ func addWebFlags(cmd *cobra.Command, cfg *webConfig, defaultAddr string) {
 }
 
 // recallFn returns the web recall handler, or nil when recall is unavailable.
-// An answer is scoped to the person the request names, and the web app cannot
-// prove who is asking: a serve token gates the server, not one person's
+// An answer is for the user's own record, bound here when the server starts, so
+// a request names no one. The web app cannot prove who is asking: a serve token gates the server, not one person's
 // history, and one token cannot tell two people apart. So recall is served
 // only where the caller can only be the person running whotoask: a loopback bind
 // with no token. A token means the server is shared, whether directly or
@@ -143,12 +151,15 @@ func recallFn(eng *engine.Engine, cfg webConfig, token string) web.RecallFunc {
 		return nil
 	}
 	res := eng.Recaller(store)
-	return func(ctx context.Context, person, query string, limit int) (recall.Answer, error) {
-		who := res.Who(person)
-		if who == "" {
-			return recall.Answer{}, fmt.Errorf("%w: name who is asking", web.ErrBadRequest)
+	noMe := cfg.noMe
+	if noMe == nil {
+		noMe = engine.ErrNoIdentity
+	}
+	return func(ctx context.Context, query string, limit int) (recall.Answer, error) {
+		if cfg.me == "" {
+			return recall.Answer{}, fmt.Errorf("%w: %w, then restart serve", web.ErrNoIdentity, noMe)
 		}
-		return res.Resolve(ctx, recall.Query{Text: query, Person: who, Limit: limit}), nil
+		return res.Resolve(ctx, recall.Query{Text: query, Person: cfg.me, Limit: limit}), nil
 	}
 }
 
@@ -232,10 +243,15 @@ func webHandler(
 	// command-line view, which is worse than not signing it.
 	sealer := attestFn(ix, opts, cfg.memoryKey, cmd.ErrOrStderr())
 
+	var meName string
+	if p := ix.Graph.People[cfg.me]; p != nil {
+		meName = p.Name
+	}
 	return web.Handler(web.Config{
 		Ask: ask, Feedback: vote, Person: person, Version: version, AuthToken: token,
 		LocalOnly: localOnlyServe(token, cfg.public, cfg.addr),
-		Directory: &dir, Modes: modes, Recall: recallFn(eng, cfg, token), RecallMe: cfg.recallMe,
+		Directory: &dir, Modes: modes, Recall: recallFn(eng, cfg, token),
+		Me: string(cfg.me), MeName: meName,
 		Search:   eng.Search,
 		Exposure: webExposureFn(ix, cfg.places),
 		Brief:    webBriefFn(ix, opts),

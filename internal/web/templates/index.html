@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>whotoask</title>
   <script src="/static/theme.js?v=10"></script>
-  <link rel="stylesheet" href="/static/style.css?v=36">
+  <link rel="stylesheet" href="/static/style.css?v=37">
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
 </head>
 <body{{if .Voting}} data-voting="1"{{end}}>
@@ -132,10 +132,7 @@
             <h2 class="recall-title">Your recall</h2>
             <p class="recall-note">The conversations you took part in, most recent first. Opening a link uses your own access to that tool.</p>
           </div>
-          <label class="recall-as">as
-            <input id="recall-me" class="recall-me" type="text" aria-label="Who you are"
-                   placeholder="you@example.com" value="{{.RecallMe}}">
-          </label>
+          {{if .MeName}}<p class="recall-as">as <span class="recall-who">{{.MeName}}</span></p>{{end}}
         </div>
         <div class="recall-toolbar">
           <div class="recall-controls">
@@ -282,7 +279,7 @@
   </div>
 
   <script src="/static/portable.js?v=1"></script>
-  <script src="/static/app.js?v=44"></script>
-  <script src="/static/story.js?v=3"></script>
+  <script src="/static/app.js?v=45"></script>
+  <script src="/static/story.js?v=4"></script>
 </body>
 </html>
