@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // writeJSON writes v as the response body.
@@ -195,6 +196,15 @@ type Jira struct {
 	// a Server site answers with the username alone. Empty keeps a fixed
 	// Cloud-shaped user that no issue names.
 	Me string
+	// mu guards Queries, which concurrent requests append to.
+	mu sync.Mutex
+}
+
+// record appends a search request's raw query to Queries.
+func (j *Jira) record(r *http.Request) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.Queries = append(j.Queries, r.URL.RawQuery)
 }
 
 // Server starts the fake site. The caller closes it.
@@ -236,7 +246,7 @@ func (j *Jira) Server() *httptest.Server {
 // startAt offset the client sends against the total count.
 func (j *Jira) handleOffsetSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	j.Queries = append(j.Queries, r.URL.RawQuery)
+	j.record(r)
 	wanted := wantedFields(q.Get("fields"))
 	startAt, _ := strconv.Atoi(q.Get("startAt"))
 	maxResults, err := strconv.Atoi(q.Get("maxResults"))
@@ -257,7 +267,7 @@ func (j *Jira) handleOffsetSearch(w http.ResponseWriter, r *http.Request) {
 // to do.
 func (j *Jira) handleTokenSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	j.Queries = append(j.Queries, r.URL.RawQuery)
+	j.record(r)
 	wanted := wantedFields(q.Get("fields"))
 	maxResults, err := strconv.Atoi(q.Get("maxResults"))
 	if err != nil || maxResults <= 0 {
