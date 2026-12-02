@@ -209,6 +209,54 @@ func statesSubject(ranked ...[]model.Match) bool {
 	return false
 }
 
+// personWordLen is the shortest word of a question that NamesPerson compares
+// with a part of a person's name. Shorter words are initials and fragments that
+// would refuse questions that name nobody.
+const personWordLen = 3
+
+// NamesPerson reports whether a question names a person the index holds. It is
+// the check that keeps every name out of what the app saves: a saved ask, a
+// question on a page, and a question kept in history.
+//
+// It refuses more than a search reads as a name. A question names a person when
+// nameMatch finds one with no ranked answer to stand aside for, when any word of
+// three bytes or more that is not a subject is a part of a person's name or a
+// person's mailbox name, or when the question holds a person's email. Teams are
+// not people and stopwords never match, so "who will own kafka" names nobody
+// even beside a colleague called Will.
+func NamesPerson(ix *index.Index, q string) bool {
+	if ix == nil || ix.Graph == nil || strings.TrimSpace(q) == "" {
+		return false
+	}
+	if len(nameMatch(ix, q, 1)) > 0 {
+		return true
+	}
+	var words []string
+	for _, tok := range text.Tokenize(q) {
+		if len(tok) >= personWordLen && !namesASubject(ix, text.Slug(tok)) {
+			words = append(words, tok)
+		}
+	}
+	lower := strings.ToLower(q)
+	for _, p := range ix.Graph.People {
+		if p.ID.IsTeam() {
+			continue
+		}
+		email := strings.ToLower(p.Email)
+		if email != "" && strings.Contains(lower, email) {
+			return true
+		}
+		local, _, _ := strings.Cut(email, "@")
+		parts := text.Tokenize(p.Name)
+		for _, w := range words {
+			if w == local || slices.Contains(parts, w) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // namesASubject reports whether the question is the name of a subject the graph
 // holds, as opposed to a person.
 func namesASubject(ix *index.Index, q string) bool {

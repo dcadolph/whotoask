@@ -246,6 +246,76 @@ func TestNameMatchYieldsToAStatedSubject(t *testing.T) {
 	}
 }
 
+// namesPersonIndex builds a graph that holds every form TestNamesPerson needs:
+// a colleague named Will, a surname that is also a subject, a mailbox that is
+// not a name part, an email no word of the question reaches, and a team.
+func namesPersonIndex() *index.Index {
+	ix := index.New()
+	ix.Graph.Topics = map[model.ID]*model.Topic{
+		"kafka":   {ID: "kafka", Name: "kafka", Curated: true},
+		"billing": {ID: "billing", Name: "billing", Curated: true},
+	}
+	ix.Graph.People = map[model.ID]*model.Person{
+		"dwight@corp.com": {ID: "dwight@corp.com", Name: "Dwight Pinkman", Email: "dwight@corp.com"},
+		"will@corp.com":   {ID: "will@corp.com", Name: "Will Halpert", Email: "will@corp.com"},
+		"bob@corp.com":    {ID: "bob@corp.com", Name: "Bob Kafka", Email: "bob@corp.com"},
+		"pam@corp.com":    {ID: "pam@corp.com", Name: "Pamela Gladstone", Email: "pam@corp.com"},
+		"a.m.1@corp.com":  {ID: "a.m.1@corp.com", Name: "Angela Rosetti", Email: "a.m.1@corp.com"},
+		"team:corp/platform": {
+			ID: "team:corp/platform", Name: "Platform", Email: "platform@corp.com",
+		},
+	}
+	return ix
+}
+
+// TestNamesPerson covers every form a question can name a person in, and the
+// questions that look like a name and are not, since a refusal there would keep
+// somebody from saving an ordinary question.
+func TestNamesPerson(t *testing.T) {
+	t.Parallel()
+	ix := namesPersonIndex()
+	if !ix.Graph.Topics["kafka"].Salient() {
+		t.Fatal("kafka is not a subject of the test graph, so the test proves nothing")
+	}
+	tests := []struct {
+		Index      *index.Index
+		Question   string
+		WantResult bool
+	}{{ // Test 0: A whole name.
+		Index: ix, Question: "Dwight Pinkman", WantResult: true,
+	}, { // Test 1: A first name alone inside a question.
+		Index: ix, Question: "is dwight around today", WantResult: true,
+	}, { // Test 2: A last name alone inside a question.
+		Index: ix, Question: "where does pinkman sit", WantResult: true,
+	}, { // Test 3: An email no word of the question reaches.
+		Index: ix, Question: "send it to a.m.1@corp.com", WantResult: true,
+	}, { // Test 4: A mailbox name that is no part of the person's name.
+		Index: ix, Question: "ask pam about billing", WantResult: true,
+	}, { // Test 5: The possessive form.
+		Index: ix, Question: "what is dwight's team on", WantResult: true,
+	}, { // Test 6: A subject question.
+		Index: ix, Question: "who runs billing", WantResult: false,
+	}, { // Test 7: A name that is a stopword.
+		Index: ix, Question: "who will own kafka", WantResult: false,
+	}, { // Test 8: A team handle.
+		Index: ix, Question: "who is on the platform team", WantResult: false,
+	}, { // Test 9: A word that is a name part and a salient subject.
+		Index: ix, Question: "who runs kafka", WantResult: false,
+	}, { // Test 10: No index.
+		Index: nil, Question: "Dwight Pinkman", WantResult: false,
+	}, { // Test 11: A blank question.
+		Index: ix, Question: "   ", WantResult: false,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if got := NamesPerson(test.Index, test.Question); got != test.WantResult {
+				t.Errorf("NamesPerson(%q) = %t, want %t", test.Question, got, test.WantResult)
+			}
+		})
+	}
+}
+
 // TestNameLookalikeLeavesASubjectToItsExpert runs both guards through the
 // keyword and the semantic resolver. "data mart" sits one edit and a few
 // opening letters from Dana Martin, and "price book" is Price Booker as far as
