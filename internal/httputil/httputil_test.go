@@ -189,8 +189,23 @@ func TestNewClientOwnsItsTransport(t *testing.T) {
 	if client.Transport == http.DefaultTransport {
 		t.Error("client rides the shared default transport")
 	}
-	if other := NewClient(time.Second); other.Transport == client.Transport {
+	other := NewClient(time.Second)
+	if other.Transport == client.Transport {
 		t.Error("two clients share one transport")
+	}
+	rt, ok := client.Transport.(*recordingTransport)
+	if !ok {
+		t.Fatalf("transport is %T, want *recordingTransport", client.Transport)
+	}
+	base, ok := rt.base.(*http.Transport)
+	if !ok {
+		t.Fatalf("base is %T, want *http.Transport", rt.base)
+	}
+	if base == http.DefaultTransport {
+		t.Error("base is the shared default transport")
+	}
+	if otherRT, ok := other.Transport.(*recordingTransport); !ok || otherRT.base == rt.base {
+		t.Error("two clients share one base transport")
 	}
 	if client.Timeout != time.Second {
 		t.Errorf("timeout = %v, want 1s", client.Timeout)

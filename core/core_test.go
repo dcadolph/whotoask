@@ -562,7 +562,8 @@ func TestUnbuiltHandle(t *testing.T) {
 		t.Fatalf("Status: %v", err)
 	}
 	if diff := cmp.Diff(`{"people":0,"channels":0,"teams":0,"subjects":0,"words":0,"sources":{},`+
-		`"embeddings":false,"conversations":0,"sealed":true,"age_seconds":0,"scopes":[],"sample":false}`, raw); diff != "" {
+		`"embeddings":false,"conversations":0,"sealed":true,"age_seconds":0,"scopes":[],"sample":false,`+
+		`"hosts":[],"excluded":0,"policy":{"mode":"strict","locked":false}}`, raw); diff != "" {
 		t.Errorf("status mismatch (-want +got):\n%s", diff)
 	}
 	if raw, err := h.ChangesSince(0); err != nil || raw != `{"entries":0,"changes":{}}` {
@@ -1450,12 +1451,16 @@ func TestWipe(t *testing.T) {
 	}
 	tests := []struct {
 		Symlink     bool
+		Jira        bool
 		WantMsg     string
 		WantRemoved int
+		WantHosts   bool
 	}{{ // Test 0: Everything an index wrote goes, then the directory.
 		WantRemoved: 5,
 	}, { // Test 1: A symlink at a kept path stops the wipe.
 		Symlink: true, WantMsg: "not a regular file",
+	}, { // Test 2: A source that contacted a host leaves a host log, and the wipe takes it too.
+		Jira: true, WantRemoved: 10, WantHosts: true,
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
@@ -1467,6 +1472,13 @@ func TestWipe(t *testing.T) {
 			}
 			if _, err := h.Index("org-csv", "--file="+people, 0); err != nil {
 				t.Fatalf("Index: %v", err)
+			}
+			if test.Jira {
+				h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "good"})
+				flags := "--jira-server\n--jira-url=" + authJira(t) + "\n--jira-project\nKAFKA\n--merge"
+				if _, err := h.Index("jira", flags, 0); err != nil {
+					t.Fatalf("Index jira: %v", err)
+				}
 			}
 			if test.Symlink {
 				if err := os.Symlink(people, engine.Dir(dir).Facts()); err != nil {
@@ -1493,6 +1505,12 @@ func TestWipe(t *testing.T) {
 			}
 			if len(got.Removed) != test.WantRemoved || len(got.Removed) != len(before) {
 				t.Errorf("removed %v, want %d files (the directory held %d)", got.Removed, test.WantRemoved, len(before))
+			}
+			removedHosts := slices.ContainsFunc(got.Removed, func(p string) bool {
+				return filepath.Base(p) == "hosts.json"
+			})
+			if removedHosts != test.WantHosts {
+				t.Errorf("removed %v, want hosts.json among them %t", got.Removed, test.WantHosts)
 			}
 			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("the data directory is still there: %v", err)
@@ -1726,12 +1744,12 @@ func TestKeyedDataDirHoldsNoPlainScope(t *testing.T) {
 			if _, err := h.Refresh("jira", now+60); err != nil {
 				t.Fatalf("failing Refresh: %v", err)
 			}
-			scanFor(t, dir, test.WantPlain, "KAFKA", strings.TrimPrefix(jira, "http://"))
+			scanFor(t, dir, test.WantPlain, "KAFKA", strings.TrimPrefix(jira, "http://"), "127.0.0.1")
 			h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "good"})
 			if _, err := h.Refresh("jira", now+120); err != nil {
 				t.Fatalf("Refresh: %v", err)
 			}
-			scanFor(t, dir, test.WantPlain, "KAFKA", strings.TrimPrefix(jira, "http://"))
+			scanFor(t, dir, test.WantPlain, "KAFKA", strings.TrimPrefix(jira, "http://"), "127.0.0.1")
 			for _, path := range []string{engine.Dir(dir).Refresh(), engine.Dir(dir).State()} {
 				if _, err := os.Stat(path); err != nil {
 					t.Errorf("the run left no %s to scan: %v", filepath.Base(path), err)
@@ -1917,7 +1935,8 @@ func finishes(t *testing.T, run <-chan error) error {
 }
 
 // TestCancelIndex verifies Cancel stops an index stuck on a server: it returns ErrCanceled
-// within seconds with no index and no recorded run, and the next run is not canceled.
+// within seconds with no index and no recorded run, and the next run is not canceled. The host
+// it stalled on is in the host log, not failed, since the cancel is not the host's fault.
 func TestCancelIndex(t *testing.T) {
 	t.Parallel()
 	site, stall, reached := stallingJira(t)
@@ -1941,9 +1960,22 @@ func TestCancelIndex(t *testing.T) {
 		t.Errorf("Index error = %v, want %v", err, engine.ErrCanceled)
 	}
 	for _, file := range engine.Dir(dir).Files() {
+		if file == engine.Dir(dir).Hosts() {
+			continue
+		}
 		if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("a canceled index left %s: %v", filepath.Base(file), err)
 		}
+	}
+	hosts, err := engine.NewStore(engine.Dir(dir), nil).LoadHosts()
+	if err != nil {
+		t.Fatalf("LoadHosts: %v", err)
+	}
+	wantHosts := []engine.HostRun{{
+		Source: "jira", At: time.Unix(now, 0).UTC(), Hosts: []engine.HostContact{{Host: "127.0.0.1"}},
+	}}
+	if diff := cmp.Diff(wantHosts, hosts.Runs); diff != "" {
+		t.Errorf("host log after a cancel mismatch (-want +got):\n%s", diff)
 	}
 	stall.Store(false)
 	if _, err := h.Index("jira", flags, now); err != nil {

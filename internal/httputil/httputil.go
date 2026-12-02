@@ -188,11 +188,13 @@ func GetJSON(ctx context.Context, d Doer, retries int, endpoint string, out any,
 // something purges it: closing any httptest server calls
 // CloseIdleConnections on the default transport, which breaks another
 // client's request mid-flight when tests run in parallel. A private
-// transport keeps every client's connections its own.
+// transport keeps every client's connections its own. Every request it
+// sends reports its host to the Recorder on the request's context, when
+// there is one.
 func NewClient(timeout time.Duration) *http.Client {
-	transport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return &http.Client{Timeout: timeout}
+	var base http.RoundTripper
+	if transport, ok := http.DefaultTransport.(*http.Transport); ok {
+		base = transport.Clone()
 	}
-	return &http.Client{Timeout: timeout, Transport: transport.Clone()}
+	return &http.Client{Timeout: timeout, Transport: &recordingTransport{base: base}}
 }

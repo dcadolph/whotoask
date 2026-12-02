@@ -1,15 +1,34 @@
 {
   "age_seconds": 3599,
-  "built_at": "2026-11-16T02:31:03Z",
+  "built_at": "2026-12-02T04:51:22Z",
   "channels": 4,
   "conversations": 6,
   "embeddings": false,
+  "excluded": 1,
+  "hosts": [
+    {
+      "failed": true,
+      "host": "acme.atlassian.net",
+      "last_at": "2026-12-02T04:51:22Z",
+      "source": "jira"
+    },
+    {
+      "failed": false,
+      "host": "api.github.com",
+      "last_at": "2026-12-02T04:51:22Z",
+      "source": "github"
+    }
+  ],
   "people": 12,
+  "policy": {
+    "locked": false,
+    "mode": "strict"
+  },
   "sample": false,
   "scopes": [
     {
       "age_seconds": 3599,
-      "attempted_at": "2026-11-16T03:01:03Z",
+      "attempted_at": "2026-12-02T05:21:22Z",
       "error": "repository not found",
       "found": {
         "channels": 0,
@@ -17,7 +36,7 @@
         "read": 0,
         "repos": 58
       },
-      "ran_at": "2026-11-16T02:31:03Z",
+      "ran_at": "2026-12-02T04:51:22Z",
       "scope": "repo:/src/app",
       "source": "git"
     },
@@ -29,16 +48,16 @@
   ],
   "sealed": false,
   "sources": {
-    "codeowners": 1,
+    "codeowners": 2,
     "confluence": 2,
-    "git": 3,
+    "git": 5,
     "github": 3,
     "jira": 3,
     "org-csv": 12,
     "pagerduty": 2,
     "slack": 17
   },
-  "subjects": 20,
+  "subjects": 21,
   "teams": 7,
-  "words": 71
+  "words": 69
 }

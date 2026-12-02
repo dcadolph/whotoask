@@ -137,6 +137,19 @@ type Status struct {
 	Age time.Duration
 }
 
+// PolicyInForce is the egress policy a status reports.
+type PolicyInForce struct {
+	// Mode is the policy's mode: strict, redacted, or open.
+	Mode string `json:"mode"`
+	// Locked reports a policy an organization pinned, which no flag can loosen.
+	Locked bool `json:"locked"`
+}
+
+// PolicyOf returns what a status reports for p.
+func PolicyOf(p policy.Policy) PolicyInForce {
+	return PolicyInForce{Mode: p.Mode().String(), Locked: p.Locked()}
+}
+
 // Status reports what the index holds, with its age measured from now. The
 // caller supplies now so a host process owns the clock.
 func (e *Engine) Status(now time.Time) Status {

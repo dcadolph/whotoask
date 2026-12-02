@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,9 +12,12 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/spf13/cobra"
 
 	"github.com/dcadolph/whotoask/internal/engine"
+	"github.com/dcadolph/whotoask/internal/fakeapi"
 	"github.com/dcadolph/whotoask/internal/httputil"
+	"github.com/dcadolph/whotoask/internal/keyring"
 	"github.com/dcadolph/whotoask/internal/prompt"
 	"github.com/dcadolph/whotoask/internal/slack"
 )
@@ -263,5 +267,43 @@ func TestQuietAbortDistinguishesNetworkEOF(t *testing.T) {
 	// Nil stays nil.
 	if err := quietAbort(nil); err != nil {
 		t.Errorf("nil became %v", err)
+	}
+}
+
+// TestCheckCredsRecordsHost verifies the connect wizard's credential check writes the host it
+// contacted to the host log, as one run of the source being connected.
+func TestCheckCredsRecordsHost(t *testing.T) {
+	t.Setenv(keyring.EnvKey, "")
+	t.Setenv(keyring.EnvPassphrase, "")
+	fake := &fakeapi.Jira{}
+	srv := fake.Server()
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	cmd.SetErr(io.Discard)
+	creds := map[string]string{jiraURLEnv: srv.URL, jiraEmailEnv: "ann@example.invalid", jiraTokenEnv: "test"}
+	if err := checkCreds(cmd, &options{dataDir: dir}, jiraSpec(), creds); err != nil {
+		t.Fatalf("checkCreds: %v", err)
+	}
+	got, err := engine.NewStore(engine.Dir(dir), nil).LoadHosts()
+	if err != nil {
+		t.Fatalf("LoadHosts: %v", err)
+	}
+	var sources, hosts []string
+	for _, run := range got.Runs {
+		sources = append(sources, run.Source)
+		for _, h := range run.Hosts {
+			hosts = append(hosts, h.Host)
+			if h.Failed {
+				t.Errorf("host %s marked failed after an accepted check", h.Host)
+			}
+		}
+	}
+	if diff := cmp.Diff([]string{"jira"}, sources); diff != "" {
+		t.Errorf("runs mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"127.0.0.1"}, hosts); diff != "" {
+		t.Errorf("hosts mismatch (-want +got):\n%s", diff)
 	}
 }

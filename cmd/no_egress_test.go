@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -79,5 +80,9 @@ func TestLocalCommandsMakeNoNetworkRequests(t *testing.T) {
 		if got := rec.attempts(); len(got) > 0 {
 			t.Fatalf("%v attempted network requests: %v", args, got)
 		}
+	}
+	// A run that contacts no host writes no host log.
+	if _, err := os.Stat(filepath.Join(dir, "hosts.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("local commands left a host log: %v", err)
 	}
 }

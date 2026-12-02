@@ -58,6 +58,19 @@ guarantees in one place.
 - No answer, ranking, count, command, or export reads either file. Clear Index and
   `whotoask wipe` delete both, and `whotoask forget` removes every pin, saved ask,
   page item, and kept question that names the person it forgets.
+- The hosts each source contacted live at `~/.whotoask/hosts.json`, same permissions,
+  sealed with the same key as the index. For each of the last 30 runs of each source it
+  keeps the source's name, when the run started, and the name of each host the run sent
+  a request to, once per run, marked failed when no request to that host got an answer.
+  It never holds a path, a query, a port, a token, which repositories or projects a run
+  read, or anything a host sent back. Every index and refresh writes it, from the
+  command line, a schedule, or the app, and so do the connect wizard's credential check
+  and first index. A run that reads only local files contacts nothing and writes
+  nothing. It does not cover a model provider `ask` may reach under the redacted or open
+  policy, the Slack bot, `serve`'s check for a local model, or `assess`, which writes
+  nothing to the data directory. In the app every request goes through an index or a
+  refresh, so the log is complete there. `whotoask status` and the app's Sources and
+  data page show it.
 - Credentials are read from the OS keychain, when `whotoask connect` saved them
   there, or from the environment, never from a flag, and nothing is logged. The
   keychain keeps a token out of your shell profile and history; an environment
@@ -170,8 +183,8 @@ Three things to know:
   (the flags each source was indexed with), `index.state.json` (per-source re-index
   timestamps and scope names), `excluded.json` (the hashed exclusion list),
   `self.json` (which record is yours), `stale.json` (the subjects you marked out
-  of date), `saved.json` (your pins, saved asks, and pages), and `history.json` (the
-  questions you asked in the app).
+  of date), `saved.json` (your pins, saved asks, and pages), `history.json` (the
+  questions you asked in the app), and `hosts.json` (the hosts each source contacted).
   `sample.json` holds only the time a sample company was loaded, and `attest.key`
   holds only a signing seed, so both stay plain.
 

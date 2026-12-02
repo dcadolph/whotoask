@@ -211,8 +211,11 @@ type FoldParams struct {
 // Index reads one source and folds it into the index: it decides whether the
 // run is incremental, builds the source from the registry, indexes the
 // records, and saves the refresh record and the watermark the next run resumes
-// from.
+// from. The hosts the run contacted go to the host log whether it succeeds,
+// fails, or is canceled.
 func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
+	ctx, saveHosts := x.TrackHosts(ctx, req.Source)
+	defer saveHosts()
 	if req.Archive {
 		if err := x.guardArchive(); err != nil {
 			return err

@@ -268,6 +268,18 @@ struct DecodeTests {
         #expect(slack.ranAt == nil)
         #expect(slack.attemptedAt == nil)
         #expect(slack.error == nil)
+        #expect(got.hosts.map(\.host) == ["acme.atlassian.net", "api.github.com"])
+        let jira = try #require(got.hosts.first)
+        #expect(jira.source == "jira")
+        #expect(jira.failed)
+        #expect(jira.lastAt == got.builtAt)
+        let hub = try #require(got.hosts.last)
+        #expect(hub.source == "github")
+        #expect(!hub.failed)
+        #expect(hub.lastAt == got.builtAt)
+        #expect(got.excluded == 1)
+        #expect(got.policy.mode == "strict")
+        #expect(!got.policy.locked)
     }
 
     // sample decodes the load result and a status that reads as sample data.
@@ -281,6 +293,7 @@ struct DecodeTests {
         #expect(status.scopes.count == 8)
         #expect(status.scopes.first?.scope == "sample")
         #expect(status.scopes.first?.ageSeconds == 180)
+        #expect(status.hosts.isEmpty)
         let real: IndexStatus = try Core.decode(fixture("status"))
         #expect(!real.sample)
         #expect(real.loadedAt == nil)

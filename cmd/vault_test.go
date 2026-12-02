@@ -670,3 +670,75 @@ func TestVaultStatusHonorsTheOutputFlags(t *testing.T) {
 		})
 	}
 }
+
+// TestVaultCoversHostLog verifies encrypt seals the host log, the key reads it back as it was,
+// decrypt opens it again, and vault status lists it. A host name such as a company's Atlassian
+// site says where its owner works, so an encrypt that skipped it would leave that in plaintext.
+func TestVaultCoversHostLog(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(keyring.EnvKey, "")
+	t.Setenv(keyring.EnvPassphrase, "")
+	csv := writeOrgCSV(t, dir)
+	if _, _, err := runCmd(t, "index", "--data-dir", dir, "--source", "org-csv", "--file", csv); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	const site = "planted-site.example.invalid"
+	hostsPath := engine.Dir(dir).Hosts()
+	if err := engine.NewStore(engine.Dir(dir), nil).RecordHosts(engine.HostRun{
+		Source: "jira", At: time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC),
+		Hosts: []engine.HostContact{{Host: site, Failed: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want, err := engine.NewStore(engine.Dir(dir), nil).LoadHosts()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key, _ := keyring.GenerateKey()
+	t.Setenv(keyring.EnvKey, key)
+	if _, _, err := runCmd(t, "vault", "encrypt", "--data-dir", dir); err != nil {
+		t.Fatalf("encrypt: %v", err)
+	}
+	if raw, _ := os.ReadFile(hostsPath); !vault.IsEncrypted(raw) || bytes.Contains(raw, []byte(site)) {
+		t.Errorf("host log not sealed after encrypt: %s", raw)
+	}
+	st, err := (&options{dataDir: dir}).store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.LoadHosts()
+	if err != nil {
+		t.Fatalf("load under the key: %v", err)
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("host log under the key mismatch (-want +got):\n%s", diff)
+	}
+	out, _, err := runCmd(t, "vault", "status", "--json", "--data-dir", dir)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	var status struct {
+		Stores []struct{ Store, State string } `json:"stores"`
+	}
+	if err := json.Unmarshal(out, &status); err != nil {
+		t.Fatalf("status is not JSON: %v\n%s", err, out)
+	}
+	listed := false
+	for _, s := range status.Stores {
+		if s.Store == "hosts" {
+			listed = s.State == "encrypted"
+		}
+	}
+	if !listed {
+		t.Errorf("vault status does not list an encrypted hosts store:\n%s", out)
+	}
+
+	if _, _, err := runCmd(t, "vault", "decrypt", "--data-dir", dir); err != nil {
+		t.Fatalf("decrypt: %v", err)
+	}
+	t.Setenv(keyring.EnvKey, "")
+	if raw, _ := os.ReadFile(hostsPath); vault.IsEncrypted(raw) || !bytes.Contains(raw, []byte(site)) {
+		t.Errorf("host log not plain after decrypt: %s", raw)
+	}
+}

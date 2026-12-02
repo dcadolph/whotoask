@@ -7,12 +7,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/eval"
 	"github.com/dcadolph/whotoask/internal/feedback"
 	"github.com/dcadolph/whotoask/internal/index"
@@ -463,6 +465,53 @@ func TestHumanAge(t *testing.T) {
 			t.Parallel()
 			if diff := cmp.Diff(test.WantResult, humanAge(test.In)); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestRenderStatusHosts verifies the policy, the count the exclusion list keeps out, and each
+// host a source contacted print as their own lines, a later host under an empty label.
+func TestRenderStatusHosts(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	when := at.Local().Format("Jan 2, 3:04 PM")
+	strict := engine.PolicyInForce{Mode: "strict"}
+	tests := []struct {
+		View      map[string]any
+		WantLines []string
+	}{{ // Test 0: No hosts prints none contacted.
+		View: map[string]any{"policy": strict, "excluded": 0, "hosts": []engine.ContactedHost{}},
+		WantLines: []string{
+			"  Policy    strict", "  Kept out  nobody", "  Hosts     none contacted",
+		},
+	}, { // Test 1: Two hosts print on two lines, the second with an empty label.
+		View: map[string]any{"policy": strict, "excluded": 0, "hosts": []engine.ContactedHost{
+			{Host: "acme.atlassian.net", Source: "jira", LastAt: at, Failed: true},
+			{Host: "api.github.com", Source: "github", LastAt: at},
+		}},
+		WantLines: []string{
+			"  Hosts     acme.atlassian.net · jira · " + when + " · failed",
+			"            api.github.com · github · " + when,
+		},
+	}, { // Test 2: A locked policy says the organization pinned it.
+		View:      map[string]any{"policy": engine.PolicyInForce{Mode: "redacted", Locked: true}},
+		WantLines: []string{"  Policy    redacted · pinned by your organization"},
+	}, { // Test 3: One person kept out.
+		View: map[string]any{"excluded": 1}, WantLines: []string{"  Kept out  1 person"},
+	}, { // Test 4: Several people kept out.
+		View: map[string]any{"excluded": 3}, WantLines: []string{"  Kept out  3 people"},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			var buf bytes.Buffer
+			RenderStatus(&buf, test.View, Style{})
+			lines := strings.Split(buf.String(), "\n")
+			for _, want := range test.WantLines {
+				if !slices.Contains(lines, want) {
+					t.Errorf("output lacks the line %q:\n%s", want, buf.String())
+				}
 			}
 		})
 	}

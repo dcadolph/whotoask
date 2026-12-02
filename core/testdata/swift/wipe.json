@@ -1,11 +1,11 @@
 {
   "removed": [
-    "/tmp/TestSwiftFixtures877174253/003/data/index.json",
-    "/tmp/TestSwiftFixtures877174253/003/data/index.json.lock",
-    "/tmp/TestSwiftFixtures877174253/003/data/index.sources.json",
-    "/tmp/TestSwiftFixtures877174253/003/data/index.state.json",
-    "/tmp/TestSwiftFixtures877174253/003/data/index.state.json.lock",
-    "/tmp/TestSwiftFixtures877174253/003/data/refresh.json",
-    "/tmp/TestSwiftFixtures877174253/003/data/refresh.json.lock"
+    "/tmp/TestSwiftFixtures786366156/003/data/index.json",
+    "/tmp/TestSwiftFixtures786366156/003/data/index.json.lock",
+    "/tmp/TestSwiftFixtures786366156/003/data/index.sources.json",
+    "/tmp/TestSwiftFixtures786366156/003/data/index.state.json",
+    "/tmp/TestSwiftFixtures786366156/003/data/index.state.json.lock",
+    "/tmp/TestSwiftFixtures786366156/003/data/refresh.json",
+    "/tmp/TestSwiftFixtures786366156/003/data/refresh.json.lock"
   ]
 }

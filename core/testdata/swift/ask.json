@@ -11,7 +11,7 @@
       "reasons": [
         "terraform (mention)"
       ],
-      "score": 1.420689646781667,
+      "score": 1.4209084021744598,
       "strength": 0.5,
       "topic": "kubernetes deploys and oncall",
       "url": "https://corp.slack.com/archives/C3"
@@ -29,7 +29,7 @@
       "reasons": [
         "terraform (topic)"
       ],
-      "score": 6.499822085617256,
+      "score": 6.6622771094589,
       "strength": 1,
       "team": "Infrastructure",
       "title": "Site Reliability Engineer",
@@ -46,7 +46,7 @@
       "reasons": [
         "terraform (topic)"
       ],
-      "score": 3.51821026755467,
+      "score": 3.518625680911814,
       "strength": 1,
       "team": "Infrastructure",
       "title": "Systems Engineer",

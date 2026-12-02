@@ -650,15 +650,49 @@ public struct IndexStatus: Codable, Sendable {
     // deactivated is how many of the people have every known account deactivated, absent
     // when none do.
     public let deactivated: Int?
+    // hosts are the hosts each source contacted in the runs the host log keeps, by host then
+    // source.
+    public let hosts: [ContactedHost]
+    // excluded is how many people the exclusion list keeps out.
+    public let excluded: Int
+    // policy is the egress policy the core runs under.
+    public let policy: PolicyInForce
 
     // CodingKeys maps the core's snake case names.
     enum CodingKeys: String, CodingKey {
         case people, teams, subjects, channels, words, conversations, sources, embeddings, sealed, scopes, sample
+        case hosts, excluded, policy
         case deactivated
         case loadedAt = "loaded_at"
         case builtAt = "built_at"
         case ageSeconds = "age_seconds"
     }
+}
+
+// ContactedHost is one host a source contacted, from the runs the host log keeps.
+public struct ContactedHost: Codable, Hashable, Sendable {
+    // host is the host name, with no path, query, or port.
+    public let host: String
+    // source is the source that contacted it.
+    public let source: String
+    // lastAt is when the newest kept run that contacted it started, RFC 3339.
+    public let lastAt: String
+    // failed reports whether no request to the host in that run got an answer.
+    public let failed: Bool
+
+    // CodingKeys maps the core's snake case names.
+    enum CodingKeys: String, CodingKey {
+        case host, source, failed
+        case lastAt = "last_at"
+    }
+}
+
+// PolicyInForce is the egress policy the core runs under.
+public struct PolicyInForce: Codable, Sendable {
+    // mode is strict, redacted, or open.
+    public let mode: String
+    // locked reports a policy an organization pinned.
+    public let locked: Bool
 }
 
 // IndexScope is one recorded index run: when it last worked and how its last try went.

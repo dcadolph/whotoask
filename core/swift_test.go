@@ -137,6 +137,17 @@ func TestSwiftFixtures(t *testing.T) {
 			t.Fatalf("Add: %v", err)
 		}
 	}
+	for _, run := range []engine.HostRun{
+		{Source: "github", At: built, Hosts: []engine.HostContact{{Host: "api.github.com"}}},
+		{Source: "jira", At: built, Hosts: []engine.HostContact{{Host: "acme.atlassian.net", Failed: true}}},
+	} {
+		if err := h.store.RecordHosts(run); err != nil {
+			t.Fatalf("RecordHosts: %v", err)
+		}
+	}
+	if err := h.store.Exclude([]string{"gone@example.com"}); err != nil {
+		t.Fatalf("Exclude: %v", err)
+	}
 	var pageID string
 	calls := []struct {
 		Name string

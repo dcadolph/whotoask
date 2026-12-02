@@ -66,7 +66,7 @@ func (d Dir) Files() []string {
 	return []string{
 		d.Index(), d.Sources(), d.State(), d.Episodes(), d.Feedback(), d.Facts(),
 		d.Changes(), d.Refresh(), d.AttestKey(), d.Sample(), d.Excluded(), d.Self(), d.Stale(),
-		d.Saved(), d.History(),
+		d.Saved(), d.History(), d.Hosts(),
 	}
 }
 

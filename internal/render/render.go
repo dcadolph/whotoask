@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/eval"
 	"github.com/dcadolph/whotoask/internal/feedback"
 	"github.com/dcadolph/whotoask/internal/index"
@@ -245,6 +246,28 @@ func RenderStatus(w io.Writer, v map[string]any, s Style) {
 		emb = "on"
 	}
 	line("At rest", s.Dim("encryption "+enc+" · embeddings "+emb))
+	if pol, ok := v["policy"].(engine.PolicyInForce); ok {
+		mode := pol.Mode
+		if pol.Locked {
+			mode += " · pinned by your organization"
+		}
+		line("Policy", mode)
+	}
+	if excluded, ok := v["excluded"].(int); ok {
+		line("Kept out", keptOut(excluded))
+	}
+	if hosts, ok := v["hosts"].([]engine.ContactedHost); ok {
+		if len(hosts) == 0 {
+			line("Hosts", s.Dim("none contacted"))
+		}
+		for i, h := range hosts {
+			label := "Hosts"
+			if i > 0 {
+				label = ""
+			}
+			line(label, hostLine(h))
+		}
+	}
 	if idx := gets("index"); idx != "" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(idx, home) {
 			idx = "~" + idx[len(home):]
@@ -252,6 +275,28 @@ func RenderStatus(w io.Writer, v map[string]any, s Style) {
 		line("File", s.Dim(idx))
 	}
 	fmt.Fprintln(w)
+}
+
+// keptOut says how many people the exclusion list keeps out: nobody, 1 person, or N people.
+func keptOut(n int) string {
+	switch n {
+	case 0:
+		return "nobody"
+	case 1:
+		return "1 person"
+	default:
+		return fmt.Sprintf("%d people", n)
+	}
+}
+
+// hostLine is one host a source contacted: the host, the source, and when in local time,
+// then failed when no request to the host in that run got an answer.
+func hostLine(h engine.ContactedHost) string {
+	out := strings.Join([]string{h.Host, h.Source, h.LastAt.Local().Format("Jan 2, 3:04 PM")}, " · ")
+	if h.Failed {
+		out += " · failed"
+	}
+	return out
 }
 
 // humanAge turns a Go duration string such as "1h30m0s" into a phrase such as "1h 30m ago", or

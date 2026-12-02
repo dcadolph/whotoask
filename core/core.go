@@ -1368,6 +1368,13 @@ type statusView struct {
 	Sample bool `json:"sample"`
 	// LoadedAt is when the sample company was loaded, RFC 3339, empty when it was not.
 	LoadedAt string `json:"loaded_at,omitempty"`
+	// Hosts lists each host a source contacted in the runs the host log keeps, by host then
+	// source.
+	Hosts []engine.ContactedHost `json:"hosts"`
+	// Excluded is how many people the exclusion list keeps out of the index.
+	Excluded int `json:"excluded"`
+	// Policy is the egress policy the core runs under.
+	Policy engine.PolicyInForce `json:"policy"`
 }
 
 // scopeView is one recorded index run in the JSON Status returns.
@@ -1415,8 +1422,9 @@ func (h *Handle) scopeViews(now time.Time) ([]scopeView, error) {
 }
 
 // Status reports what the index holds and how old it is at nowUnix, the host's
-// clock in seconds since the Unix epoch. A directory with no index yet reports
-// zero counts and no build time.
+// clock in seconds since the Unix epoch, beside the hosts each source contacted,
+// how many people the exclusion list keeps out, and the policy in force. A
+// directory with no index yet reports zero counts and no build time.
 func (h *Handle) Status(nowUnix int64) (out string, err error) {
 	defer rescue("status", &err)
 	if err := h.ready(); err != nil {
@@ -1435,6 +1443,15 @@ func (h *Handle) Status(nowUnix int64) (out string, err error) {
 	if v.Sample {
 		v.LoadedAt = loadedAt.UTC().Format(time.RFC3339)
 	}
+	hosts, err := h.store.LoadHosts()
+	if err != nil {
+		return "", fmt.Errorf("core: status: %w", err)
+	}
+	excluded, err := h.store.LoadExclusions()
+	if err != nil {
+		return "", fmt.Errorf("core: status: %w", err)
+	}
+	v.Hosts, v.Excluded, v.Policy = hosts.Contacted(), excluded.Len(), engine.PolicyOf(policy.Default())
 	l := h.current()
 	if l == nil {
 		return toJSON(v)

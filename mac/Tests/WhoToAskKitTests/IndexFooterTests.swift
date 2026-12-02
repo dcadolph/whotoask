@@ -27,7 +27,8 @@ struct IndexFooterTests {
         let loadedAt = loaded.map { "\"loaded_at\":\"\($0)\"," } ?? ""
         return try Core.decode("""
             {"people":1,"teams":0,"channels":0,"subjects":0,"words":0,"conversations":0,"sources":{},
-             "embeddings":false,"sealed":false,\(builtAt)\(loadedAt)"age_seconds":10,"scopes":[],"sample":\(sample)}
+             "embeddings":false,"sealed":false,\(builtAt)\(loadedAt)"age_seconds":10,"scopes":[],"sample":\(sample),
+             "hosts":[],"excluded":0,"policy":{"mode":"strict","locked":false}}
             """)
     }
 

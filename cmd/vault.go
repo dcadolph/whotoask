@@ -111,6 +111,7 @@ func vaultStores(opts *options) []vaultStore {
 		{label: "marks", path: opts.dir().Stale(), absent: "no subject marked yet"},
 		{label: "saved", path: opts.dir().Saved(), absent: "nothing saved yet"},
 		{label: "history", path: opts.dir().History(), absent: "no question kept yet"},
+		{label: "hosts", path: opts.dir().Hosts(), absent: "no host contacted yet"},
 	}
 }
 
@@ -316,12 +317,13 @@ func rewriteChanges(opts *options, w io.Writer, codec vault.Codec, already strin
 
 // rewriteRecords re-persists the refresh config, the watermarks, the exclusion list,
 // the record tied to the user, the out-of-date marks, the pins, saved asks, and pages,
-// and the kept questions under codec, each under the lock its own writes take. The
-// first two name the repositories, projects, and sites a person reads, the list says
-// who asked to be left out, the record says who sits at this Mac, and the marks, saved
-// items, and kept questions say what subjects and questions that person reads about,
-// so an encrypt that skipped them would leave them in plaintext, and a decrypt that
-// skipped them would strand them sealed and fail the next index.
+// the kept questions, and the host log under codec, each under the lock its own writes
+// take. The first two name the repositories, projects, and sites a person reads, the
+// list says who asked to be left out, the record says who sits at this Mac, the marks,
+// saved items, and kept questions say what subjects and questions that person reads
+// about, and the host log names the sites this Mac reached, so an encrypt that skipped
+// them would leave them in plaintext, and a decrypt that skipped them would strand them
+// sealed and fail the next index.
 func rewriteRecords(opts *options, w io.Writer, codec vault.Codec, already string) error {
 	st, err := opts.store()
 	if err != nil {
@@ -341,6 +343,7 @@ func rewriteRecords(opts *options, w io.Writer, codec vault.Codec, already strin
 		{opts.dir().Stale(), opts.indexPath(), st.RewriteStale},
 		{opts.dir().Saved(), opts.dir().Saved(), st.RewriteSaved},
 		{opts.dir().History(), opts.dir().History(), st.RewriteHistory},
+		{opts.dir().Hosts(), opts.dir().Hosts(), st.RewriteHosts},
 	} {
 		enc, err := isEncryptedOnDisk(rec.path)
 		if errors.Is(err, fs.ErrNotExist) {

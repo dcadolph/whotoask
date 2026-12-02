@@ -444,7 +444,8 @@ struct SettingsTests {
             let json = """
             {"people":\(people),"teams":\(teams),"channels":\(channels),"subjects":0,"words":0,"conversations":0,
              "sources":{},"embeddings":false,"sealed":\(sealed),"built_at":"2026-11-01T12:00:00Z","age_seconds":10,
-             "scopes":[],"sample":\(sample),"deactivated":\(deactivated)}
+             "scopes":[],"sample":\(sample),"deactivated":\(deactivated),
+             "hosts":[],"excluded":0,"policy":{"mode":"strict","locked":false}}
             """
             return try Core.decode(json)
         }

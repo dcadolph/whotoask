@@ -5,14 +5,25 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/dcadolph/whotoask/internal/confluence"
 	"github.com/dcadolph/whotoask/internal/connector"
+	"github.com/dcadolph/whotoask/internal/github"
+	"github.com/dcadolph/whotoask/internal/graph"
+	ihttputil "github.com/dcadolph/whotoask/internal/httputil"
+	"github.com/dcadolph/whotoask/internal/jira"
+	"github.com/dcadolph/whotoask/internal/pagerduty"
+	"github.com/dcadolph/whotoask/internal/slack"
 )
 
 // TestSourceNames pins the registry's names and order, which the unknown-source
@@ -256,5 +267,85 @@ func TestReadsStdin(t *testing.T) {
 				t.Errorf("ReadsStdin(%q, %q) = %t, want %t", test.Source, test.File, got, test.WantStdin)
 			}
 		})
+	}
+}
+
+// TestNetworkSourcesRecordHosts verifies every network source's client reports the hosts it
+// contacts to the recorder on the request's context. Each row builds the real client against a
+// fake server and makes its cheapest call. A source that takes credentials and has no row fails
+// here, so a new network source must prove its client reports its hosts too.
+func TestNetworkSourcesRecordHosts(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Source string
+		Call   func(ctx context.Context, url string)
+	}{{ // Test 0: Slack.
+		Source: "slack",
+		Call: func(ctx context.Context, url string) {
+			_, _ = slack.New("xoxb-test", slack.WithBaseURL(url)).AuthTest(ctx)
+		},
+	}, { // Test 1: GitHub.
+		Source: "github",
+		Call: func(ctx context.Context, url string) {
+			_ = github.New("ghp-test", github.WithBaseURL(url)).Ping(ctx)
+		},
+	}, { // Test 2: Jira.
+		Source: "jira",
+		Call:   func(ctx context.Context, url string) { _ = jira.NewServer(url, "test").Ping(ctx) },
+	}, { // Test 3: Confluence.
+		Source: "confluence",
+		Call: func(ctx context.Context, url string) {
+			_ = confluence.NewServer(url, "test").Ping(ctx)
+		},
+	}, { // Test 4: PagerDuty.
+		Source: "pagerduty",
+		Call: func(ctx context.Context, url string) {
+			_ = pagerduty.New("test", pagerduty.WithBaseURL(url)).Ping(ctx)
+		},
+	}, { // Test 5: Microsoft Graph.
+		Source: "graph",
+		Call: func(ctx context.Context, url string) {
+			_ = graph.New("test", graph.WithBaseURL(url)).Ping(ctx)
+		},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d %s", testNum, test.Source), func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"ok":true}`))
+			}))
+			t.Cleanup(srv.Close)
+			var (
+				mu    sync.Mutex
+				hosts []string
+			)
+			rec := ihttputil.RecorderFunc(func(host string, _ ihttputil.Reply) {
+				mu.Lock()
+				defer mu.Unlock()
+				hosts = append(hosts, host)
+			})
+			test.Call(ihttputil.WithRecorder(context.Background(), rec), srv.URL)
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Contains(hosts, "127.0.0.1") {
+				t.Errorf("%s: recorder heard %v, want 127.0.0.1", test.Source, hosts)
+			}
+		})
+	}
+
+	var rows, network []string
+	for _, test := range tests {
+		rows = append(rows, test.Source)
+	}
+	for _, s := range Sources() {
+		if len(s.Creds) > 0 {
+			network = append(network, s.Name)
+		}
+	}
+	slices.Sort(rows)
+	slices.Sort(network)
+	if diff := cmp.Diff(network, rows); diff != "" {
+		t.Errorf("network sources and guard rows differ (-sources +rows):\n%s", diff)
 	}
 }

@@ -333,7 +333,7 @@ func runConnect(cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpe
 		ui.Blank()
 		ui.Step("Enter your credentials")
 		var err error
-		if creds, err = collectAndValidate(cmd, ui, spec); err != nil {
+		if creds, err = collectAndValidate(cmd, opts, ui, spec); err != nil {
 			return err
 		}
 		if err := persistCreds(ui, spec, creds); err != nil {
@@ -371,7 +371,7 @@ func runConnect(cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpe
 
 // collectAndValidate collects each credential and validates it against the
 // source, re-prompting until it is accepted or the user backs out.
-func collectAndValidate(cmd *cobra.Command, ui *prompt.IO, spec sourceSpec) (map[string]string, error) {
+func collectAndValidate(cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpec) (map[string]string, error) {
 	for {
 		creds, err := collect(ui, spec)
 		if err != nil {
@@ -379,7 +379,7 @@ func collectAndValidate(cmd *cobra.Command, ui *prompt.IO, spec sourceSpec) (map
 		}
 		ui.Blank()
 		ui.Step("Validating")
-		verr := spec.validate(cmd.Context(), creds)
+		verr := checkCreds(cmd, opts, spec, creds)
 		if verr == nil {
 			ui.Success("Credentials accepted.")
 			return creds, nil
@@ -394,6 +394,15 @@ func collectAndValidate(cmd *cobra.Command, ui *prompt.IO, spec sourceSpec) (map
 		}
 		ui.Blank()
 	}
+}
+
+// checkCreds runs the source's credential check and saves the hosts it contacted to
+// the host log right after, whether the check passed or not.
+func checkCreds(cmd *cobra.Command, opts *options, spec sourceSpec, creds map[string]string) error {
+	ctx, saveHosts := opts.indexer(cmd).TrackHosts(cmd.Context(), spec.id)
+	err := spec.validate(ctx, creds)
+	saveHosts()
+	return err
 }
 
 // collect prompts for each credential, reusing a value already in the
@@ -500,7 +509,8 @@ func printExports(ui *prompt.IO, spec sourceSpec, creds map[string]string) {
 // runFirstIndex loads the freshly collected credentials into the environment for
 // this run, prompts for any source-specific scope, then reuses the same fetch and
 // index path as the index command. Credentials stay in memory; nothing is written
-// to disk beyond the local index the index command already writes.
+// to disk beyond the local index the index command already writes and the hosts
+// the fetch contacted.
 func runFirstIndex(cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpec, creds map[string]string) error {
 	for k, v := range creds {
 		if v == "" {
@@ -523,7 +533,9 @@ func runFirstIndex(cmd *cobra.Command, opts *options, ui *prompt.IO, spec source
 	o.Log = cmd.ErrOrStderr()
 	o.AllowPrivateChannels = opts.pol.AllowPrivateChannels()
 	o.Creds = resolveCreds(src)
-	recs, eps, _, err := fetchSource(cmd.Context(), src, o)
+	ctx, saveHosts := opts.indexer(cmd).TrackHosts(cmd.Context(), spec.id)
+	defer saveHosts()
+	recs, eps, _, err := fetchSource(ctx, src, o)
 	if err != nil {
 		return err
 	}

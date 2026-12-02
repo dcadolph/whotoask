@@ -1,11 +1,17 @@
 {
-  "age_seconds": -822376,
-  "built_at": "2026-11-11T00:26:16Z",
+  "age_seconds": -2652682,
+  "built_at": "2026-12-02T04:51:22Z",
   "channels": 0,
   "conversations": 0,
   "deactivated": 1,
   "embeddings": false,
+  "excluded": 0,
+  "hosts": [],
   "people": 2,
+  "policy": {
+    "locked": false,
+    "mode": "strict"
+  },
   "sample": false,
   "scopes": [],
   "sealed": false,

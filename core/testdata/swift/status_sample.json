@@ -4,8 +4,14 @@
   "channels": 4,
   "conversations": 6,
   "embeddings": false,
+  "excluded": 0,
+  "hosts": [],
   "loaded_at": "2026-11-01T12:00:00Z",
   "people": 12,
+  "policy": {
+    "locked": false,
+    "mode": "strict"
+  },
   "sample": true,
   "scopes": [
     {
@@ -59,16 +65,16 @@
   ],
   "sealed": false,
   "sources": {
-    "codeowners": 1,
+    "codeowners": 2,
     "confluence": 2,
-    "git": 3,
+    "git": 5,
     "github": 3,
     "jira": 3,
     "org-csv": 12,
     "pagerduty": 2,
     "slack": 17
   },
-  "subjects": 20,
+  "subjects": 21,
   "teams": 7,
-  "words": 71
+  "words": 69
 }

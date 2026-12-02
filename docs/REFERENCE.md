@@ -734,7 +734,7 @@ Delete everything whotoask stored on this machine: every file it writes under
 the data directory (the index and its sources sidecar, `index.state.json`,
 `episodes.json` with any archive, `feedback.json`, `facts.json`,
 `changes.json`, `refresh.json`, `excluded.json`, `self.json`, `stale.json`, `saved.json`, `history.json`,
-`attest.key`, and their lock and temporary files) and every credential `whotoask connect` saved in the OS keychain. It lists what it will
+`hosts.json`, `attest.key`, and their lock and temporary files) and every credential `whotoask connect` saved in the OS keychain. It lists what it will
 remove and asks you to type `wipe`; `--yes` skips the question for scripts.
 Anything else declines and leaves every file in place.
 
@@ -800,6 +800,14 @@ at rest. Teams are the teams of record. A CODEOWNERS group is counted apart,
 since its membership is not on record, and the directory lists it marked as a
 group. Subjects are the ones people are on record for, folded to one per group,
 which is the same count the directory's topic list and `risk` work from.
+
+It also reports how many people the exclusion list keeps out, the policy in force
+and whether your organization pinned it, and each host a source contacted in the
+last 30 runs of that source: the host, the source, when it was last contacted, and
+whether that contact failed. A host fails when no request to it in that run got an
+answer. Piped or with `--json`, these are `excluded`, `policy` with `mode` and
+`locked`, and `hosts`, a list of `host`, `source`, `last_at`, and `failed` ordered
+by host.
 
 ## whotoask doctor
 
@@ -1141,3 +1149,4 @@ Everything lives under `--data-dir` (default `~/.whotoask`):
 | `stale.json` | The subjects you marked out of date in the app, each with when. It holds subject names only, and only that subject's own page reads it. No ranking, count, command, or export does. Encrypted with the same key as the index. |
 | `saved.json` | Your pins, saved asks, and pages from the app. Subject and channel names and questions only, never a person. Encrypted with the same key as the index. |
 | `history.json` | Questions you asked in the app, each with when, unless History is off. A question that names a person is never kept. Encrypted with the same key as the index. |
+| `hosts.json` | The hosts each source contacted in its last 30 runs: the source, when each run started, and each host by name, marked failed when no request to it got an answer. No path, query, port, token, or anything a host sent back. Encrypted with the same key as the index. |

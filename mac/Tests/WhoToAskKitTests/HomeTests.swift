@@ -9,7 +9,8 @@ import Testing
 func homeStatus(people: Int, sample: Bool = false) -> IndexStatus {
     IndexStatus(people: people, teams: 0, subjects: 0, channels: 0, words: 0, conversations: 0, sources: [:],
                 embeddings: false, sealed: false, builtAt: people > 0 ? "2026-12-01T08:50:00Z" : nil, ageSeconds: 0,
-                scopes: [], sample: sample, loadedAt: nil, deactivated: nil)
+                scopes: [], sample: sample, loadedAt: nil, deactivated: nil, hosts: [], excluded: 0,
+                policy: PolicyInForce(mode: "strict", locked: false))
 }
 
 // homeChanges returns changes with the given names in each group.
