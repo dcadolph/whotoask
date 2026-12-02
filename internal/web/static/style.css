@@ -1,50 +1,80 @@
-/* Design system. Surfaces are neutral: clean white in light mode, ink with a
-   slight navy undertone in dark. The one accent is the logo's navy (soft
-   slate blue in dark mode), used sparingly for interaction: focus, active
-   nav, links, the primary button. Green, amber, and red appear only as
-   semantic severity marks, never as theme. Monospace is the texture for
-   data: emails, counts, reasons, chips, badges. No background gradients. */
+/* Design system. WhoToAsk's own warm browns and oranges, the same values as
+   the Mac app's palette: cream and white surfaces in light, espresso in dark.
+   Links and focus take the rust accent (a lighter orange in dark). Bright
+   orange sits on the one main button only. Crimson is the only failure
+   color, and nothing about a person is colored. Monospace is the texture
+   for data: emails, counts, reasons, chips, badges. No background gradients. */
 
-/* Themes: token sets selected by data-theme (radar = default, ink = black,
-   loom = white). See theme.js. */
-:root, :root[data-theme="radar"] {
-  --bg: #080b10;
-  --fg: #f3f6fb;
-  --muted: #97a2b6;
-  --card: #1a2233;
-  --border: #303b52;
-  --accent: #34d399;
-  --accent-contrast: #090b10;
-  --accent-soft: rgba(52, 211, 153, 0.16);
-  --chip: #242f45;
-  --shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+/* Themes. Light is the default and dark follows the system. The theme
+   switcher stores a choice in data-theme (see theme.js): radar follows the
+   system, loom holds light, and ink holds dark. */
+:root {
+  color-scheme: light;
+  --bg: #FFFDF9;
+  --side: #F6ECDC;
+  --card: #FFFFFF;
+  --chip: #F6ECDC;
+  --rest: #EBDDC8;
+  --open: #D9C3A8;
+  --fg: #2B1A10;
+  --muted: #574333;
+  --faint: #6F5A49;
+  --border: #D9C3A8;
+  --edge: #8F745A;
+  --accent: #B04E18;
+  --accent-soft: rgba(176, 78, 24, 0.08);
+  --main: #E8742A;
+  --main-label: #24150C;
+  --danger: #9C1027;
+  --warn: #B04E18;
+  --shadow: 0 1px 2px rgba(58, 35, 22, 0.06), 0 8px 24px -12px rgba(58, 35, 22, 0.18);
+  --lift: 0 1px 3px rgba(58, 35, 22, 0.12);
+  --scrim: rgba(36, 21, 12, 0.45);
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="loom"]) {
+    color-scheme: dark;
+    --bg: #17100B;
+    --side: #2E1C12;
+    --card: #22170F;
+    --chip: #2A1D14;
+    --rest: #3A2A1D;
+    --open: #5C4330;
+    --fg: #F3E9DC;
+    --muted: #C2B09C;
+    --faint: #B3A08C;
+    --border: #5C4330;
+    --edge: #8A7662;
+    --accent: #F08A3C;
+    --accent-soft: rgba(240, 138, 60, 0.16);
+    --danger: #FF8E8E;
+    --warn: #F08A3C;
+    --shadow: 0 10px 30px rgba(10, 6, 4, 0.55);
+    --lift: 0 1px 3px rgba(10, 6, 4, 0.4);
+    --scrim: rgba(10, 6, 4, 0.6);
+  }
 }
 :root[data-theme="ink"] {
-  --bg: #0a0a0c;
-  --fg: #f5f6f8;
-  --muted: #8b8f98;
-  --card: #131417;
-  --border: #26272b;
-  --accent: #ffffff;
-  --accent-contrast: #0a0a0c;
-  --accent-soft: rgba(255, 255, 255, 0.12);
-  --chip: #1a1b1f;
-  --shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-}
-:root[data-theme="loom"] {
-  --bg: #f4f3ee;
-  --fg: #1b1a17;
-  --muted: #73716a;
-  --card: #fefdfa;
-  --border: #e0ddd3;
-  --accent: #201f1b;
-  --accent-contrast: #fbfaf6;
-  --accent-soft: rgba(32, 31, 27, 0.09);
-  --chip: #eceae2;
-  --shadow: 0 6px 20px rgba(45, 40, 30, 0.11);
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: dark;
+  --bg: #17100B;
+  --side: #2E1C12;
+  --card: #22170F;
+  --chip: #2A1D14;
+  --rest: #3A2A1D;
+  --open: #5C4330;
+  --fg: #F3E9DC;
+  --muted: #C2B09C;
+  --faint: #B3A08C;
+  --border: #5C4330;
+  --edge: #8A7662;
+  --accent: #F08A3C;
+  --accent-soft: rgba(240, 138, 60, 0.16);
+  --danger: #FF8E8E;
+  --warn: #F08A3C;
+  --shadow: 0 10px 30px rgba(10, 6, 4, 0.55);
+  --lift: 0 1px 3px rgba(10, 6, 4, 0.4);
+  --scrim: rgba(10, 6, 4, 0.6);
 }
 
 * { box-sizing: border-box; }
@@ -71,6 +101,7 @@ body {
   gap: 20px;
   padding: 22px 14px 22px;
   border-right: 1px solid var(--border);
+  background: var(--side);
   position: sticky;
   top: 0;
   align-self: flex-start;
@@ -98,11 +129,7 @@ body {
 }
 
 .side-word span {
-  color: #E2AE30;
-}
-
-:root[data-theme="loom"] .side-word span {
-  color: #8A5F00;
+  color: var(--accent);
 }
 
 .side-tag {
@@ -130,8 +157,7 @@ body {
   font-weight: 650;
   letter-spacing: 0.09em;
   text-transform: uppercase;
-  color: var(--muted);
-  opacity: 0.72;
+  color: var(--faint);
 }
 #side-nav > a:first-child + .nav-group { margin-top: 10px; }
 /* A utility rather than one of the three questions, so it sits apart. */
@@ -153,19 +179,19 @@ body {
 
 #side-nav a:hover {
   color: var(--fg);
-  background: var(--chip);
+  background: var(--rest);
 }
 
+/* The open section is a muted brown fill. Sidebar marks stay neutral. */
 #side-nav a.active {
   color: var(--fg);
-  background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent);
+  background: var(--open);
 }
 
 .nav-count {
   font: 600 10.5px var(--mono);
   color: var(--muted);
-  background: var(--chip);
+  background: var(--rest);
   padding: 1px 7px;
   border-radius: 999px;
   min-width: 14px;
@@ -173,7 +199,7 @@ body {
 }
 
 #side-nav a.active .nav-count {
-  color: var(--accent);
+  color: var(--fg);
   background: transparent;
 }
 
@@ -202,14 +228,13 @@ body {
 }
 
 .side-link:hover {
-  color: var(--accent);
+  color: var(--fg);
 }
 
 .side-version {
   margin-top: 6px;
   font: 11px var(--mono);
-  color: var(--muted);
-  opacity: 0.7;
+  color: var(--faint);
 }
 
 main {
@@ -234,12 +259,12 @@ main {
   font-size: 17px;
   color: var(--fg);
   background: var(--card);
-  border: 1.5px solid var(--border);
+  border: 1.5px solid var(--edge);
   border-radius: 12px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-#q::placeholder { color: var(--muted); opacity: 0.7; }
+#q::placeholder { color: var(--faint); }
 
 #q:focus {
   outline: none;
@@ -295,7 +320,7 @@ main {
   fill: currentColor;
 }
 
-/* An amber dot marks a mode that needs setup before it can answer. */
+/* A rust dot marks a mode that needs setup before it can answer. */
 .seg-btn.warn::before {
   content: "";
   position: absolute;
@@ -304,11 +329,8 @@ main {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #d97706;
+  background: var(--warn);
 }
-
-:root[data-theme="radar"] .seg-btn.warn::before,
-:root[data-theme="ink"] .seg-btn.warn::before { background: #fbbf24; }
 
 .seg-btn:hover { color: var(--fg); }
 
@@ -316,16 +338,17 @@ main {
   background: var(--card);
   color: var(--fg);
   font-weight: 700;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--lift);
 }
 
+/* The page's one main button, and the only place bright orange appears. */
 .ask-btn {
   margin-left: auto;
   padding: 10px 26px;
   font-size: 15px;
   font-weight: 650;
-  color: var(--accent-contrast);
-  background: var(--accent);
+  color: var(--main-label);
+  background: var(--main);
   border: 0;
   border-radius: 10px;
   cursor: pointer;
@@ -362,7 +385,7 @@ main {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.12s ease 0.3s;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow);
   z-index: 20;
 }
 
@@ -610,7 +633,7 @@ section h2 {
   font-size: 15px;
   color: var(--fg);
   background: var(--card);
-  border: 1.5px solid var(--border);
+  border: 1.5px solid var(--edge);
   border-radius: 10px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -627,7 +650,7 @@ section h2 {
   font: 500 13px var(--mono);
   color: var(--fg);
   background: var(--card);
-  border: 1.5px solid var(--border);
+  border: 1.5px solid var(--edge);
   border-radius: 10px;
   cursor: pointer;
   transition: border-color 0.15s ease;
@@ -661,7 +684,7 @@ section h2 {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--scrim);
   backdrop-filter: blur(5px);
   display: flex;
   align-items: center;
@@ -678,7 +701,7 @@ section h2 {
   width: min(560px, 100%);
   max-height: 80vh;
   overflow-y: auto;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow);
 }
 
 .modal .name {
@@ -843,7 +866,7 @@ section h2 {
     padding: 13px 14px;
     font-size: 15px;
     border: 0;
-    background: var(--accent-soft, rgba(52, 211, 153, 0.12));
+    background: var(--rest);
   }
   body.menu-open .nav-group {
     display: block;
@@ -1023,7 +1046,6 @@ section h2 {
 .chip-id .chip-src {
   color: var(--muted);
   margin-right: 5px;
-  opacity: 0.85;
 }
 .chip-channel { font-family: var(--mono); }
 
@@ -1083,22 +1105,23 @@ section h2 {
   text-transform: uppercase;
   color: var(--muted);
 }
-.exp-stat-crit { border-left-color: var(--danger, #f87171); }
-.exp-stat-crit .exp-stat-n { color: var(--danger, #f87171); }
-.exp-stat-elev { border-left-color: var(--warn, #fbbf24); }
-.exp-stat-elev .exp-stat-n { color: var(--warn, #fbbf24); }
-.exp-stat-warn { border-left-color: var(--warn, #fbbf24); }
-.exp-stat-drift { border-left-color: var(--accent); }
-.exp-stat-drift .exp-stat-n { color: var(--accent); }
+/* Crimson marks the worst finding. The others carry a stripe only, so brand
+   color never sets a count. */
+.exp-stat-crit { border-left-color: var(--danger); }
+.exp-stat-crit .exp-stat-n { color: var(--danger); }
+.exp-stat-elev { border-left-color: var(--warn); }
+.exp-stat-warn { border-left-color: var(--warn); }
+.exp-stat-drift { border-left-color: var(--edge); }
 
 /* Theme switcher (sidebar footer) */
 .side-themes { display: flex; align-items: center; gap: 8px; padding: 12px 2px 6px; }
 .side-themes .oc-sw { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--border); cursor: pointer; padding: 0; transition: transform 0.1s ease; }
 .side-themes .oc-sw:hover { transform: scale(1.14); }
-.side-themes .oc-sw.on { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
-.oc-sw-radar { background: linear-gradient(135deg, #14233a 40%, #34d399); }
-.oc-sw-ink { background: linear-gradient(135deg, #0a0a0c 44%, #f5f6f8); }
-.oc-sw-loom { background: linear-gradient(135deg, #f4f3ee 52%, #201f1b); }
+.side-themes .oc-sw.on { box-shadow: 0 0 0 2px var(--side), 0 0 0 4px var(--accent); }
+/* Radar follows the system, so its swatch is half page and half espresso. */
+.oc-sw-radar { background: linear-gradient(135deg, #FFFDF9 50%, #17100B 50%); }
+.oc-sw-ink { background: linear-gradient(135deg, #17100B 44%, #F08A3C); }
+.oc-sw-loom { background: linear-gradient(135deg, #FFFDF9 52%, #B04E18); }
 
 
 /* Recall controls: everything optional, nothing forced. */
@@ -1106,15 +1129,15 @@ section h2 {
 .recall-title { font-size: 1.25rem; font-weight: 650; letter-spacing: -0.01em; color: var(--fg); margin: 0; }
 .recall-head .recall-note { margin: 0.4rem 0 0; max-width: 48ch; }
 .recall-as { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.8rem; color: var(--muted); font-family: var(--mono); white-space: nowrap; }
-.recall-head .recall-me { flex: 0 0 auto; width: 12rem; padding: 0.45rem 0.7rem; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); color: var(--fg); font: inherit; font-size: 0.82rem; }
+.recall-head .recall-me { flex: 0 0 auto; width: 12rem; padding: 0.45rem 0.7rem; border: 1px solid var(--edge); border-radius: 9px; background: var(--bg); color: var(--fg); font: inherit; font-size: 0.82rem; }
 .recall-head .recall-me:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .recall-controls { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 0.8rem; }
-.recall-search { display: flex; align-items: center; gap: 0.5rem; flex: 1 1 16rem; min-width: 12rem; height: 2.5rem; padding: 0 0.8rem; border: 1px solid var(--border); border-radius: 10px; background: var(--card); transition: border-color 0.14s, box-shadow 0.14s; }
+.recall-search { display: flex; align-items: center; gap: 0.5rem; flex: 1 1 16rem; min-width: 12rem; height: 2.5rem; padding: 0 0.8rem; border: 1px solid var(--edge); border-radius: 10px; background: var(--card); transition: border-color 0.14s, box-shadow 0.14s; }
 .recall-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .recall-search-ic { width: 1rem; height: 1rem; color: var(--muted); flex: 0 0 auto; }
 .recall-search input { border: none; outline: none; background: transparent; color: var(--fg); font: inherit; font-size: 0.9rem; width: 100%; }
-.recall-search input::placeholder { color: var(--muted); }
-.recall-since { height: 2.5rem; padding: 0 1.9rem 0 0.75rem; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--fg); font: inherit; font-size: 0.82rem; cursor: pointer; }
+.recall-search input::placeholder { color: var(--faint); }
+.recall-since { height: 2.5rem; padding: 0 1.9rem 0 0.75rem; border: 1px solid var(--edge); border-radius: 10px; background: var(--card); color: var(--fg); font: inherit; font-size: 0.82rem; cursor: pointer; }
 .recall-since:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .recall-sources { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
 .recall-src { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.32rem 0.7rem; border: 1px solid var(--border); border-radius: 999px; background: var(--card); font-size: 0.8rem; color: var(--fg); cursor: pointer; user-select: none; transition: border-color 0.12s, background 0.12s; }
@@ -1203,10 +1226,10 @@ section h2 {
   border-left: 3px solid var(--border);
   border-radius: 10px;
 }
-.exp-critical { border-left-color: #ff6b6b; }
-.exp-elevated { border-left-color: #f0b429; }
-.exp-ok { border-left-color: var(--accent); }
-.exp-drift-card { border-left-color: #f0b429; }
+.exp-critical { border-left-color: var(--danger); }
+.exp-elevated { border-left-color: var(--warn); }
+.exp-ok { border-left-color: var(--edge); }
+.exp-drift-card { border-left-color: var(--warn); }
 .exp-card-head {
   display: flex;
   align-items: baseline;
@@ -1226,9 +1249,8 @@ section h2 {
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.exp-critical .exp-level { background: rgba(255, 107, 107, 0.15); color: #ff8f8f; }
-.exp-elevated .exp-level { background: rgba(240, 180, 41, 0.15); color: #f0b429; }
-.exp-ok .exp-level { background: var(--accent-soft); color: var(--accent); }
+.exp-critical .exp-level { background: var(--card); color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.exp-elevated .exp-level { background: var(--card); color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
 .exp-bus {
   margin-left: auto;
   color: var(--muted);
@@ -1265,18 +1287,18 @@ section h2 {
 .exp-bar-fill {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--edge);
   border-radius: 999px;
 }
-.exp-critical .exp-bar-fill { background: #ff6b6b; }
-.exp-elevated .exp-bar-fill { background: #f0b429; }
+.exp-critical .exp-bar-fill { background: var(--danger); }
+.exp-elevated .exp-bar-fill { background: var(--warn); }
 .exp-name { color: var(--muted); }
 .exp-dim {
   color: var(--muted);
   font-size: 12.5px;
 }
-.exp-declared { color: #f0b429; font-family: var(--mono); font-size: 13px; }
-.exp-actual { color: var(--accent); font-family: var(--mono); font-size: 13px; }
+.exp-declared { color: var(--muted); font-family: var(--mono); font-size: 13px; }
+.exp-actual { color: var(--fg); font-family: var(--mono); font-size: 13px; }
 @media (max-width: 620px) {
   .exp-bar { flex-basis: 60px; }
   .exp-bus { margin-left: 0; }
@@ -1295,7 +1317,7 @@ section h2 {
   padding: 9px 12px;
   background: var(--card);
   color: var(--fg);
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: 8px;
   font: inherit;
 }
@@ -1303,17 +1325,18 @@ section h2 {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+/* A plain button: bright orange belongs to the ask button alone. */
 .exp-dep-controls button {
   padding: 9px 18px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  border: 0;
+  background: var(--card);
+  color: var(--fg);
+  border: 1px solid var(--edge);
   border-radius: 8px;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
-.exp-dep-controls button:hover { filter: brightness(1.08); }
+.exp-dep-controls button:hover { border-color: var(--accent); color: var(--accent); }
 /* A person's name doubles as the way to check their departure, so it has to
    look pressable without turning the list into a row of buttons. */
 .exp-name-btn {
@@ -1349,16 +1372,16 @@ section h2 {
 .exp-proof-head a#exp-brief {
   margin-left: auto;
   padding: 8px 16px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  border: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--edge);
   border-radius: 8px;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
 .exp-proof-head button:hover,
-.exp-proof-head a#exp-brief:hover { filter: brightness(1.08); }
+.exp-proof-head a#exp-brief:hover { border-color: var(--accent); color: var(--accent); }
 .exp-proof-head a#exp-brief { text-decoration: none; display: inline-block; }
 .exp-proof .exp-note { margin: 10px 0 0; max-width: 72ch; }
 .exp-proof .exp-note a { color: var(--accent); }
@@ -1487,13 +1510,13 @@ section h2 {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: none;
-  color: var(--accent);
+  color: var(--fg);
   font: 500 13.5px var(--sans, inherit);
   cursor: pointer;
   text-align: left;
   white-space: nowrap;
 }
-.story-launch:hover { border-color: var(--accent); background: var(--accent-soft, rgba(52,211,153,.08)); }
+.story-launch:hover { border-color: var(--edge); background: var(--rest); }
 .story-min {
   margin-left: auto;
   white-space: nowrap;
@@ -1509,7 +1532,7 @@ section h2 {
   position: fixed;
   border-radius: 14px;
   border: 2px solid var(--accent);
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.62);
+  box-shadow: 0 0 0 9999px var(--scrim);
   transition: all 0.25s ease;
   pointer-events: none;
 }
@@ -1527,7 +1550,7 @@ section h2 {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 14px;
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow);
   z-index: 61;
 }
 .story-card.story-center { bottom: auto; top: 50%; transform: translate(-50%, -50%); }
@@ -1563,7 +1586,7 @@ section h2 {
   font: 500 13px inherit;
   cursor: pointer;
 }
-.story-next { background: var(--accent); border-color: var(--accent); color: var(--bg, #08131a); font-weight: 600; }
+.story-next { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
 .story-skip { color: var(--muted); border-color: transparent; }
 .story-b:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .story-ring { transition: none; } }
@@ -1580,6 +1603,6 @@ section h2 {
 .crossfig .cf-lab { fill: var(--accent); font-weight: 600; }
 .crossfig figcaption { margin-top: 8px; color: var(--muted); font-size: 13px; }
 .nav-tool-btn { background: none; border: none; color: var(--muted); font: inherit; font-size: 14.5px; font-weight: 500; padding: 8px 12px; border-radius: 8px; text-align: left; cursor: pointer; width: 100%; }
-.nav-tool-btn:hover { color: var(--fg); background: var(--accent-soft); }
+.nav-tool-btn:hover { color: var(--fg); background: var(--rest); }
 .fb-how-p { margin: 0 0 12px; color: var(--fg-2, var(--fg)); font-size: 14px; line-height: 1.55; }
 .keys-modal pre.story-install { display: flex; justify-content: space-between; align-items: center; gap: 10px; }

@@ -37,11 +37,12 @@
 	var ZOOM_SENSITIVITY = 0.0015;
 	var ZOOM_STEP_CAP = 40;
 
-	// Restrained, cool gradient pairs so avatars add life on-brand. Keyed by team.
+	// Warm gradient pairs (rust, ochre, terracotta, brown) so avatars add life
+	// on-brand. Every stop holds the cream label above 4.5:1. Keyed by team.
 	var avatarPalette = [
-		["#7aa0e0", "#4c6ef5"], ["#9d8bd8", "#7048e8"], ["#5ec2c9", "#2c9faf"],
-		["#e295b4", "#c2557f"], ["#8098d0", "#4a5fa5"], ["#cda874", "#b07d3a"],
-		["#93a6c4", "#5f7599"], ["#6ab6dc", "#3a86b0"]
+		["#A4532A", "#7A3F1D"], ["#94602A", "#6E4520"], ["#A8492F", "#7E3424"],
+		["#8A6326", "#68491B"], ["#8E5537", "#6A3E28"], ["#9C4A22", "#733419"],
+		["#80603A", "#5F462A"], ["#9A5530", "#5C331C"]
 	];
 
 	function api(path) {

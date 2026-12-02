@@ -337,8 +337,9 @@ function avatarHue(name) {
 function personAvatar(name) {
   const av = el("div", "avatar", initials(name));
   const hue = avatarHue(name || "");
-  av.style.background = "hsl(" + hue + " 42% 22%)";
-  av.style.color = "hsl(" + hue + " 70% 78%)";
+  // The hue folds into the warm band from 10 to 45 degrees: rust to ochre.
+  av.style.background = "hsl(" + (10 + hue % 36) + " 42% 22%)";
+  av.style.color = "hsl(" + (10 + hue % 36) + " 70% 78%)";
   return av;
 }
 
@@ -1247,7 +1248,7 @@ const SOURCE_META = {
 
 // sourceMeta returns the color and label for a source, or a neutral default.
 function sourceMeta(src) {
-  return SOURCE_META[(src || "").toLowerCase()] || { label: src || "source", color: "#8b93a3" };
+  return SOURCE_META[(src || "").toLowerCase()] || { label: src || "source", color: "var(--muted)" };
 }
 
 // recallCard draws one conversation, colored and labeled by its source, with a
