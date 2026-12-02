@@ -243,27 +243,13 @@ func TestAssessSealCoversTheFilesItShipped(t *testing.T) {
 // the report.
 func TestAssessSummaryNumbersReconcile(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	out := filepath.Join(dir, "assessment")
-	csv := filepath.Join(dir, "people.csv")
-	content := "name,email,title,team,topics\n" +
-		"Alice Nguyen,alice@corp.com,Staff Engineer,Payments,kafka;billing\n" +
-		"Bob Okafor,bob@corp.com,SRE,Infra,terraform\n"
-	if err := os.WriteFile(csv, []byte(content), 0o644); err != nil {
-		t.Fatalf("write csv: %v", err)
-	}
-	if _, stderr, err := runCmd(t, "assess", "--data-dir", dir,
-		"--org-csv", csv, "--slack-export", exportZip, "--out", out); err != nil {
-		t.Fatalf("assess: %v\n%s", err, stderr)
-	}
+	out := assessOrgAndSlack(t)
 
 	var findings []struct {
 		Level     string `json:"level"`
 		BusFactor int    `json:"busFactor"`
-		Experts   []struct {
-			ID          string `json:"id"`
-			Deactivated bool   `json:"deactivated"`
-		} `json:"experts"`
+		Active    int    `json:"active"`
+		Closed    int    `json:"closed"`
 	}
 	readAssessJSON(t, filepath.Join(out, "findings.json"), &findings)
 
@@ -273,13 +259,8 @@ func TestAssessSummaryNumbersReconcile(t *testing.T) {
 	// five unable to say.
 	var c assessCounts
 	for _, f := range findings {
-		active := 0
-		for _, e := range f.Experts {
-			if !e.Deactivated {
-				active++
-			}
-		}
-		sole := len(f.Experts) == 1 || (len(f.Experts) < 5 && active == 1)
+		named := f.Active + f.Closed
+		sole := named == 1 || (named < 5 && f.Active == 1)
 		if sole {
 			c.Sole++
 		}
@@ -327,6 +308,46 @@ func TestAssessSummaryNumbersReconcile(t *testing.T) {
 	if listed != c.Sole {
 		t.Errorf("departures.json lists %d sole subjects but %d subjects have "+
 			"one active person in the record", listed, c.Sole)
+	}
+}
+
+// assessOrgAndSlack runs assess over a two-person org chart and the Slack
+// export fixture and returns the deliverable directory.
+func assessOrgAndSlack(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	out := filepath.Join(dir, "assessment")
+	csv := filepath.Join(dir, "people.csv")
+	content := "name,email,title,team,topics\n" +
+		"Alice Nguyen,alice@corp.com,Staff Engineer,Payments,kafka;billing\n" +
+		"Bob Okafor,bob@corp.com,SRE,Infra,terraform\n"
+	if err := os.WriteFile(csv, []byte(content), 0o644); err != nil {
+		t.Fatalf("write csv: %v", err)
+	}
+	if _, stderr, err := runCmd(t, "assess", "--data-dir", dir,
+		"--org-csv", csv, "--slack-export", exportZip, "--out", out); err != nil {
+		t.Fatalf("assess: %v\n%s", err, stderr)
+	}
+	return out
+}
+
+// TestAssessFindingsCarryNoShare verifies findings.json names the people on
+// record for each subject with no share and no share-ordered list.
+func TestAssessFindingsCarryNoShare(t *testing.T) {
+	t.Parallel()
+	out := assessOrgAndSlack(t)
+	raw, err := os.ReadFile(filepath.Join(out, "findings.json"))
+	if err != nil {
+		t.Fatalf("read findings.json: %v", err)
+	}
+	keys := keysIn(t, raw)
+	if !keys["topic"] {
+		t.Fatalf("findings.json holds no finding, so nothing was checked:\n%s", raw)
+	}
+	for _, k := range []string{"share", "experts"} {
+		if keys[k] {
+			t.Errorf("findings.json carries the key %q", k)
+		}
 	}
 }
 

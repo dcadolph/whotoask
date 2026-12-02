@@ -26,11 +26,6 @@ type PlaceHolder struct {
 	ID string `json:"id"`
 	// Name is their display name.
 	Name string `json:"name"`
-	// Work is their commit-and-credit count in the place.
-	Work float64 `json:"work"`
-	// Share is their part of the place's credited work, over every holder and
-	// not only the ones listed, so the listed shares need not sum to one.
-	Share float64 `json:"share"`
 }
 
 // Place is one directory and the people its work rests on.
@@ -176,11 +171,24 @@ func PlaceLeads(
 	ix *index.Index, dirWork map[string]map[string]float64, workTotals map[string]float64,
 	minWork float64, k int,
 ) []Place {
+	// holderWork is one holder's weight in a place while it is ranked. The
+	// work and the share never leave PlaceLeads.
+	type holderWork struct {
+		// id is the holder's canonical identifier.
+		id string
+		// name is their display name.
+		name string
+		// work is their commit-and-credit count in the place, discounted by
+		// breadth.
+		work float64
+		// share is their part of the place's discounted work over every holder.
+		share float64
+	}
 	emailIdx := placeEmailIndex(ix)
 	var out []Place
 	for dir, people := range dirWork {
 		var total float64
-		byCanon := make(map[model.ID]*PlaceHolder)
+		byCanon := make(map[model.ID]*holderWork)
 		// Walked in address order. One person holds several tally keys, so
 		// their discounted work is a sum of quotients that are not exactly
 		// representable, and float addition is not associative: taken in Go's
@@ -202,24 +210,24 @@ func PlaceLeads(
 				if p := ix.Graph.People[canon]; p != nil && p.Name != "" {
 					name = p.Name
 				}
-				h = &PlaceHolder{ID: string(canon), Name: name}
+				h = &holderWork{id: string(canon), name: name}
 				byCanon[canon] = h
 			}
 			// mapsum: byCanon is made fresh for each directory, and its people walk sorted.
-			h.Work += w / math.Pow(breadth, placeBreadthExp)
+			h.work += w / math.Pow(breadth, placeBreadthExp)
 		}
 		if total < minWork || len(byCanon) == 0 {
 			continue
 		}
-		holders := make([]PlaceHolder, 0, len(byCanon))
+		holders := make([]holderWork, 0, len(byCanon))
 		for _, h := range byCanon {
 			holders = append(holders, *h)
 		}
 		sort.Slice(holders, func(i, j int) bool {
-			if holders[i].Work != holders[j].Work {
-				return holders[i].Work > holders[j].Work
+			if holders[i].work != holders[j].work {
+				return holders[i].work > holders[j].work
 			}
-			return holders[i].Name < holders[j].Name
+			return holders[i].name < holders[j].name
 		})
 		// Shares are worked out against the discounted total over every
 		// holder, before the list is cut to k. Dividing by Work instead would
@@ -227,16 +235,16 @@ func PlaceLeads(
 		// after the breadth discount, and the ratio would mean nothing.
 		var held float64
 		for _, h := range holders {
-			held += h.Work
+			held += h.work
 		}
 		bus := 0
 		var cum float64
 		for i := range holders {
 			if held > 0 {
-				holders[i].Share = holders[i].Work / held
+				holders[i].share = holders[i].work / held
 			}
 			if cum < concentrationCut {
-				cum += holders[i].Share
+				cum += holders[i].share
 				bus++
 			}
 		}
@@ -244,8 +252,12 @@ func PlaceLeads(
 		if len(holders) > k {
 			holders = holders[:k]
 		}
+		listed := make([]PlaceHolder, len(holders))
+		for i, h := range holders {
+			listed[i] = PlaceHolder{ID: h.id, Name: h.name}
+		}
 		out = append(out, Place{
-			Dir: dir, Work: total, People: people, Bus: bus, Holders: holders,
+			Dir: dir, Work: total, People: people, Bus: bus, Holders: listed,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

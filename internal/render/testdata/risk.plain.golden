@@ -1,15 +1,18 @@
-Knowledge risk  3 topics scored, 1 critical, 1 whose lead on record has no recent activity on it
+Knowledge risk  4 topics scored, 1 critical, 2 whose lead on record has no recent activity on it
 
 CRITICAL
   billing   95%  bus factor 1
       also called invoicing
-       95% Kim Doe  no recent activity on record
+      Kim Doe  lead on record, no recent activity on record
 
 ELEVATED
   kafka     60%  bus factor 2
-       60% Lee Roe
-       30% Ann Gone  deactivated
-       10% Dee Paper  declared, no work on record
+      Ann Gone  deactivated
+      Lee Roe  lead on record
+      declared by a source of record: Dee Paper
 
 OK
+  search    20%  bus factor 6
+      Sam Poe  lead on record, no recent activity on record
+      12 people on record, 1 with a closed account
   docs        ~  bus factor 4

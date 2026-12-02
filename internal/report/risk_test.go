@@ -20,16 +20,16 @@ import (
 func TestExposures(t *testing.T) {
 	t.Parallel()
 	risks := []resolve.TopicRisk{
-		{Topic: "billing", Level: "critical", Experts: []resolve.RiskExpert{{ID: "a", Name: "Ada", Share: 1}}},
-		{Topic: "kafka", Level: "critical", Experts: []resolve.RiskExpert{{ID: "a", Name: "Ada", Share: 1}}},
+		{Topic: "billing", Level: "critical", Experts: []resolve.RiskExpert{{ID: "a", Name: "Ada"}}},
+		{Topic: "kafka", Level: "critical", Experts: []resolve.RiskExpert{{ID: "a", Name: "Ada"}}},
 		{Topic: "payroll", Level: "elevated", Lead: "Bo", LeadID: "b", Experts: []resolve.RiskExpert{
-			{ID: "b", Name: "Bo", Share: 0.7}, {ID: "a", Name: "Ada", Share: 0.3}}},
+			{ID: "b", Name: "Bo"}, {ID: "a", Name: "Ada"}}},
 		{Topic: "docs", Level: "ok", Lead: "Bo", LeadID: "b", Experts: []resolve.RiskExpert{
-			{ID: "b", Name: "Bo", Share: 0.4}, {ID: "a", Name: "Ada", Share: 0.35}}},
+			{ID: "b", Name: "Bo"}, {ID: "a", Name: "Ada"}}},
 		{Topic: "ledger", Level: "critical", Lead: "Ada", LeadID: "a", Experts: []resolve.RiskExpert{
-			{ID: "a", Name: "Ada", Share: 0.9}, {ID: "g", Name: "Gone", Share: 0.1, Deactivated: true}}},
+			{ID: "a", Name: "Ada"}, {ID: "g", Name: "Gone", Deactivated: true}}},
 		{Topic: "roadmap", Level: "elevated", Experts: []resolve.RiskExpert{
-			{ID: "c", Name: "Cy", Share: 0.6}, {ID: "b", Name: "Bo", Share: 0.4}}},
+			{ID: "c", Name: "Cy"}, {ID: "b", Name: "Bo"}}},
 	}
 	want := []Exposure{
 		{Name: "Ada", ID: "a", Sole: []string{"billing", "kafka", "ledger"}},
@@ -49,7 +49,7 @@ func TestCountUsesEveryScoredSubject(t *testing.T) {
 	for i := range 10 {
 		risks = append(risks, resolve.TopicRisk{
 			Topic: fmt.Sprintf("t%d", i), Level: "critical",
-			Experts: []resolve.RiskExpert{{ID: "a", Name: "Ada", Share: 1}},
+			Experts: []resolve.RiskExpert{{ID: "a", Name: "Ada"}},
 		})
 	}
 	got := Count(risks, Exposures(risks))
@@ -66,7 +66,7 @@ func TestWriteRiskIsSelfContained(t *testing.T) {
 	t.Parallel()
 	risks := []resolve.TopicRisk{
 		{Topic: "billing", Level: "critical", Concentration: 1, BusFactor: 1,
-			Experts: []resolve.RiskExpert{{ID: "a", Name: "Ada Lovelace", Share: 1}}},
+			Experts: []resolve.RiskExpert{{ID: "a", Name: "Ada Lovelace"}}},
 	}
 	var buf bytes.Buffer
 	err := WriteRisk(&buf, Brief{
@@ -139,7 +139,7 @@ func TestWriteRiskSectionsFollowTheirContent(t *testing.T) {
 		Name: "systems without checks",
 		In: Brief{Systems: []resolve.Place{{
 			Dir: "internal/billing", Work: 90, People: 7, Bus: 1,
-			Holders: []resolve.PlaceHolder{{ID: "a", Name: "Ada Lovelace", Work: 80, Share: 0.89}},
+			Holders: []resolve.PlaceHolder{{ID: "a", Name: "Ada Lovelace"}},
 		}}},
 		WantHas: []string{`id="systems"`, "internal/billing", "Ada Lovelace"},
 		WantNot: []string{`id="checks"`, `id="ramp"`, `id="identity"`, "89%"},
@@ -235,7 +235,7 @@ func TestWriteRiskEscapes(t *testing.T) {
 	t.Parallel()
 	risks := []resolve.TopicRisk{{
 		Topic: `<img src=x onerror="alert(1)">`, Level: "critical", BusFactor: 1,
-		Experts: []resolve.RiskExpert{{ID: "a", Name: `</td></tr><script>alert(2)</script>`, Share: 1}},
+		Experts: []resolve.RiskExpert{{ID: "a", Name: `</td></tr><script>alert(2)</script>`}},
 	}}
 	var buf bytes.Buffer
 	if err := WriteRisk(&buf, Brief{Generated: time.Now(), Risks: risks, Scored: 1}); err != nil {
@@ -271,7 +271,7 @@ func TestWriteRiskEscapesAssessmentFindings(t *testing.T) {
 		}},
 		Systems: []resolve.Place{{
 			Dir: hostile, People: 2, Bus: 1,
-			Holders: []resolve.PlaceHolder{{ID: "a", Name: hostile, Share: 0.9}},
+			Holders: []resolve.PlaceHolder{{ID: "a", Name: hostile}},
 		}},
 		Checks: []resolve.CheckCommand{{Dir: hostile, Command: hostile, Reads: hostile}},
 		Ramp:   measuredRamp,

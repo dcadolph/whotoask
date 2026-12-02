@@ -14,14 +14,14 @@ import (
 // fewest people who together hold this much of a topic.
 const concentrationCut = 0.8
 
-// RiskExpert is one person's share of the expertise for a topic.
+// RiskExpert is one person in a subject's record as the arithmetic reads it. It
+// carries no share: how a record is split among people is worked out inside
+// Risk and leaves it only as the subject's own numbers.
 type RiskExpert struct {
 	// ID is the person's canonical identifier.
 	ID string `json:"id"`
 	// Name is the person's display name.
 	Name string `json:"name"`
-	// Share is the fraction of the topic's expertise this person holds, 0 to 1.
-	Share float64 `json:"share"`
 	// Quiet marks an expert who has stopped working on the topic. A subject
 	// resting on one person is a risk; a subject resting on one person who has
 	// already moved on is a different and sharper one, and the two look
@@ -31,13 +31,27 @@ type RiskExpert struct {
 	// Quiet, but a closed account is a different fact from a pause in work and
 	// is said as itself.
 	Deactivated bool `json:"deactivated,omitempty"`
-	// Declared marks an expert whose whole share was assigned by a source of
-	// record, such as a CODEOWNERS line or an org chart's topics column, with
-	// no recorded work on the subject behind it. Their share still counts
-	// towards concentration, because the organization did name them, but they
-	// are never the lead and ownership finds no work by them, so the share is
-	// said for what it is rather than read as expertise.
+	// Declared marks an expert whose whole weight on the subject was assigned
+	// by a source of record, such as a CODEOWNERS line or an org chart's topics
+	// column, with no recorded work on the subject behind it. Their weight still
+	// counts towards concentration, because the organization did name them, but
+	// they are never the lead and ownership finds no work by them.
 	Declared bool `json:"declared,omitempty"`
+}
+
+// RiskPerson is one person a subject's record names, as a view lists them. It
+// holds who they are and two facts about the record, and no share, weight,
+// count, or rank.
+type RiskPerson struct {
+	// ID is the person's canonical identifier.
+	ID string `json:"id"`
+	// Name is the person's display name.
+	Name string `json:"name"`
+	// Quiet marks a person whose work on the subject is on record and none of
+	// it recent.
+	Quiet bool `json:"quiet,omitempty"`
+	// Deactivated marks a person whose account is closed.
+	Deactivated bool `json:"deactivated,omitempty"`
 }
 
 // TopicRisk is the knowledge-concentration risk for one topic: how few people
@@ -67,11 +81,22 @@ type TopicRisk struct {
 	Lead string `json:"lead,omitempty"`
 	// LeadID is the lead's canonical identifier.
 	LeadID string `json:"leadId,omitempty"`
-	// Experts are the people holding the topic, by share of it, largest first.
-	//
-	// Share of a subject is the right measure for concentration and the wrong
-	// one for who leads it; Lead is who the subject rests on.
-	Experts []RiskExpert `json:"experts"`
+	// People are the people with work on record for the subject, in name
+	// order. The list is whole or it is empty: when more than expertsShown
+	// people are named for the subject in all, it is empty and Active and
+	// Closed say how many, so no cut ever chooses who is shown.
+	People []RiskPerson `json:"people"`
+	// Declared are the people a source of record names for the subject with
+	// no work on record behind the naming, in name order. They stand apart
+	// from People with no word on the work, and follow the same
+	// whole-or-empty rule.
+	Declared []RiskPerson `json:"declared,omitempty"`
+	// Experts are the people the arithmetic reads: at most expertsShown of
+	// them, the largest holders first. SoleHolder, LeadQuiet, and the
+	// departure view read it. Its order and its cut are by share, so it is
+	// never serialized and no view prints it. People and Declared are what a
+	// view shows.
+	Experts []RiskExpert `json:"-"`
 	// Includes are the other names this same body of knowledge goes by, folded
 	// in so one subject is not reported as several risks.
 	Includes []string `json:"includes,omitempty"`
@@ -92,16 +117,33 @@ type TopicRisk struct {
 // LeadQuiet reports whether the person the subject rests on has stopped working
 // on it.
 //
-// It reads the lead rather than the widest-ranging expert. Share ranks who has
+// It reads the lead rather than the widest-ranging expert. A share ranks who has
 // touched a subject, and counting a passer-by's silence as the subject's
 // silence reports a different finding from the one the table beside it shows.
 func (t TopicRisk) LeadQuiet() bool {
+	e, ok := t.leadEntry()
+	return ok && e.Quiet
+}
+
+// LeadDeactivated reports whether the person the subject rests on has a
+// closed account.
+func (t TopicRisk) LeadDeactivated() bool {
+	e, ok := t.leadEntry()
+	return ok && e.Deactivated
+}
+
+// leadEntry returns the lead's entry in Experts, and false when the subject
+// has no lead or the shortened list does not hold them.
+func (t TopicRisk) leadEntry() (RiskExpert, bool) {
+	if t.LeadID == "" {
+		return RiskExpert{}, false
+	}
 	for _, e := range t.Experts {
 		if e.ID == t.LeadID {
-			return e.Quiet
+			return e, true
 		}
 	}
-	return false
+	return RiskExpert{}, false
 }
 
 // expertsShown is how many experts a finding keeps, largest share first.
@@ -202,45 +244,53 @@ func Risk(ix *index.Index, limit int) []TopicRisk {
 	var out []TopicRisk
 	for topic, people := range byTopic {
 		var total float64
-		experts := make([]RiskExpert, 0, len(people))
+		ranked := make([]weighed, 0, len(people))
 		for _, id := range slices.Sorted(maps.Keys(people)) {
 			w := people[id]
 			total += w
-			experts = append(experts, RiskExpert{
-				ID: string(id), Name: personName(ix, id), Share: w,
-				Quiet:       hasMovedOn(ix, id, model.ID(topic)),
-				Deactivated: isDeactivated(ix, id),
-				Declared:    !worked[topic][id],
+			ranked = append(ranked, weighed{
+				RiskExpert: RiskExpert{
+					ID: string(id), Name: personName(ix, id),
+					Quiet:       hasMovedOn(ix, id, model.ID(topic)),
+					Deactivated: isDeactivated(ix, id),
+					Declared:    !worked[topic][id],
+				},
+				share: w,
 			})
 		}
 		if total <= 0 {
 			continue
 		}
-		sort.Slice(experts, func(i, j int) bool {
-			if experts[i].Share != experts[j].Share {
-				return experts[i].Share > experts[j].Share
+		sort.Slice(ranked, func(i, j int) bool {
+			if ranked[i].share != ranked[j].share {
+				return ranked[i].share > ranked[j].share
 			}
-			return experts[i].Name < experts[j].Name
+			return ranked[i].Name < ranked[j].Name
 		})
 		var cum float64
 		bus := 0
-		for i := range experts {
-			// mapsum: experts and total belong to this topic's iteration alone.
-			experts[i].Share /= total
+		for i := range ranked {
+			// mapsum: ranked and total belong to this topic's iteration alone.
+			ranked[i].share /= total
 			if cum < concentrationCut {
-				cum += experts[i].Share
+				cum += ranked[i].share
 				bus++
 			}
 		}
 		level := "ok"
 		switch {
-		case len(experts) == 1 || bus <= 1:
+		case len(ranked) == 1 || bus <= 1:
 			level = "critical"
 		case bus == 2:
 			level = "elevated"
 		}
 		concentrated := level
+		experts := make([]RiskExpert, len(ranked))
+		for i, r := range ranked {
+			experts[i] = r.RiskExpert
+		}
 		active, cover := activeOnRecord(experts)
+		listedPeople, declared := listed(experts)
 		if len(experts) > expertsShown {
 			experts = experts[:expertsShown]
 		}
@@ -250,9 +300,9 @@ func Risk(ix *index.Index, limit int) []TopicRisk {
 			leadName, leadID = personName(ix, who), string(who)
 		}
 		out = append(out, TopicRisk{
-			Topic: topic, Level: concentrated, Concentration: experts[0].Share, BusFactor: bus,
+			Topic: topic, Level: concentrated, Concentration: ranked[0].share, BusFactor: bus,
 			Weight: total, Experts: experts, Includes: includes,
-			Lead: leadName, LeadID: leadID,
+			Lead: leadName, LeadID: leadID, People: listedPeople, Declared: declared,
 			Active: active, Closed: len(people) - active, Cover: cover,
 		})
 	}
@@ -277,6 +327,41 @@ func Risk(ix *index.Index, limit int) []TopicRisk {
 		out = out[:limit]
 	}
 	return out
+}
+
+// weighed is one person's weight in a subject while it is scored. The share
+// never leaves Risk.
+type weighed struct {
+	RiskExpert
+	// share is the person's weight, then their fraction of the subject's total.
+	share float64
+}
+
+// listed splits everyone named for a subject into the people with work on
+// record and the people only a source of record names, each in name order. It
+// returns two empty lists when more than expertsShown people are named,
+// because a shortened list would have to choose who to show.
+func listed(named []RiskExpert) (people, declared []RiskPerson) {
+	people = []RiskPerson{}
+	if len(named) > expertsShown {
+		return people, nil
+	}
+	for _, e := range named {
+		if e.Declared {
+			declared = append(declared, RiskPerson{ID: e.ID, Name: e.Name, Deactivated: e.Deactivated})
+			continue
+		}
+		people = append(people, RiskPerson{ID: e.ID, Name: e.Name, Quiet: e.Quiet, Deactivated: e.Deactivated})
+	}
+	byName := func(a, b RiskPerson) int {
+		if c := byLowerName(a.Name, b.Name); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	}
+	slices.SortFunc(people, byName)
+	slices.SortFunc(declared, byName)
+	return people, declared
 }
 
 // coverMax is the most active people on record a subject can have and still

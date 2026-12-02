@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -34,6 +35,40 @@ type goldenCase struct {
 	Name string
 	// Render writes the output under test with the given style.
 	Render func(io.Writer, Style)
+}
+
+// riskFixture is a scored risk view covering each kind of subject row: a lead
+// who has gone quiet, a closed account beside a declared person, a subject too
+// wide to list, and a subject with nobody on record. Experts is set only where
+// the headline reads it through LeadQuiet.
+func riskFixture() []resolve.TopicRisk {
+	return []resolve.TopicRisk{
+		{Topic: "billing", Level: "critical", Concentration: 0.95, BusFactor: 1,
+			Includes: []string{"invoicing"}, Lead: "Kim Doe", LeadID: "kim", Active: 1,
+			People:  []resolve.RiskPerson{{ID: "kim", Name: "Kim Doe", Quiet: true}},
+			Experts: []resolve.RiskExpert{{ID: "kim", Name: "Kim Doe", Quiet: true}}},
+		{Topic: "kafka", Level: "elevated", Concentration: 0.6, BusFactor: 2,
+			Lead: "Lee Roe", LeadID: "lee", Active: 2, Closed: 1,
+			People: []resolve.RiskPerson{
+				{ID: "ann", Name: "Ann Gone", Quiet: true, Deactivated: true},
+				{ID: "lee", Name: "Lee Roe"},
+			},
+			Declared: []resolve.RiskPerson{{ID: "dee", Name: "Dee Paper"}}},
+		{Topic: "search", Level: "ok", Concentration: 0.2, BusFactor: 6,
+			Lead: "Sam Poe", LeadID: "sam", Active: 11, Closed: 1,
+			People:  []resolve.RiskPerson{},
+			Experts: []resolve.RiskExpert{{ID: "sam", Name: "Sam Poe", Quiet: true}}},
+		{Topic: "docs", Level: "ok", Concentration: 0, BusFactor: 4},
+	}
+}
+
+// departureFixture is one person's departure view with a joined body of work,
+// a subject they hold alone, and a subject they lead beside others.
+func departureFixture() resolve.DepartureImpact {
+	return resolve.DepartureImpact{
+		Person: "github:kim", Name: "Kim Doe", Sole: []string{"billing"}, Top: []string{"kafka"},
+		Regions: []resolve.Region{{Lead: "Kim Doe", Topics: []string{"billing", "invoicing"}}},
+	}
 }
 
 // goldenCases lists every entry point with a populated and an empty input.
@@ -86,23 +121,8 @@ func goldenCases() []goldenCase {
 		},
 		Scope: recall.Scope{Note: "Searched 3 conversations."},
 	}
-	risk := []resolve.TopicRisk{
-		{Topic: "billing", Level: "critical", Concentration: 0.95, BusFactor: 1,
-			Includes: []string{"invoicing"}, Lead: "Kim Doe", LeadID: "kim",
-			Experts: []resolve.RiskExpert{{ID: "kim", Name: "Kim Doe", Share: 0.95, Quiet: true}}},
-		{Topic: "kafka", Level: "elevated", Concentration: 0.6, BusFactor: 2,
-			Lead: "Lee Roe", LeadID: "lee",
-			Experts: []resolve.RiskExpert{
-				{ID: "lee", Name: "Lee Roe", Share: 0.6},
-				{ID: "ann", Name: "Ann Gone", Share: 0.3, Quiet: true, Deactivated: true},
-				{ID: "dee", Name: "Dee Paper", Share: 0.1, Quiet: true, Declared: true},
-			}},
-		{Topic: "docs", Level: "ok", Concentration: 0, BusFactor: 4},
-	}
-	departure := resolve.DepartureImpact{
-		Person: "github:kim", Name: "Kim Doe", Sole: []string{"billing"}, Top: []string{"kafka"},
-		Regions: []resolve.Region{{Lead: "Kim Doe", Topics: []string{"billing", "invoicing"}}},
-	}
+	risk := riskFixture()
+	departure := departureFixture()
 	related := []resolve.TopicRelation{
 		{Topic: "invoicing", Overlap: 0.8, Because: "same people on record", Together: 0.5},
 		{Topic: "kafka-lag", Overlap: 0.3, Narrower: true, Because: "shared on-call",
@@ -511,6 +531,190 @@ func TestRenderStatusHosts(t *testing.T) {
 			for _, want := range test.WantLines {
 				if !slices.Contains(lines, want) {
 					t.Errorf("output lacks the line %q:\n%s", want, buf.String())
+				}
+			}
+		})
+	}
+}
+
+// escapes matches the terminal color sequences a colored render carries, so a
+// check for digits reads only the text.
+var escapes = regexp.MustCompile(`\x1b\[[0-9;]*m`) //nolint:gochecknoglobals // Not modified, simplifies testing.
+
+// TestRiskTextKeepsNumbersOffPersonRows verifies no printed line of the risk
+// view that names a person holds a percent or a digit, in plain text and in
+// color. A count describes a subject or a body of work and sits on a line that
+// names nobody. Every name must appear, so an empty render cannot pass.
+func TestRiskTextKeepsNumbersOffPersonRows(t *testing.T) {
+	t.Parallel()
+	risk := riskFixture()
+	regions := []resolve.Region{{Lead: "Kim Doe", Topics: []string{"a", "b", "c", "d", "e", "f", "g", "h"}}}
+	spans := []resolve.Span{{Topics: []string{"billing", "kafka"}, Person: "Lee Roe", Experts: 2}}
+	tests := []struct {
+		Topics  []resolve.TopicRisk
+		Regions []resolve.Region
+		Spans   []resolve.Span
+		Limit   int
+		Names   []string
+	}{{ // Test 0: A listed subject.
+		Topics: risk[:1], Names: []string{"Kim Doe"},
+	}, { // Test 1: A declared row.
+		Topics: risk[1:2], Names: []string{"Ann Gone", "Lee Roe", "Dee Paper"},
+	}, { // Test 2: A wide subject.
+		Topics: risk[2:3], Names: []string{"Sam Poe"},
+	}, { // Test 3: Joined work.
+		Regions: regions, Names: []string{"Kim Doe"},
+	}, { // Test 4: A one-person connection.
+		Spans: spans, Names: []string{"Lee Roe"},
+	}, { // Test 5: The whole view with a limit.
+		Topics: risk, Regions: regions, Spans: spans, Limit: 2,
+		Names: []string{"Kim Doe", "Ann Gone", "Lee Roe", "Dee Paper"},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			for _, name := range test.Names {
+				if strings.ContainsAny(name, "0123456789") {
+					t.Fatalf("fixture name %q holds a digit", name)
+				}
+			}
+			for _, style := range []Style{{}, {On: true}} {
+				var buf bytes.Buffer
+				RenderRisk(&buf, test.Topics, test.Limit, style)
+				RenderRegions(&buf, test.Regions, style)
+				RenderSpans(&buf, test.Spans, style)
+				out := escapes.ReplaceAllString(buf.String(), "")
+				for _, name := range test.Names {
+					if !strings.Contains(out, name) {
+						t.Errorf("color %v: %s is missing from:\n%s", style.On, name, out)
+					}
+				}
+				for _, line := range strings.Split(out, "\n") {
+					for _, name := range test.Names {
+						if strings.Contains(line, name) && strings.ContainsAny(line, "%0123456789") {
+							t.Errorf("color %v: a number sits beside %s: %q", style.On, name, line)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// riskRowsUnder renders one subject and returns the trimmed lines printed
+// under its subject row.
+func riskRowsUnder(t resolve.TopicRisk) []string {
+	var buf bytes.Buffer
+	RenderRisk(&buf, []resolve.TopicRisk{t}, 0, Style{})
+	var out []string
+	under := false
+	for _, line := range strings.Split(buf.String(), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !under {
+			under = strings.HasPrefix(trimmed, t.Topic+" ")
+			continue
+		}
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// TestRiskTextListsAndMarks verifies the rows under a subject: people in the
+// order given, the lead marked on their own row and nowhere else, a declared
+// person on the declared row alone, and a wide subject named by its lead and a
+// head count.
+func TestRiskTextListsAndMarks(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		In        resolve.TopicRisk
+		WantLines []string
+	}{{ // Test 0: The lead is marked on their own row and nowhere else.
+		In: resolve.TopicRisk{Topic: "ledger", Lead: "Lee Roe", LeadID: "lee", Active: 2,
+			People: []resolve.RiskPerson{{ID: "ann", Name: "Ann Vale"}, {ID: "lee", Name: "Lee Roe"}}},
+		WantLines: []string{"Ann Vale", "Lee Roe  lead on record"},
+	}, { // Test 1: A subject with no lead marks nobody.
+		In: resolve.TopicRisk{Topic: "ledger", Active: 2,
+			People: []resolve.RiskPerson{{ID: "ann", Name: "Ann Vale"}, {ID: "lee", Name: "Lee Roe"}}},
+		WantLines: []string{"Ann Vale", "Lee Roe"},
+	}, { // Test 2: A declared person is on the declared row and on no other row.
+		In: resolve.TopicRisk{Topic: "ledger", Lead: "Lee Roe", LeadID: "lee", Active: 2, Closed: 1,
+			People: []resolve.RiskPerson{{ID: "lee", Name: "Lee Roe"}},
+			Declared: []resolve.RiskPerson{
+				{ID: "dee", Name: "Dee Paper"}, {ID: "ola", Name: "Ola Shut", Deactivated: true},
+			}},
+		WantLines: []string{
+			"Lee Roe  lead on record",
+			"declared by a source of record: Dee Paper, Ola Shut (deactivated)",
+		},
+	}, { // Test 3: A wide subject names the lead and gives the head count.
+		In: resolve.TopicRisk{Topic: "ledger", Lead: "Sam Poe", LeadID: "sam", Active: 7,
+			People: []resolve.RiskPerson{}},
+		WantLines: []string{"Sam Poe  lead on record", "7 people on record"},
+	}, { // Test 4: Rows keep the order they were given, with the lead last.
+		In: resolve.TopicRisk{Topic: "ledger", Lead: "Zoe Tran", LeadID: "zoe", Active: 3,
+			People: []resolve.RiskPerson{
+				{ID: "ann", Name: "Ann Vale"}, {ID: "bea", Name: "Bea Moss", Quiet: true},
+				{ID: "zoe", Name: "Zoe Tran"},
+			}},
+		WantLines: []string{"Ann Vale", "Bea Moss  no recent activity on record", "Zoe Tran  lead on record"},
+	}, { // Test 5: A lead missing from the list still gets a row.
+		In: resolve.TopicRisk{Topic: "ledger", Lead: "Lee Roe", LeadID: "lee", Active: 1, Closed: 1,
+			People:  []resolve.RiskPerson{{ID: "ann", Name: "Ann Vale"}},
+			Experts: []resolve.RiskExpert{{ID: "lee", Name: "Lee Roe", Quiet: true, Deactivated: true}}},
+		WantLines: []string{"Lee Roe  lead on record, deactivated", "Ann Vale"},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if diff := cmp.Diff(test.WantLines, riskRowsUnder(test.In)); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+	var buf bytes.Buffer
+	RenderRisk(&buf, riskFixture(), 0, Style{})
+	if strings.Contains(buf.String(), "no work on record") {
+		t.Errorf("the risk view still says no work on record:\n%s", buf.String())
+	}
+}
+
+// TestDepartureTextKeepsCountsOffNames verifies the person form puts no count
+// on a line that names the person and gives its two headings with no name and
+// no count.
+func TestDepartureTextKeepsCountsOffNames(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Style Style
+	}{{ // Test 0: Plain text.
+		Style: Style{},
+	}, { // Test 1: Color, with the escape sequences stripped.
+		Style: Style{On: true},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			var buf bytes.Buffer
+			RenderDeparture(&buf, "kim", departureFixture(), test.Style)
+			out := escapes.ReplaceAllString(buf.String(), "")
+			lines := map[string]bool{}
+			named := 0
+			for _, line := range strings.Split(out, "\n") {
+				lines[strings.TrimSpace(line)] = true
+				if strings.Contains(line, "Kim Doe") {
+					named++
+					if strings.ContainsAny(line, "0123456789") {
+						t.Errorf("a count sits beside the name: %q", line)
+					}
+				}
+			}
+			if named == 0 {
+				t.Errorf("the name is missing from:\n%s", out)
+			}
+			for _, heading := range []string{"Only active person on record", "Lead on record, others also on record"} {
+				if !lines[heading] {
+					t.Errorf("heading %q is missing from:\n%s", heading, out)
 				}
 			}
 		})

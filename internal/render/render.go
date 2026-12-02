@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -693,7 +694,8 @@ func searchNameWidth(results []resolve.SearchResult) int {
 func Plural(n int) string { return Plural2(n, "", "s") }
 
 // RenderRisk prints the knowledge-concentration report, most at-risk first, with
-// each topic's bus factor and the people on record for it. The headline counts
+// each topic's bus factor and the people on record for it by name, with no
+// number beside any of them. The headline counts
 // every scored topic in all, so it reads the same as the web view and the brief
 // whatever the limit, and the list below it holds the first limit of them. A
 // non-positive limit lists every one.
@@ -737,21 +739,64 @@ func RenderRisk(w io.Writer, all []resolve.TopicRisk, limit int, s Style) {
 		if len(t.Includes) > 0 {
 			fmt.Fprintf(w, "      %s\n", s.Dim("also called "+strings.Join(EscapeControlsList(t.Includes), ", ")))
 		}
-		for _, e := range t.Experts {
-			// Whether the person holding a subject is still in it changes what
-			// the finding means, so it is said on the same line as their share.
-			note := ""
-			switch {
-			case e.Deactivated:
-				note = s.Dim("  deactivated")
-			case e.Declared:
-				note = s.Dim("  declared, no work on record")
-			case e.Quiet:
-				note = s.Dim("  no recent activity on record")
+		rows := t.People
+		// A subject too wide to list still names the person it rests on.
+		if t.LeadID != "" && !slices.ContainsFunc(rows, func(p resolve.RiskPerson) bool { return p.ID == t.LeadID }) {
+			lead := resolve.RiskPerson{
+				ID: t.LeadID, Name: t.Lead, Quiet: t.LeadQuiet(), Deactivated: t.LeadDeactivated(),
 			}
-			fmt.Fprintf(w, "      %s %s%s\n", pct(e.Share), s.Dim(EscapeControls(e.Name)), note)
+			rows = append([]resolve.RiskPerson{lead}, rows...)
+		}
+		for _, p := range rows {
+			riskPersonRow(w, t, p, s)
+		}
+		if len(t.People) == 0 && len(t.Declared) == 0 && t.Active+t.Closed > 0 {
+			count := fmt.Sprintf("%d %s on record", t.Active+t.Closed, Plural2(t.Active+t.Closed, "person", "people"))
+			if t.Closed > 0 {
+				count += fmt.Sprintf(", %d with a closed account", t.Closed)
+			}
+			fmt.Fprintf(w, "      %s\n", s.Dim(count))
+		}
+		riskDeclaredRow(w, t, s)
+	}
+}
+
+// riskPersonRow prints one person on record for a subject by name, with the
+// lead marked and a closed account or no recent work said after the name. It
+// prints no number, since a number beside a name ranks the person.
+func riskPersonRow(w io.Writer, t resolve.TopicRisk, p resolve.RiskPerson, s Style) {
+	var notes []string
+	if t.LeadID != "" && p.ID == t.LeadID {
+		notes = append(notes, s.Accent("lead on record"))
+	}
+	switch {
+	case p.Deactivated:
+		notes = append(notes, s.Dim("deactivated"))
+	case p.Quiet:
+		notes = append(notes, s.Dim("no recent activity on record"))
+	}
+	line := "      " + EscapeControls(p.Name)
+	if len(notes) > 0 {
+		line += "  " + strings.Join(notes, s.Dim(", "))
+	}
+	fmt.Fprintln(w, line)
+}
+
+// riskDeclaredRow prints, on one row apart from the people with work, the
+// people a source of record names for a subject with no work on record behind
+// the naming. It says nothing about their work.
+func riskDeclaredRow(w io.Writer, t resolve.TopicRisk, s Style) {
+	if len(t.Declared) == 0 {
+		return
+	}
+	names := make([]string, len(t.Declared))
+	for i, p := range t.Declared {
+		names[i] = EscapeControls(p.Name)
+		if p.Deactivated {
+			names[i] += s.Dim(" (deactivated)")
 		}
 	}
+	fmt.Fprintf(w, "      %s%s\n", s.Dim("declared by a source of record: "), strings.Join(names, ", "))
 }
 
 // riskLevelLabel colors a risk level for its section header.
@@ -813,14 +858,13 @@ func RenderDeparture(w io.Writer, query string, imp resolve.DepartureImpact, s S
 		fmt.Fprintf(w, "    %s\n", strings.Join(EscapeControlsList(r.Topics), ", "))
 	}
 	if len(imp.Sole) > 0 {
-		fmt.Fprintf(w, "\n  %s\n", s.Bad(fmt.Sprintf("Only active person on record (%d)", len(imp.Sole))))
+		fmt.Fprintf(w, "\n  %s\n", s.Bad("Only active person on record"))
 		for _, t := range imp.Sole {
 			fmt.Fprintf(w, "    %s %s\n", s.Bad("•"), EscapeControls(t))
 		}
 	}
 	if len(imp.Top) > 0 {
-		fmt.Fprintf(w, "\n  %s\n", s.Warn(fmt.Sprintf(
-			"%s is the lead on record, others also on record (%d)", name, len(imp.Top))))
+		fmt.Fprintf(w, "\n  %s\n", s.Warn("Lead on record, others also on record"))
 		for _, t := range imp.Top {
 			fmt.Fprintf(w, "    %s %s\n", s.Warn("•"), EscapeControls(t))
 		}
@@ -902,11 +946,12 @@ func RenderSpans(w io.Writer, spans []resolve.Span, s Style) {
 		// Two subjects is one crossing and reads as a pair. More than two means
 		// the crossings join up and the whole group rests on one person, which
 		// is the heavier finding and is said as one.
+		// The head count is the subjects', so it sits with them and the one
+		// person who crosses them sits on a row of their own.
 		fmt.Fprintf(w, "  %s  %s\n",
 			s.Bold(strings.Join(EscapeControlsList(sp.Topics), s.Dim(" + "))),
-			s.Dim(fmt.Sprintf("only %s, across %d people holding %s",
-				EscapeControls(sp.Person), sp.Experts,
-				Plural2(sp.Size(), "the two", "them"))))
+			s.Dim(fmt.Sprintf("%d %s on record for them", sp.Experts, Plural2(sp.Experts, "person", "people"))))
+		fmt.Fprintf(w, "      %s\n", s.Dim("only "+EscapeControls(sp.Person)+" has worked across them"))
 	}
 }
 
@@ -978,9 +1023,11 @@ func RenderRegions(w io.Writer, regions []resolve.Region, s Style) {
 			tail = fmt.Sprintf(" and %d more", len(shown)-most)
 			shown = shown[:most]
 		}
-		fmt.Fprintf(w, "  %s  %s\n", s.Bold(EscapeControls(r.Lead)),
-			s.Dim(fmt.Sprintf("%d joined subjects", r.Size())))
-		fmt.Fprintf(w, "      %s%s\n", strings.Join(EscapeControlsList(shown), ", "), s.Dim(tail))
+		// The count belongs to the body of work, so it sits with the subjects
+		// and the lead's name sits on a row of its own.
+		fmt.Fprintf(w, "  %s  %s%s\n", s.Bold(fmt.Sprintf("%d joined subjects", r.Size())),
+			strings.Join(EscapeControlsList(shown), ", "), s.Dim(tail))
+		fmt.Fprintf(w, "      %s  %s\n", EscapeControls(r.Lead), s.Accent("lead on record for each"))
 	}
 }
 

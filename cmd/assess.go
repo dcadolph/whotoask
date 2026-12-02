@@ -121,7 +121,7 @@ The output directory holds the deliverable:
 
   summary.md           the executive summary: findings, questions, actions
   report.html          the knowledge-risk brief, readable without whotoask
-  findings.json        every scored topic: bus factor, level, people on record
+  findings.json        every scored topic: bus factor, level, people on record by name
   ownership.json       where the owner on paper is not the one doing the work
   systems.json         each significant directory and who its work rests on
   checks.json          a git command per system, so any row can be checked
@@ -633,7 +633,8 @@ var assessFileNotes = map[string]string{
 		"                     raises for management, and the actions it suggests.",
 	"report.html": "The knowledge-risk brief. Open it in a browser.",
 	"findings.json": "Every scored subject: bus factor, risk level, and the\n" +
-		"                     people on record for it.",
+		"                     people on record for it by name, listed when five or\n" +
+		"                     fewer are named.",
 	"ownership.json": "Areas whose declared owner is not the person doing the\n" +
 		"                     work in them.",
 	"systems.json": "Each significant directory of the code base and the\n" +

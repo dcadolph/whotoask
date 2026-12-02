@@ -381,6 +381,29 @@ Measure how the record of each subject is split among people: the subjects
 where one or two people hold most of the record, so a single departure is visible
 before it hurts. Name a person for the offboarding view instead: what the record shows only them in.
 
+Under each subject the text form prints the subject's own numbers on the
+subject's row: the largest single share of its record as a percent, and the bus
+factor, which is how few people together hold most of it. The people with work
+on record for it follow by name, one to a row, with no number beside any of
+them. The lead on record is marked on their own row, and a row says when the
+record holds no recent activity by that person or when their account is closed.
+People a source of record names for the subject, such as a CODEOWNERS line or an
+org chart, with no work on record behind the naming, are listed apart on one row
+that begins `declared by a source of record`, with no word on the work. When
+more than five people are named for a subject in all, no list is printed: the
+lead on record is named and one row gives the head count. Joined work and
+one-person connections follow the same rule. A count sits on the row of the
+subjects it counts, and a person's name sits on a row of its own.
+
+In the JSON form each subject carries `people`, everyone with work on record for
+it in name order, and `declared`, the people only a source of record names. Each
+entry holds `id` and `name`, `deactivated` for a closed account, and on `people`
+`quiet` for no recent activity. No entry holds a number. Both lists are empty
+when more than five people are named in all, and `active` and `closed` say how
+many. `lead` and `leadId` name the lead on record. `concentration`, `busFactor`,
+and `weight` describe the subject. Before version 5.0.0 the list was `experts`,
+the five largest holders with a `share` each.
+
 `--html` writes a self-contained knowledge-risk brief to PATH rather than
 printing. The file needs no network, no server, and no whotoask to open, so it can
 be forwarded to somebody who has neither. It leads with the headline counts,
@@ -519,7 +542,9 @@ without whotoask), `ramp.json` (what this history shows about moving into an
 unfamiliar area: how long the people who did it took, and how many started and
 did not carry on), `aliases.json` when identities were left split,
 `manifest.json` and `manifest.sig` (the seal), and a `README.txt` explaining
-each file.
+each file. `findings.json` lists each subject's people as `risk --json` does, by
+name with no share. `systems.json` names up to three holders per directory by
+`id` and `name`, with no number beside them.
 
 `--aliases` takes a file joining identifiers that belong to one person, applied
 before the inferred joins so a stated identity is a premise rather than a late

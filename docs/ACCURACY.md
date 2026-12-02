@@ -74,8 +74,8 @@ Run it yourself:
       --format='@@%aN' --name-only
 
 The second command is the judge. Group its output by author, count directory
-segments, and compare the top three per directory against the `experts` field
-in `findings.json`.
+segments, and check whether each subject's `lead` in `findings.json` is among
+the top three for its directory.
 
 ## Measurement one: agreement with git, on prometheus/prometheus
 

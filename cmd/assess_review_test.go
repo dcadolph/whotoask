@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,6 +108,21 @@ func TestAssessPlacesReviewCredit(t *testing.T) {
 	}
 	if err := json.Unmarshal(raw, &places); err != nil {
 		t.Fatalf("parse systems: %v", err)
+	}
+	// A holder is who they are and nothing else: no work or share beside the
+	// name.
+	var loose []struct {
+		Holders []map[string]any `json:"holders"`
+	}
+	if err := json.Unmarshal(raw, &loose); err != nil {
+		t.Fatalf("parse systems: %v", err)
+	}
+	for _, p := range loose {
+		for _, h := range p.Holders {
+			if got := slices.Sorted(maps.Keys(h)); !slices.Equal(got, []string{"id", "name"}) {
+				t.Errorf("a holder in systems.json carries the keys %v, want only id and name", got)
+			}
+		}
 	}
 	for _, p := range places {
 		if p.Dir != "scheduler" {

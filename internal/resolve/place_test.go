@@ -1,8 +1,13 @@
 package resolve
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/index"
@@ -163,13 +168,11 @@ func TestAddReviewCreditJoinsAcrossRepositories(t *testing.T) {
 	}
 }
 
-// TestPlaceLeadsSharesAndBus verifies the two numbers the risk view reads.
-// Shares must be worked out against the discounted holder total rather than
-// against Work, which counts commits before the breadth discount and would
-// make the ratio meaningless; and the bus factor must count holders beyond the
-// ones the list is cut to, or a dominant place and a crowded one look alike.
-func TestPlaceLeadsSharesAndBus(t *testing.T) {
-	t.Parallel()
+// busPlaces builds two places: held, where one focused person does nearly all
+// the work beside one wide-ranging helper, and crowd, where five people share
+// it equally and the list is cut to three.
+func busPlaces(t *testing.T) []Place {
+	t.Helper()
 	ix := index.New()
 	recs := []connector.Record{
 		{Kind: connector.KindPerson, Name: "Sole", Email: "sole@x.com",
@@ -193,9 +196,18 @@ func TestPlaceLeadsSharesAndBus(t *testing.T) {
 		totals[e] = w
 	}
 	totals["a@x.com"] = 25
+	return PlaceLeads(ix, dirWork, totals, 10, 3)
+}
 
+// TestPlaceLeadsBusCountsEveryHolder verifies the bus factor is counted against
+// the discounted holder total and over every holder before the cut. Dividing
+// by Work instead puts held's focused person at 30 of 100, under the cut, and
+// held's bus becomes two. Counting only the listed holders makes a crowded
+// place look like a dominant one.
+func TestPlaceLeadsBusCountsEveryHolder(t *testing.T) {
+	t.Parallel()
 	byDir := map[string]Place{}
-	for _, p := range PlaceLeads(ix, dirWork, totals, 10, 3) {
+	for _, p := range busPlaces(t) {
 		byDir[p.Dir] = p
 	}
 
@@ -208,10 +220,6 @@ func TestPlaceLeadsSharesAndBus(t *testing.T) {
 	}
 	if held.People != 2 {
 		t.Errorf("held people = %d, want 2", held.People)
-	}
-	if s := held.Holders[0].Share; s < 0.9 || s > 1 {
-		t.Errorf("held top share = %.3f, want most of it; Work is %.0f, so dividing by "+
-			"Work instead of the discounted total would not give this", s, held.Work)
 	}
 
 	crowd, ok := byDir["crowd"]
@@ -227,6 +235,36 @@ func TestPlaceLeadsSharesAndBus(t *testing.T) {
 	}
 	if crowd.People != 5 {
 		t.Errorf("crowd people = %d, want 5 counted before the cut", crowd.People)
+	}
+}
+
+// TestPlaceHoldersCarryNoNumber verifies a place's holders serialize as who
+// they are and nothing else, so no work or share reaches a file beside a name.
+func TestPlaceHoldersCarryNoNumber(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(busPlaces(t))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var places []struct {
+		Dir     string           `json:"dir"`
+		Holders []map[string]any `json:"holders"`
+	}
+	if err := json.Unmarshal(raw, &places); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	want := []string{"id", "name"}
+	seen := 0
+	for _, p := range places {
+		for _, h := range p.Holders {
+			seen++
+			if diff := cmp.Diff(want, slices.Sorted(maps.Keys(h))); diff != "" {
+				t.Errorf("%s holder keys mismatch (-want +got):\n%s", p.Dir, diff)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Error("no holder was found, so nothing was checked")
 	}
 }
 

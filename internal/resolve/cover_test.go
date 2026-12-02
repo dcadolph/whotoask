@@ -44,7 +44,7 @@ func TestAlsoOnRecord(t *testing.T) {
 	}{{ // Test 0: A critical subject lists the others by name, holder left out.
 		In: []TopicRisk{{
 			Topic: "ledger", Level: "critical", Lead: "Ada", LeadID: "ada@x.com",
-			Experts: []RiskExpert{{ID: "ada@x.com", Name: "Ada", Share: 0.9}},
+			Experts: []RiskExpert{{ID: "ada@x.com", Name: "Ada"}},
 		}},
 		WantResult: []SubjectCover{{
 			Subject: "ledger", RestsOn: "Ada", RestsOnID: "ada@x.com",

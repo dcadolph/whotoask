@@ -34,9 +34,15 @@ func TestRenderEscapesIndexedText(t *testing.T) {
 	b.Reset()
 	render.RenderRisk(&b, []resolve.TopicRisk{{
 		Topic: "billing", Level: "critical", BusFactor: 1, Concentration: 1,
-		Experts: []resolve.RiskExpert{{Name: hostile, Share: 1}},
+		Lead: hostile, LeadID: "x",
+		People:   []resolve.RiskPerson{{ID: "x", Name: hostile}},
+		Declared: []resolve.RiskPerson{{ID: "y", Name: hostile}},
 	}}, 0, style{})
-	if got := b.String(); strings.ContainsRune(got, '\x1b') {
+	got = b.String()
+	if strings.ContainsRune(got, '\x1b') {
 		t.Errorf("renderRisk let a raw escape through: %q", got)
+	}
+	if strings.Count(got, `Jo\x1b]0;owned`) < 2 {
+		t.Errorf("renderRisk did not print the hostile name on both rows: %q", got)
 	}
 }

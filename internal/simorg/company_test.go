@@ -1,6 +1,7 @@
 package simorg
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -169,5 +170,50 @@ func TestBigCompanyFullyPopulated(t *testing.T) {
 		if c.manages(i) && reports[string(p.canonical())] == 0 {
 			t.Errorf("%s (%s) has reports in the roster and none in the index", p.name, p.title)
 		}
+	}
+}
+
+// TestBigCompanyRiskNamesTheLead verifies, over every finding in the big
+// company, that a subject with five or fewer people named lists exactly the
+// people the arithmetic reads, in name order and with its lead among them, and
+// that a wider subject lists nobody.
+func TestBigCompanyRiskNamesTheLead(t *testing.T) {
+	t.Parallel()
+	listed, wide := 0, 0
+	for _, f := range resolve.Risk(bigIndex(t), 0) {
+		if f.Active+f.Closed > 5 {
+			wide++
+			if len(f.People) > 0 || len(f.Declared) > 0 {
+				t.Errorf("%s: %d named, but %d people and %d declared are listed",
+					f.Topic, f.Active+f.Closed, len(f.People), len(f.Declared))
+			}
+			continue
+		}
+		listed++
+		var shown, arithmetic []string
+		for _, p := range slices.Concat(f.People, f.Declared) {
+			shown = append(shown, p.ID)
+		}
+		for _, e := range f.Experts {
+			arithmetic = append(arithmetic, e.ID)
+		}
+		slices.Sort(shown)
+		slices.Sort(arithmetic)
+		if !slices.Equal(shown, arithmetic) {
+			t.Errorf("%s: listed %v, want the people the arithmetic reads %v", f.Topic, shown, arithmetic)
+		}
+		if !slices.IsSortedFunc(f.People, func(a, b resolve.RiskPerson) int {
+			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+		}) {
+			t.Errorf("%s: people are not in name order: %+v", f.Topic, f.People)
+		}
+		if f.LeadID != "" && !slices.ContainsFunc(f.People, func(p resolve.RiskPerson) bool {
+			return p.ID == f.LeadID
+		}) {
+			t.Errorf("%s: the lead %s is not among the people listed", f.Topic, f.LeadID)
+		}
+	}
+	if listed == 0 || wide == 0 {
+		t.Errorf("saw %d listed and %d wide findings, want some of each", listed, wide)
 	}
 }

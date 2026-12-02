@@ -1606,9 +1606,7 @@ function subjects(n) {
 // regionCard draws one joined body of work and who it rests on. The subjects
 // are listed in full rather than counted, because the point of the finding is
 // how much one person would take with them.
-// placeCard draws one directory and the people its work rests on. Share is
-// each holder's part of the directory's credited work, so a single holder at
-// a high share is the finding: one person, nobody behind them.
+// placeCard draws one directory and the people its work rests on.
 function placeCard(p) {
   const holders = p.holders || [];
   const sole = (p.bus || 0) <= 1;
@@ -1618,15 +1616,12 @@ function placeCard(p) {
   head.appendChild(el("span", "exp-bus",
     sole ? "one person on record" : p.bus + " of " + p.people + " cover it"));
   head.appendChild(copyButton(() =>
-    p.dir + " on record: " + holders.map((h) =>
-      h.name + " " + Math.round(100 * (h.share || 0)) + "% of the record").join(", ")));
+    p.dir + " on record: " + holders.map((h) => h.name).join(", ")));
   card.appendChild(head);
   const line = el("p", "exp-also");
   holders.forEach((h, i) => {
     if (i) line.appendChild(document.createTextNode(", "));
     line.appendChild(personLink(h.name, h.id));
-    const share = Math.round(100 * (h.share || 0));
-    if (share) line.appendChild(document.createTextNode(" " + share + "%"));
   });
   card.appendChild(line);
   return card;
@@ -1716,42 +1711,43 @@ function spanCard(sp) {
   return card;
 }
 
-// riskCard draws how one subject's record is split among the people on it.
+// riskCard draws one subject and the people on record for it, by name. The
+// subject's own numbers sit in the head. No number stands beside a name.
 function riskCard(r) {
+  const people = r.people || [];
+  const declared = r.declared || [];
+  const named = (r.active || 0) + (r.closed || 0);
   const card = el("div", "exp-card exp-" + (r.level || "ok"));
   const head = el("div", "exp-card-head");
   head.appendChild(el("span", "exp-topic", r.topic));
   head.appendChild(el("span", "exp-level", r.level || "ok"));
   head.appendChild(el("span", "exp-bus", "bus factor " + r.busFactor));
-  head.appendChild(copyButton(() => {
-    const who = (r.experts || []).map((e) => e.name + " " + Math.round(e.share * 100) + "%");
-    return r.topic + ": bus factor " + r.busFactor
-      + (who.length ? ", share of the record: " + who.join(", ") : "");
-  }));
+  head.appendChild(copyButton(() => r.topic + ": bus factor " + r.busFactor));
   card.appendChild(head);
   if (r.includes && r.includes.length) {
     card.appendChild(el("p", "exp-also", "also called " + r.includes.join(", ")));
   }
   addRelated(card, r.topic);
-  for (const e of r.experts || []) {
+  const rows = people.slice();
+  if (r.lead && !rows.some((e) => e.id === r.leadId)) {
+    rows.unshift({ id: r.leadId, name: r.lead });
+  }
+  for (const e of rows) {
     const row = el("div", "exp-expert");
-    const share = el("span", "exp-share", Math.round(e.share * 100) + "%");
-    share.title = Math.round(e.share * 100) + "% of the record for " + r.topic;
-    row.appendChild(share);
-    const bar = el("span", "exp-bar");
-    const fill = el("span", "exp-bar-fill");
-    fill.style.width = Math.round(e.share * 100) + "%";
-    bar.appendChild(fill);
-    row.appendChild(bar);
     const name = el("button", "exp-name exp-name-btn", e.name);
     name.type = "button";
     name.title = "See what leaves with " + e.name;
     name.addEventListener("click", () => checkDeparture(e.id || e.name));
     row.appendChild(name);
-    // A share a source of record assigned is not work, and ownership says so;
-    // the row says the same rather than reading as expertise.
-    if (e.declared) row.appendChild(el("span", "sub", "declared, no work on record"));
+    if (r.leadId && e.id === r.leadId) row.appendChild(el("span", "sub", "lead on record"));
     card.appendChild(row);
+  }
+  if (!people.length && !declared.length && named > 0) {
+    card.appendChild(el("p", "exp-also", named + " people on record"));
+  }
+  if (declared.length) {
+    card.appendChild(el("p", "exp-also",
+      "declared by a source of record: " + declared.map((e) => e.name).join(", ")));
   }
   return card;
 }

@@ -1033,7 +1033,7 @@ func TestBriefEndpointServesAForwardableFile(t *testing.T) {
 	t.Parallel()
 	risks := []resolve.TopicRisk{{
 		Topic: "billing", Level: "critical", Concentration: 1, BusFactor: 1,
-		Experts: []resolve.RiskExpert{{ID: "ada@x.io", Name: "Ada", Share: 1}},
+		Experts: []resolve.RiskExpert{{ID: "ada@x.io", Name: "Ada"}},
 	}}
 	h, err := Handler(Config{
 		Ask: func(_ context.Context, _, _, _ string, _ int) (resolve.Answer, error) {
@@ -1920,5 +1920,115 @@ func TestRelatedClampsTheLimit(t *testing.T) {
 	}
 	if got != 8 {
 		t.Errorf("resolver limit = %d, want the default 8", got)
+	}
+}
+
+// jsonKeysAnywhere returns every object key anywhere in a JSON document.
+func jsonKeysAnywhere(t *testing.T, raw []byte) map[string]bool {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatalf("unmarshal %s: %v", raw, err)
+	}
+	out := make(map[string]bool)
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, e := range x {
+				out[k] = true
+				walk(e)
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return out
+}
+
+// TestExposureAPICarriesNoShare verifies the exposure page's data names people
+// with no share beside them: a subject carries people and declared lists and no
+// experts, and a place holder is an id and a name.
+func TestExposureAPICarriesNoShare(t *testing.T) {
+	t.Parallel()
+	h, err := Handler(Config{
+		Ask: func(_ context.Context, _, _, _ string, _ int) (resolve.Answer, error) {
+			return resolve.Answer{}, nil
+		},
+		Exposure: func() Exposure {
+			return Exposure{
+				Risk: []resolve.TopicRisk{{
+					Topic: "billing", Level: "elevated", Concentration: 0.7, BusFactor: 2,
+					Lead: "Ada", LeadID: "ada@x.io", Active: 2,
+					People:   []resolve.RiskPerson{{ID: "ada@x.io", Name: "Ada"}},
+					Declared: []resolve.RiskPerson{{ID: "bo@x.io", Name: "Bo"}},
+					Experts:  []resolve.RiskExpert{{ID: "ada@x.io", Name: "Ada"}, {ID: "bo@x.io", Name: "Bo"}},
+				}},
+				Places: []resolve.Place{{
+					Dir: "internal/billing", Work: 90, People: 3, Bus: 1,
+					Holders: []resolve.PlaceHolder{{ID: "ada@x.io", Name: "Ada"}},
+				}},
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/exposure", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("exposure = %d, want 200", rec.Code)
+	}
+	raw := rec.Body.Bytes()
+	keys := jsonKeysAnywhere(t, raw)
+	if !keys["people"] || !keys["declared"] {
+		t.Errorf("exposure lacks the people or declared list: %s", raw)
+	}
+	for _, k := range []string{"share", "experts"} {
+		if keys[k] {
+			t.Errorf("exposure carries the key %q: %s", k, raw)
+		}
+	}
+	var got struct {
+		Places []struct {
+			Holders []map[string]any `json:"holders"`
+		} `json:"places"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got.Places) != 1 || len(got.Places[0].Holders) != 1 {
+		t.Fatalf("places = %+v, want one place with one holder", got.Places)
+	}
+	if diff := cmp.Diff([]string{"id", "name"}, slices.Sorted(maps.Keys(got.Places[0].Holders[0]))); diff != "" {
+		t.Errorf("holder keys mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestExposureScriptReadsNoShare verifies the page script reads no share and
+// no share-ordered list, and writes no percent of the record beside a name.
+func TestExposureScriptReadsNoShare(t *testing.T) {
+	t.Parallel()
+	js := readStatic(t, "app.js")
+	tests := []struct {
+		Pattern string
+	}{{ // Test 0: A share read off a person or a holder.
+		Pattern: `\.share\b`,
+	}, { // Test 1: The share-ordered list.
+		Pattern: `\.experts\b`,
+	}, { // Test 2: A percent of the record written beside a name.
+		Pattern: `% of the record`,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if loc := regexp.MustCompile(test.Pattern).FindStringIndex(js); loc != nil {
+				line := strings.Count(js[:loc[0]], "\n") + 1
+				t.Errorf("app.js line %d matches %s", line, test.Pattern)
+			}
+		})
 	}
 }
