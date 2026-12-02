@@ -78,7 +78,8 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     }
 
     // built is the sections whose pages exist. A row appears in the unit that builds its page.
-    static let built: Set<SidebarItem> = [.search, .home, .subjects, .areas, .channels, .teams, .people, .myRecord]
+    static let built: Set<SidebarItem> = [.search, .home, .subjects, .areas, .channels, .teams, .people, .pages,
+                                          .myRecord]
 
     // groups is the sidebar's layout: the items with no group title, then each group, holding
     // only the sections that are built and leaving out a group with none.
@@ -193,6 +194,12 @@ struct MainWindowView: View {
     @State private var peopleStarted = false
     // sheet is the page or group sheet the window shows, nil when none shows.
     @State private var sheet: SavedSheet?
+    // pageRow is the Pages row the page shows.
+    @State private var pageRow = 0
+    // wantedPage is a page id asked for that the list does not hold, nil when none is.
+    @State private var wantedPage: String?
+    // deleting is the page Delete Page asks about, nil when it asks about none.
+    @State private var deleting: PageRef?
     // openSettings opens the settings window.
     @Environment(\.openSettings) private var openSettings
 
@@ -293,6 +300,16 @@ struct MainWindowView: View {
         .onChange(of: selected) { _, row in Task { await show(row) } }
         .onChange(of: subjectRow) { _, row in Task { await showSubject(row) } }
         .onChange(of: teamRow) { _, row in Task { await showTeam(row) } }
+        .onChange(of: pages.map(\.id)) { old, new in keepPage(old: old, new: new) }
+        .onChange(of: pageRow) { wantedPage = nil }
+        .confirmationDialog(PagesList.deleteTitle(deleting?.name ?? ""), isPresented: Binding(
+            get: { deleting != nil },
+            set: { if !$0 { deleting = nil } }
+        ), presenting: deleting) { page in
+            Button("Delete Page", role: .destructive) { Task { await delete(page) } }
+        } message: { _ in
+            Text(PagesList.deleteMessage)
+        }
         .onChange(of: request.pending) { _, ask in if ask != nil { take() } }
         .onChange(of: open) { _, item in UserDefaults.standard.set(item.rawValue, forKey: SidebarItem.storeKey) }
         .onAppear { DockPresence.windowOpened() }
@@ -315,6 +332,12 @@ struct MainWindowView: View {
                      selected: $channelRow, filterField: filterField, loading: !record.read, retry: recordRetry,
                      placeholder: "Filter channels", filterHelp: "Show channels whose name or topic matches (⌥⌘F)",
                      rowHelp: record.channels.map(\.topic))
+        case .pages:
+            ListPane(title: "Pages", rows: pages.map(\.name), keys: pages.map { [$0.name] },
+                     selected: $pageRow, filterField: filterField, loading: !saved.read,
+                     retry: saved.error == nil ? nil : { Task { await saved.load() } },
+                     placeholder: "Filter pages", filterHelp: "Show pages whose name has these letters (⌥⌘F)",
+                     rowMenu: { i in AnyView(pageMenu(i)) })
         case .teams:
             ListPane(title: "Teams", rows: record.teams.map(\.name), keys: record.teams.map { [$0.name] },
                      selected: $teamRow, filterField: filterField, loading: !record.read, retry: recordRetry,
@@ -342,6 +365,8 @@ struct MainWindowView: View {
         switch open {
         case .subjects, .channels, .teams:
             recordPage
+        case .pages:
+            pagesPage
         default:
             peoplePage
         }
@@ -399,6 +424,96 @@ struct MainWindowView: View {
         Dictionary(settings.people.map { person in
             (person.id, [person.title, person.team].filter { !$0.isEmpty }.joined(separator: ", "))
         }, uniquingKeysWith: { first, _ in first })
+    }
+
+    // pages is every page by name ignoring case, as the list pane lists them.
+    private var pages: [PageRef] {
+        PagesList.sorted(saved.saved?.pages ?? [])
+    }
+
+    // shownPage is the id of the page on the selected row, nil with no pages.
+    private var shownPage: String? {
+        pages.indices.contains(pageRow) ? pages[pageRow].id : nil
+    }
+
+    // pagesPage is the selected page, or the state that stands in its place.
+    @ViewBuilder private var pagesPage: some View {
+        let page = saved.page?.id == shownPage ? saved.page : nil
+        Group {
+            switch PagesState.pick(read: saved.read, error: saved.error, pages: pages.count,
+                                   missing: wantedPage != nil, pageError: saved.pageError, shown: page != nil) {
+            case .failed(let error):
+                FailedRead(error: error) { Task { await saved.load() } }
+            case .missing:
+                MissingPage()
+            case .none:
+                EmptySection(symbol: SidebarItem.pages.symbol, sentence: PagesList.noPages,
+                             link: AddToPageItem.newPage, plain: true) { sheet = .newPage(adding: nil) }
+            case .pageFailed(let error):
+                FailedRead(error: error) { Task { await showPage() } }
+            case .page:
+                if let page {
+                    PageDetail(page: page, actions: nil, openSubject: openSubject, openChannel: openChannel,
+                               ask: ask) { kind, key in
+                        Task { await saved.removeFromPage(page.id, kind: kind, key: key) }
+                    }
+                }
+            case .loading:
+                LoadingPage()
+            }
+        }
+        .task(id: shownPage) { await showPage() }
+    }
+
+    // pageMenu is the context menu of the Pages row at i.
+    @ViewBuilder private func pageMenu(_ i: Int) -> some View {
+        if pages.indices.contains(i) {
+            let ref = pages[i]
+            Button("Edit Page…") { sheet = editSheet(ref.id) }
+            Button("Delete Page…") { deleting = ref }
+        }
+    }
+
+    // editSheet is the Edit Page sheet for the page with id, holding its name and note.
+    private func editSheet(_ id: String) -> SavedSheet? {
+        let page = saved.page?.id == id ? saved.page : saved.contents[id]
+        guard let page else { return nil }
+        return .editPage(id: page.id, name: page.name, note: page.note)
+    }
+
+    // showPage reads the page on the selected row.
+    private func showPage() async {
+        guard let id = shownPage else { return }
+        await saved.showPage(id)
+    }
+
+    // keepPage keeps the selection on the same page when the list changes: a page just made on
+    // Pages is selected, a page asked for that has arrived is selected, and a page renamed keeps
+    // its selection as it moves.
+    private func keepPage(old: [String], new: [String]) {
+        if let wanted = wantedPage, let row = new.firstIndex(of: wanted) {
+            wantedPage = nil
+            pageRow = row
+            return
+        }
+        let added = Set(new).subtracting(old)
+        if open == .pages, added.count == 1, let made = added.first, let row = new.firstIndex(of: made) {
+            pageRow = row
+            return
+        }
+        if old.indices.contains(pageRow), let row = new.firstIndex(of: old[pageRow]) {
+            pageRow = row
+        }
+    }
+
+    // delete deletes page once confirmed, drops it from Back and Forward, and selects the row now
+    // at the same place, or the one before.
+    private func delete(_ page: PageRef) async {
+        let (row, count) = (pageRow, pages.count)
+        guard await saved.deletePage(page.id) else { return }
+        history.removeAll { $0.section == .pages && $0.item == page.id }
+        ahead.removeAll { $0.section == .pages && $0.item == page.id }
+        pageRow = PagesList.after(deleting: row, of: count) ?? 0
     }
 
     // readRecord reads the Subjects, Channels, and Teams lists, then the subject and team their
@@ -489,6 +604,11 @@ struct MainWindowView: View {
         bar.mark = MarkItem(marked: subject?.marked != nil, enabled: subject != nil) {
             Task { await record.toggleMark() }
         }
+        let page = open == .pages && wantedPage == nil && saved.page?.id == shownPage ? saved.page : nil
+        bar.pageItems = PageItems(shown: page != nil,
+                                  new: { sheet = .newPage(adding: nil) },
+                                  edit: { if let page { sheet = editSheet(page.id) } },
+                                  delete: { deleting = pages.first { $0.id == page?.id } })
         return bar.kept(for: open)
     }
 
@@ -519,6 +639,7 @@ struct MainWindowView: View {
             Place(section: open,
                   item: record.channels.indices.contains(channelRow) ? record.channels[channelRow].id : nil)
         case .teams: Place(section: open, item: record.teams.indices.contains(teamRow) ? record.teams[teamRow].id : nil)
+        case .pages: Place(section: open, item: wantedPage ?? shownPage)
         default: Place(section: open, item: nil)
         }
     }
@@ -541,6 +662,7 @@ struct MainWindowView: View {
     // apply shows place's section and the row its item names.
     private func apply(_ place: Place) {
         open = place.section
+        wantedPage = nil
         guard let id = place.item else { return }
         switch place.section {
         case .people:
@@ -548,6 +670,12 @@ struct MainWindowView: View {
             if let row = people.firstIndex(where: { $0.id == id }) { selected = row }
         case .subjects: if let row = record.subjects.firstIndex(where: { $0.id == id }) { subjectRow = row }
         case .channels: if let row = record.channels.firstIndex(where: { $0.id == id }) { channelRow = row }
+        case .pages:
+            if let row = pages.firstIndex(where: { $0.id == id }) {
+                pageRow = row
+            } else {
+                wantedPage = id
+            }
         case .teams:
             if let row = record.teams.firstIndex(where: { $0.id == id }) {
                 teamRow = row
@@ -750,6 +878,8 @@ struct ListPane: View {
     var rowHelp: [String] = []
     // groups labels the row each group starts at.
     var groups: [Int: String] = [:]
+    // rowMenu is each row's context menu, nil when the rows have none.
+    var rowMenu: ((Int) -> AnyView)? = nil
     // filter is the text in the filter field.
     @State private var filter = ""
     // focused says the keys are in the list.
@@ -779,7 +909,11 @@ struct ListPane: View {
                                 .padding(.horizontal, 24)
                                 .accessibilityAddTraits(.isHeader)
                         }
-                        row(i).id(i)
+                        if let rowMenu {
+                            row(i).contextMenu { rowMenu(i) }.id(i)
+                        } else {
+                            row(i).id(i)
+                        }
                     }
                 }
                 .padding(.bottom, 8)
@@ -993,6 +1127,8 @@ enum ToolbarSlot: CaseIterable {
     case addToPage
     // mark is Mark Out of Date.
     case mark
+    // pageItems is New Page, Edit Page, and Delete Page.
+    case pageItems
 }
 
 // WindowToolbar is the toolbar: Back and Forward on the leading side, the page's items on the
@@ -1013,6 +1149,8 @@ struct WindowToolbar: ToolbarContent {
     var addToPage: AddToPageItem? = nil
     // mark is Mark Out of Date on the Subjects page, absent on every other page.
     var mark: MarkItem? = nil
+    // pageItems is New Page, Edit Page, and Delete Page on Pages, absent on every other page.
+    var pageItems: PageItems? = nil
 
     // slots lists the trailing items section holds, in the order they show.
     static func slots(_ section: SidebarItem) -> [ToolbarSlot] {
@@ -1020,6 +1158,7 @@ struct WindowToolbar: ToolbarContent {
         case .search: [.copyText, .saveAsk, .addToPage]
         case .subjects: [.pin, .addToPage, .mark]
         case .channels: [.pin, .addToPage]
+        case .pages: [.pageItems]
         default: []
         }
     }
@@ -1033,6 +1172,7 @@ struct WindowToolbar: ToolbarContent {
             case .pin: pin != nil
             case .addToPage: addToPage != nil
             case .mark: mark != nil
+            case .pageItems: pageItems != nil
             }
         }
     }
@@ -1046,6 +1186,7 @@ struct WindowToolbar: ToolbarContent {
         if !keep.contains(.pin) { bar.pin = nil }
         if !keep.contains(.addToPage) { bar.addToPage = nil }
         if !keep.contains(.mark) { bar.mark = nil }
+        if !keep.contains(.pageItems) { bar.pageItems = nil }
         return bar
     }
 
@@ -1104,6 +1245,17 @@ struct WindowToolbar: ToolbarContent {
                         .accessibilityLabel(MarkItem.name)
                         .accessibilityValue(mark.marked ? "Marked" : "")
                 }
+                if let pageItems {
+                    Button(PageItems.newName, systemImage: "plus") { pageItems.new() }
+                        .keyboardShortcut(PageItems.newKey, modifiers: .command)
+                        .help(PageItems.newHelp)
+                    Button(PageItems.editName, systemImage: "pencil") { pageItems.edit() }
+                        .disabled(!pageItems.shown)
+                        .help(PageItems.editHelp)
+                    Button(PageItems.deleteName, systemImage: "trash") { pageItems.delete() }
+                        .disabled(!pageItems.shown)
+                        .help(PageItems.deleteHelp)
+                }
             }
         }
     }
@@ -1138,6 +1290,33 @@ struct MarkItem {
             ? "You marked this subject out of date. Click to undo. Kept on this Mac"
             : "Say this subject's record is out of date. Kept on this Mac"
     }
+}
+
+// PageItems is New Page, Edit Page, and Delete Page on Pages. Edit and Delete act on the page
+// shown and are disabled while none shows.
+struct PageItems {
+    // newName is New Page's name.
+    static let newName = "New Page"
+    // newKey is New Page's shortcut with Command.
+    static let newKey: KeyEquivalent = "n"
+    // newHelp is New Page's tooltip.
+    static let newHelp = "Start a new page (⌘N)"
+    // editName is Edit Page's name.
+    static let editName = "Edit Page"
+    // editHelp is Edit Page's tooltip.
+    static let editHelp = "Rename this page or change its note"
+    // deleteName is Delete Page's name.
+    static let deleteName = "Delete Page"
+    // deleteHelp is Delete Page's tooltip.
+    static let deleteHelp = "Delete this page. Asks first"
+    // shown says a page shows for Edit and Delete to act on.
+    let shown: Bool
+    // new opens the sheet for a new page.
+    let new: () -> Void
+    // edit opens the sheet for the page shown.
+    let edit: () -> Void
+    // delete asks before it deletes the page shown.
+    let delete: () -> Void
 }
 
 // SavedTarget is what Pin, Save Ask, and Add to Page act on: a subject by name, a channel by id,
@@ -1282,11 +1461,9 @@ struct AddToPageItem {
     // entries are the menu's items: each page by name ignoring case with its check, a divider,
     // then New Page…, which stands alone when there are no pages.
     var entries: [AddToPageEntry] {
-        let sorted = pages.sorted {
-            let order = $0.name.localizedCaseInsensitiveCompare($1.name)
-            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        let rows = PagesList.sorted(pages).map {
+            AddToPageEntry.page(id: $0.id, name: $0.name, checked: holding.contains($0.id))
         }
-        let rows = sorted.map { AddToPageEntry.page(id: $0.id, name: $0.name, checked: holding.contains($0.id)) }
         return rows + (rows.isEmpty ? [] : [.divider]) + [.newPage]
     }
 

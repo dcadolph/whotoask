@@ -11,6 +11,8 @@ struct EmptySection: View {
     let sentence: String
     // link names where to go.
     let link: String
+    // plain draws the link as a plain button, as the Pages section's New Page… is.
+    var plain = false
     // action opens where the link goes.
     let action: () -> Void
 
@@ -27,13 +29,19 @@ struct EmptySection: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .measured()
                 .padding(.top, 12)
-            Button(link, action: action)
-                .buttonStyle(.plain)
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.link.swiftUI)
-                .underline()
-                .pointerStyle(.link)
-                .padding(.top, 4)
+            if plain {
+                Button(link, action: action)
+                    .buttonStyle(PlainFaceButton())
+                    .padding(.top, 12)
+            } else {
+                Button(link, action: action)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.link.swiftUI)
+                    .underline()
+                    .pointerStyle(.link)
+                    .padding(.top, 4)
+            }
         }
         .padding(.horizontal, 24)
         .padding(.top, 40)
