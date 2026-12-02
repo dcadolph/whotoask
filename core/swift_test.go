@@ -163,6 +163,7 @@ func TestSwiftFixtures(t *testing.T) {
 		{"area_choices", func() (string, error) { return h.AreaChoices() }},
 		{"saved", func() (string, error) { return savedFixture(t, h, &pageID) }},
 		{"page", func() (string, error) { return h.Page(pageID) }},
+		{"history", func() (string, error) { return historyFixture(h, now) }},
 		{"search", func() (string, error) { return h.Search("angela", 3) }},
 		{"person", func() (string, error) { return h.Person("angela@example.com") }},
 		{"people", func() (string, error) { return h.People(3) }},
@@ -250,6 +251,16 @@ func savedFixture(t *testing.T, h *Handle, id *string) (string, error) {
 		return "", err
 	}
 	return h.Saved()
+}
+
+// historyFixture keeps two questions on h a minute apart and returns what History returns.
+func historyFixture(h *Handle, now time.Time) (string, error) {
+	for i, q := range []string{"who runs terraform", "who knows billing retries"} {
+		if _, err := h.RecordAsk(q, now.Add(time.Duration(i)*time.Minute).Unix()); err != nil {
+			return "", err
+		}
+	}
+	return h.History()
 }
 
 // newTeamsDataDir saves an index of one person and one CODEOWNERS team that own the same

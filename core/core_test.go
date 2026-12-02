@@ -1659,6 +1659,7 @@ func TestEveryExportedCallRescues(t *testing.T) {
 		"Channels", "Channel", "Teams", "Team", "Coverage", "AreaChoices", "MyRecord", "ClaimSelf",
 		"ForgetPerson", "Recall", "Status", "ChangesSince", "Index",
 		"Refresh", "ForgetScopes", "ImportSample", "Wipe",
+		"History", "RecordAsk", "RemoveFromHistory", "ClearHistory",
 		"Saved", "Pin", "Unpin", "MovePin", "RenameGroup", "SaveAsk", "UnsaveAsk",
 		"Page", "CreatePage", "EditPage", "DeletePage", "AddToPage", "RemoveFromPage"}
 	if diff := cmp.Diff(want, got); diff != "" {

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -547,9 +548,9 @@ func personsIn(ix *index.Index, raw string) []string {
 	return slices.Compact(out)
 }
 
-// TestSavedHoldsNoPerson verifies the Saved and Page answers hold no person's id, name, or email
-// after pinning, saving, and building a page on the demo company. An ask saved past the person
-// check is found by the same scan, so the scan can fail.
+// TestSavedHoldsNoPerson verifies the Saved, Page, and History answers hold no person's id,
+// name, or email after pinning, saving, building a page, and asking on the demo company. A
+// question kept past the person check is found by the same scan, so the scan can fail.
 func TestSavedHoldsNoPerson(t *testing.T) {
 	t.Parallel()
 	h, _ := openDemo(t)
@@ -567,6 +568,9 @@ func TestSavedHoldsNoPerson(t *testing.T) {
 		func() (string, error) { return h.AddToPage(id, "subject", folded.Topic) },
 		func() (string, error) { return h.AddToPage(id, "channel", "infra") },
 		func() (string, error) { return h.AddToPage(id, "ask", "who knows billing retries") },
+		func() (string, error) { return h.RecordAsk("who runs terraform", 1000) },
+		func() (string, error) { return h.RecordAsk("is angela around today", 1001) },
+		func() (string, error) { return h.RecordAsk("Angela Malone", 1002) },
 	} {
 		if _, err := call(); err != nil {
 			t.Fatalf("build: %v", err)
@@ -582,26 +586,31 @@ func TestSavedHoldsNoPerson(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Page: %v", err)
 		}
-		return []string{saved, page}
+		kept, err := h.History()
+		if err != nil {
+			t.Fatalf("History: %v", err)
+		}
+		return []string{saved, page, kept}
 	}
 	for _, raw := range answers() {
 		if got := personsIn(ix, raw); len(got) != 0 {
 			t.Errorf("answer names %v: %s", got, raw)
 		}
 	}
-	if _, err := h.store.UpdateSaved(func(r *engine.SavedRecord) error {
-		return r.AddAsk("ask Angela Malone about billing")
+	if _, err := h.store.UpdateHistory(func(r *engine.HistoryRecord) error {
+		r.Add("ask Angela Malone about billing", time.Unix(1003, 0))
+		return nil
 	}); err != nil {
 		t.Fatalf("plant: %v", err)
 	}
-	if got := personsIn(ix, answers()[0]); !slices.Contains(got, "Angela Malone") {
+	if got := personsIn(ix, answers()[2]); !slices.Contains(got, "Angela Malone") {
 		t.Errorf("the scan missed a planted name: %v", got)
 	}
 }
 
-// TestSavedLeavesAnswersAlone verifies no ranking reads the saved record: Ask, Search,
-// Subjects, Subject, and Person answer byte for byte the same before and after pins, saved
-// asks, and a page.
+// TestSavedLeavesAnswersAlone verifies no ranking reads the saved or history record: Ask,
+// Search, Subjects, Subject, and Person answer byte for byte the same before and after pins,
+// saved asks, a page, and kept questions.
 func TestSavedLeavesAnswersAlone(t *testing.T) {
 	t.Parallel()
 	h, _ := openDemo(t)
@@ -636,6 +645,8 @@ func TestSavedLeavesAnswersAlone(t *testing.T) {
 		func() (string, error) { return h.SaveAsk("who runs terraform") },
 		func() (string, error) { return h.AddToPage(id, "subject", "infra") },
 		func() (string, error) { return h.AddToPage(id, "ask", "who runs terraform") },
+		func() (string, error) { return h.RecordAsk("who runs terraform", 1000) },
+		func() (string, error) { return h.RecordAsk("terraform", 1001) },
 	} {
 		if _, err := call(); err != nil {
 			t.Fatalf("save: %v", err)
@@ -646,8 +657,8 @@ func TestSavedLeavesAnswersAlone(t *testing.T) {
 	}
 }
 
-// TestKeyedDataDirHoldsNoPlainSaved verifies a planted page name, note, group, and question
-// appear in no file of a keyed data directory. The same run with no key finds them, so the scan
+// TestKeyedDataDirHoldsNoPlainSaved verifies a planted page name, note, group, saved question,
+// and kept question appear in no file of a keyed data directory. The same run with no key finds them, so the scan
 // can fail.
 func TestKeyedDataDirHoldsNoPlainSaved(t *testing.T) {
 	t.Parallel()
@@ -680,16 +691,19 @@ func TestKeyedDataDirHoldsNoPlainSaved(t *testing.T) {
 				func() (string, error) { return h.Pin("subject", "infra", "plantedgroup") },
 				func() (string, error) { return h.SaveAsk("who runs plantedquestion") },
 				func() (string, error) { return h.AddToPage(id, "ask", "who owns plantedpageask") },
+				func() (string, error) { return h.RecordAsk("who runs plantedhistory", 1000) },
 			} {
 				if _, err := call(); err != nil {
 					t.Fatalf("save: %v", err)
 				}
 			}
-			if _, err := os.Stat(engine.Dir(dir).Saved()); err != nil {
-				t.Fatalf("the run left no saved record to scan: %v", err)
+			for _, path := range []string{engine.Dir(dir).Saved(), engine.Dir(dir).History()} {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("the run left no %s to scan: %v", filepath.Base(path), err)
+				}
 			}
-			scanFor(t, dir, test.WantPlain,
-				"plantedpage", "plantednote", "plantedgroup", "plantedquestion", "plantedpageask")
+			scanFor(t, dir, test.WantPlain, "plantedpage", "plantednote", "plantedgroup",
+				"plantedquestion", "plantedpageask", "plantedhistory")
 		})
 	}
 }
