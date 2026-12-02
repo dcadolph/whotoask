@@ -9,7 +9,7 @@ repository with the commands given.
 
 WhoToAsk reads the record your team's tools keep. For a question, it lists the
 people and channels whose record matches, best match first. For a subject, it
-shows how that record is split among people. Both describe the record, not the
+shows how many people are on record and who they are, by name. Both describe the record, not the
 person. A weak or missing match is not evidence about anyone, because work done
 in meetings, in pairing, or in tools WhoToAsk does not read leaves no record.
 Its findings must not be used for performance reviews, layoffs, or any other

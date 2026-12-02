@@ -43,7 +43,7 @@ func (o *options) render(w io.Writer, v any, human func(io.Writer, style)) error
 // the same promise the README makes, word for word.
 const notForLine = "WhoToAsk reads the record your team's tools keep. " +
 	"For a question, it lists the people and channels whose record matches, best match first. " +
-	"For a subject, it shows how that record is split among people. " +
+	"For a subject, it shows how many people are on record and who they are, by name. " +
 	"Both describe the record, not the person. " +
 	"A weak or missing match is not evidence about anyone, because work done in meetings, " +
 	"in pairing, or in tools WhoToAsk does not read leaves no record. " +
