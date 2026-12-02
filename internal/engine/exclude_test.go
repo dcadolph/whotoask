@@ -114,7 +114,7 @@ func TestExclusionsFile(t *testing.T) {
 					t.Fatalf("SaveSample: %v", err)
 				}
 			}
-			err := st.Exclude([]string{"jane@x.com", "slack:u1"})
+			err := st.Exclude([]string{"jane@x.com", "slack:u1qz7"})
 			if !errors.Is(err, test.Want) {
 				t.Fatalf("Exclude error = %v, want %v", err, test.Want)
 			}
@@ -135,7 +135,7 @@ func TestExclusionsFile(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read: %v", err)
 			}
-			for _, clear := range []string{"jane", "x.com", "slack", "u1"} {
+			for _, clear := range []string{"jane", "x.com", "slack", "u1qz7"} {
 				if bytes.Contains(bytes.ToLower(raw), []byte(clear)) {
 					t.Errorf("the list holds %q in the clear", clear)
 				}
