@@ -12,19 +12,20 @@ import (
 //
 // What it found, and what to expect when it is run again:
 //
-//   - Git alone answers 0.914, from 43 people. The ranking works on evidence of
+//   - Git alone answers 0.703, from 152 people. The ranking works on evidence of
 //     work, without any source stating who owns what.
-//   - Adding GitHub, Jira, Confluence, and PagerDuty moves precision NOT AT ALL.
-//     They agree with git rather than adding to it.
-//   - Slack takes it to 1.000, and takes the index from 43 people to 220. That
-//     is the whole shape of the result: SOURCES BUY COVERAGE, NOT PRECISION.
-//     Most people never appear in a commit, and a source that reaches them is
-//     what puts them in the index to be found at all.
+//   - GitHub takes it to 0.880 and the index to 201 people. Jira, Confluence,
+//     and PagerDuty then move precision NOT AT ALL. They agree with what is
+//     already there rather than adding to it.
+//   - Slack takes it to 0.989, and takes the index to all 220 people. That is
+//     the whole shape of the result: SOURCES BUY COVERAGE, AND PRECISION RISES
+//     ONLY AS COVERAGE DOES. A person a source never reaches cannot be found,
+//     and every gain above comes with more people reached.
 //   - CODEOWNERS and org-csv then add nothing, being already saturated.
 //
 // One caveat this test exists to keep visible: the generated org-csv carries a
 // topics column naming exactly what each person owns, which is this gauntlet's
-// own answer key. Put it first and a lone spreadsheet scores 0.909. That is why
+// own answer key. Put it first and a lone spreadsheet scores 0.633. That is why
 // it is ordered last here, and why any future ablation has to account for it.
 func TestWhatEachSourceIsWorth(t *testing.T) {
 	if testing.Short() {

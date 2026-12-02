@@ -106,8 +106,8 @@ again picks the source back up.
 
 Settings also shows, per source, when it last indexed and why its last try failed, if it did.
 
-With an empty index, Settings offers Load Sample Company: a simulated company of 220 people and
-three code owner groups across eight sources, so every part of the app can be tried without a token. `make mac` builds
+With an empty index, Settings offers Load Sample Company: a simulated company of 220 people,
+63 subjects, and seven code owner groups across eight sources, so every part of the app can be tried without a token. `make mac` builds
 it with `whotoask demo --big --save-index` and bundles only `index.json` and `episodes.json` in
 the app as data, so the core links none of the simulator, which `make core-deps` enforces.
 Loading seals it under the app's key and writes a `sample.json` marker. Settings, the owl, and

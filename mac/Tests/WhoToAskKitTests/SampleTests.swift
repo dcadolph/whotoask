@@ -50,9 +50,9 @@ struct SampleTests {
         let status = try #require(settings.status)
         #expect(status.sample)
         #expect(status.people == 220)
-        #expect(status.deactivated == 1)
+        #expect(status.deactivated == 5)
         #expect(settings.canLoadSample)
-        #expect(settings.summary.hasPrefix("Sample company, not real people. 220 people including 1 deactivated,"))
+        #expect(settings.summary.hasPrefix("Sample company, not real people. 220 people including 5 deactivated,"))
         #expect(settings.summary.contains("Loaded just now."))
         #expect(heard.last == true)
         #expect(empty.last == false)
@@ -169,7 +169,7 @@ struct SampleTests {
         #expect(heard == 1)
         #expect(told.message == nil)
         #expect(told.people.first?.id == "stanley.lewis7@example.com")
-        #expect(told.enterHint == "Enter shows the first person.")
+        #expect(told.enterHint == "Enter messages the first person.")
         #expect(untold.message == SearchModel.noIndex)
         await untold.opened()
         #expect(untold.message == nil)
@@ -198,6 +198,6 @@ struct SampleTests {
         let people = settings.people.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         #expect(people.count == 220)
         #expect(PeopleStart.row(people) == 1)
-        #expect(people.filter(\.isOnRecord).count == 48)
+        #expect(people.filter(\.isOnRecord).count == 204)
     }
 }

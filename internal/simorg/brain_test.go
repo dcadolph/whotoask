@@ -86,12 +86,17 @@ func brainGauntlet(c *company) []brainCase {
 }
 
 // scoreBrain runs the cases and returns per-style hits at one and three, with
-// the misses described for the log.
+// the misses described for the log. A right person the index knows has left
+// the company is never listed among the people to ask, so their questions are
+// scored on the departed list, where they must lead in the same way.
 func scoreBrain(ix *index.Index, cases []brainCase) (map[string][3]int, []string) {
 	byStyle := make(map[string][3]int)
 	var misses []string
 	for _, bc := range cases {
-		got := ix.Search(bc.query, 3)
+		got, left := ix.SearchSplit(bc.query, 3)
+		if p := ix.Graph.People[bc.want]; p != nil && p.Deactivated() {
+			got = left
+		}
 		tally := byStyle[bc.style]
 		tally[2]++
 		rank := -1
@@ -280,5 +285,49 @@ func TestSquadOwnedAreasJudgedInTheGauntlet(t *testing.T) {
 		if !held[topic] {
 			t.Errorf("squad-owned area %q is not held through its team's members", topic)
 		}
+	}
+}
+
+// TestAddedSubjectsNameTheirOwner asks the big company about each subject it
+// was filled out with, by name, and requires the planted owner first. These
+// are the subjects held by up to a whole team, where the owner does plainly
+// the most work and everyone else on record did a little: the case a ranking
+// that discounts the owner for their own depth gets wrong for every one of
+// them. An owner who has left must lead the departed list instead.
+func TestAddedSubjectsNameTheirOwner(t *testing.T) {
+	t.Parallel()
+	ix, err := BuildBigIndex(t.TempDir())
+	if err != nil {
+		t.Fatalf("BuildBigIndex: %v", err)
+	}
+	c := buildCompany(BigSpec())
+	wide := 0
+	for s := firstSubjects; s < len(subjects); s++ {
+		owner := c.owners[s].who
+		people, departed := ix.SearchSplit(subjects[s].Topic, 0)
+		if len(c.experts(s)) >= heldSizes[len(heldSizes)-1] {
+			wide++
+		}
+		list := people
+		if owner.deactivated {
+			list = departed
+		}
+		if len(list) == 0 {
+			t.Errorf("%q: nobody listed, want %s", subjects[s].Topic, owner.canonical())
+			continue
+		}
+		if got := list[0].Person.ID; got != owner.canonical() {
+			rank := -1
+			for i, m := range list {
+				if m.Person.ID == owner.canonical() {
+					rank = i + 1
+				}
+			}
+			t.Errorf("%q: first is %s, want the owner %s, who ranked %d of %d (%d on record)",
+				subjects[s].Topic, got, owner.canonical(), rank, len(list), len(c.experts(s)))
+		}
+	}
+	if wide == 0 {
+		t.Fatal("no added subject is widely held, so this test proves nothing about one")
 	}
 }

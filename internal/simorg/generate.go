@@ -199,6 +199,87 @@ var subjects = []struct {
 		"booking a desk in the office", "where guests check in when they arrive"},
 	{"contract review", []string{"contracts", "review", "nda", "clause", "redline", "indemnity"},
 		"getting a contract looked over", "the signoff before we can share anything"},
+	// The subjects below fill out the big company, four per engineering team and
+	// one or two per business team, so most people there hold something. They sit
+	// after the first 25 so every subject index above keeps its meaning.
+	{"currency exchange", []string{"currency", "exchange", "forex", "rounding", "decimal", "fx"},
+		"currency amounts come out off by a cent", "a cent gone missing between dollars and euros"},
+	{"refund processing", []string{"refund", "processing", "reversal", "settlement", "payout", "dispute"},
+		"refunds are stuck for some orders", "giving buyers their money back takes forever"},
+	{"subscription plans", []string{"subscription", "plans", "tier", "upgrade", "downgrade", "seats"},
+		"subscription upgrades charge the wrong amount", "moving to a bigger package costs too much"},
+	{"audit trail", []string{"audit", "trail", "immutable", "tamper", "journal", "provenance"},
+		"the audit records are missing entries", "proving who changed what last quarter"},
+	{"event tracking", []string{"event", "tracking", "pixel", "segment", "funnel", "attribution"},
+		"tracking events stopped showing up", "we lost sight of what visitors click"},
+	{"dashboard queries", []string{"dashboard", "queries", "looker", "chart", "aggregation", "materialized"},
+		"dashboards time out on load", "the graphs for the exec meeting are blank"},
+	{"uplift significance", []string{"uplift", "significance", "pvalue", "holdout", "readout", "bayesian"},
+		"the uplift numbers look fishy", "whether the new button really helped"},
+	{"metrics ingestion", []string{"metrics", "ingestion", "airflow", "dag", "batch", "rollup"},
+		"the metrics job did not run overnight", "the morning numbers never showed up"},
+	{"dns records", []string{"dns", "records", "nameserver", "cname", "propagation", "resolver"},
+		"dns changes are not taking effect", "the new hostname points nowhere"},
+	{"load balancers", []string{"load", "balancers", "healthcheck", "listener", "sticky", "failover"},
+		"the load balancer drops connections", "traffic all lands on one box"},
+	{"backup restores", []string{"backup", "restores", "snapshot", "archive", "recovery", "rpo"},
+		"a backup restore failed in the drill", "getting last week's copy of everything back"},
+	{"container registry", []string{"container", "registry", "dockerfile", "layers", "digest", "distroless"},
+		"the container registry is out of space", "pulling the build artifact takes ages"},
+	{"secrets rotation", []string{"secrets", "rotation", "vault", "kms", "credentials", "hsm"},
+		"who rotates the secrets", "the shared passwords are years old"},
+	{"vulnerability scanning", []string{"vulnerability", "scanning", "cve", "dependabot", "patch", "snyk"},
+		"the vulnerability scanner flags everything", "the weekly list of holes in our libraries"},
+	{"access provisioning", []string{"access", "provisioning", "rbac", "entitlement", "scim", "okta"},
+		"access to the admin tools takes days", "getting a new hire into the right systems"},
+	{"intrusion forensics", []string{"intrusion", "forensics", "breach", "ioc", "siem", "triage"},
+		"the breach investigation needs logs", "figuring out what the intruder touched"},
+	{"recommendation ranking", []string{"recommendation", "ranking", "collaborative", "embedding",
+		"personalization", "rerank"},
+		"recommendations feel random lately", "the home screen picks are off"},
+	{"autocomplete suggestions", []string{"autocomplete", "suggestions", "prefix", "typeahead", "trie", "debounce"},
+		"autocomplete is slow to respond", "the box guessing what you type lags"},
+	{"catalog sync", []string{"catalog", "sync", "feed", "sku", "inventory", "upsert"},
+		"the catalog is missing new items", "products we added this week never appear"},
+	{"geo lookup", []string{"geo", "lookup", "geocoding", "latitude", "postal", "timezone"},
+		"geo lookups return the wrong city", "addresses land in the wrong country"},
+	{"firmware updates", []string{"firmware", "updates", "ota", "bootloader", "flashing", "rollback"},
+		"firmware updates brick some units", "the gadgets die after the overnight install"},
+	{"bluetooth pairing", []string{"bluetooth", "pairing", "ble", "handshake", "bonding", "gatt"},
+		"bluetooth pairing fails on older phones", "the speaker will not connect to my headset"},
+	{"push notifications", []string{"push", "notifications", "apns", "fcm", "silent", "deeplink"},
+		"push notifications arrive late", "the alert on the lock screen shows up hours later"},
+	{"battery telemetry", []string{"battery", "telemetry", "drain", "voltage", "thermal", "sampling"},
+		"battery telemetry shows weird drain", "units running hot and dying early"},
+	{"newsletter campaigns", []string{"newsletter", "campaigns", "unsubscribe", "bounce", "drip", "mailchimp"},
+		"the newsletter went to the wrong list", "the weekly letter to buyers never went out"},
+	{"referral program", []string{"referral", "program", "invite", "reward", "coupon", "affiliate"},
+		"referral rewards are not paying out", "friends who joined never got their bonus"},
+	{"seo crawling", []string{"seo", "crawling", "sitemap", "canonical", "backlink", "robots"},
+		"seo traffic dropped off a cliff", "fewer strangers find us through the web"},
+	{"trial conversion", []string{"trial", "conversion", "paywall", "activation", "nudge", "churn"},
+		"trial users are not converting", "free users never become paying ones"},
+	{"ci pipelines", []string{"ci", "pipelines", "runner", "flaky", "artifact", "matrix"},
+		"ci runs keep timing out", "the checks on every change take an hour"},
+	{"linting rules", []string{"linting", "rules", "eslint", "formatter", "prettier", "gofmt"},
+		"the linting step blocks every merge", "the style checker rejects everything"},
+	{"monorepo tooling", []string{"monorepo", "tooling", "bazel", "buildfile", "sparse", "codegen"},
+		"bazel builds are slow again", "compiling everything takes all afternoon"},
+	{"changelog automation", []string{"changelog", "automation", "semver", "versioning", "conventional",
+		"tagging"},
+		"the changelog is missing entries", "nobody knows what went out this week"},
+	{"engagement surveys", []string{"engagement", "surveys", "pulse", "anonymous", "enps", "questionnaire"},
+		"when the engagement survey opens", "the yearly poll about how happy we are"},
+	{"budget forecasts", []string{"budget", "forecasts", "variance", "capex", "opex", "allocation"},
+		"who owns the budget forecast", "how much we can spend next quarter"},
+	{"conference rooms", []string{"conference", "rooms", "projector", "whiteboard", "zoom", "speakerphone"},
+		"the conference room screen will not work", "the meeting space display stays dark"},
+	{"requisition approvals", []string{"requisition", "approvals", "headcount", "opening", "req", "greenhouse"},
+		"getting a requisition approved", "permission to add a new seat to my group"},
+	{"trademark filings", []string{"trademark", "filings", "uspto", "brand", "infringement", "logo"},
+		"filing a trademark for the new name", "protecting the name of the new product"},
+	{"export controls", []string{"export", "controls", "sanctions", "embargo", "ofac", "itar"},
+		"can we ship to that country under export rules", "whether we can sell to a buyer overseas"},
 }
 
 // teams are the organizational units people are sorted into. None of them
@@ -361,6 +442,9 @@ type person struct {
 	// deactivated marks a Slack account the workspace has deactivated. Set only
 	// by the demo company builder.
 	deactivated bool
+	// newHire marks someone too new to have done work in any source. Set only by
+	// the demo company builder.
+	newHire bool
 }
 
 // canonical returns the identifier the index keys this person by.
@@ -716,6 +800,7 @@ func slackServerFor(
 	mux.HandleFunc("/auth.test", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{
 			"ok": true, "user_id": "U9999", "url": "https://generated.slack.com/", "team": "Generated",
+			"team_id": "T0GEN",
 		})
 	})
 	mux.HandleFunc("/conversations.replies", func(w http.ResponseWriter, r *http.Request) {

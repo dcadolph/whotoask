@@ -105,6 +105,7 @@ func buildCompany(spec Spec) *company {
 		channels: channels, history: history, threads: threads, messages: count,
 	}
 	c.addSecondaryExperts(rng)
+	c.fillOut(rng)
 	return c
 }
 
@@ -118,7 +119,7 @@ const departedSubject = 1
 func (c *company) addSecondaryExperts(rng *rand.Rand) {
 	// Recent, like the rest of the history: see generateHistory on decay.
 	ts := int(time.Now().Unix()) - 60*24*3600
-	for s := range c.owners {
+	for s := range min(len(c.owners), firstSubjects) {
 		extra := s % 3 // 0 critical, 1 elevated, 2 ok
 		channelID := c.owners[s].channel
 		words := subjects[s].Words
@@ -246,6 +247,57 @@ var subjectTeams = map[string]string{
 	"onboarding paperwork": "Talent",
 	"hiring interviews":    "Talent",
 	"contract review":      "Legal",
+
+	"currency exchange":        "Ledger",
+	"refund processing":        "Ledger",
+	"subscription plans":       "Ledger",
+	"audit trail":              "Ledger",
+	"event tracking":           "Insights",
+	"dashboard queries":        "Insights",
+	"uplift significance":      "Insights",
+	"metrics ingestion":        "Insights",
+	"dns records":              "Infrastructure",
+	"load balancers":           "Infrastructure",
+	"backup restores":          "Infrastructure",
+	"container registry":       "Infrastructure",
+	"secrets rotation":         "Security",
+	"vulnerability scanning":   "Security",
+	"access provisioning":      "Security",
+	"intrusion forensics":      "Security",
+	"recommendation ranking":   "Discovery",
+	"autocomplete suggestions": "Discovery",
+	"catalog sync":             "Discovery",
+	"geo lookup":               "Discovery",
+	"firmware updates":         "Devices",
+	"bluetooth pairing":        "Devices",
+	"push notifications":       "Devices",
+	"battery telemetry":        "Devices",
+	"newsletter campaigns":     "Growth",
+	"referral program":         "Growth",
+	"seo crawling":             "Growth",
+	"trial conversion":         "Growth",
+	"ci pipelines":             "Developer Experience",
+	"linting rules":            "Developer Experience",
+	"monorepo tooling":         "Developer Experience",
+	"changelog automation":     "Developer Experience",
+	"engagement surveys":       "People",
+	"budget forecasts":         "Finance",
+	"conference rooms":         "Workplace",
+	"requisition approvals":    "Talent",
+	"trademark filings":        "Legal",
+	"export controls":          "Legal",
+}
+
+// firstSubjects is how many subjects the company had before it was filled out.
+// Owners of those subjects are placed by a stride over the roster, and the stride
+// is fixed to this count so adding subjects never moves an existing owner.
+const firstSubjects = 25
+
+// isBusiness reports whether subject s belongs to a part of the company that is
+// not engineering, whose work shows in tickets and pages rather than in code.
+func isBusiness(s int) bool {
+	_, ok := titlesByTeam[subjectTeams[subjects[s].Topic]]
+	return ok
 }
 
 // buildBigOwners makes one person the expert for each subject, spread across the
@@ -273,7 +325,7 @@ func buildBigOwners(people []person) []owner {
 		return members[nth%len(members)]
 	}
 	perTeam := make(map[string]int)
-	step := max(1, len(people)/len(subjects))
+	step := max(1, len(people)/firstSubjects)
 	for s := range subjects {
 		idx := (s*step + 7) % len(people)
 		if team, ok := subjectTeams[subjects[s].Topic]; ok {

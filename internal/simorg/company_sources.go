@@ -40,7 +40,9 @@ type crossing struct {
 // has ever made is the finding that no per-subject report can show.
 func (c *company) crossCuts() []crossing {
 	out := make([]crossing, 0, len(c.owners))
-	for s := 0; s+1 < len(c.owners); s += 2 {
+	// Only the first subjects are paired. The added ones carry a planted spread
+	// of how many people hold each, and a pairing would add a holder to every one.
+	for s := 0; s+1 < min(len(c.owners), firstSubjects); s += 2 {
 		out = append(out, crossing{A: s, B: s + 1, Who: c.owners[s].who})
 	}
 	// The subjects one person holds are also joined to each other, so they form
@@ -69,6 +71,19 @@ const (
 // under what a subject's own owner does in it, so working across a boundary
 // never makes somebody look like the owner of the far side.
 const crossingItems = 3
+
+// repoIssues is how many closed issues each subject's repository carries.
+const repoIssues = 3
+
+// jiraCovered reports which of exp the base tickets of a subject already went to,
+// by position, so a contributor missed by the rotation can be given one of their own.
+func jiraCovered(exp []person) map[int]bool {
+	covered := map[int]bool{0: true}
+	for k := 1; k < baseItems; k += 2 {
+		covered[(k/2+1)%len(exp)] = true
+	}
+	return covered
+}
 
 // experts returns everyone made fluent in subject s, owner first, so a source can
 // spread its activity across the same people the Slack history made expert.
@@ -120,9 +135,27 @@ func (c *company) githubServer() (*httptest.Server, []string) {
 				continue
 			}
 			logins[p.github] = p
-			contribs = append(contribs, map[string]any{"login": p.github, "contributions": 40 - j*8})
+			contribs = append(contribs, map[string]any{"login": p.github, "contributions": max(1, 40-j*8)})
 		}
 		mux.HandleFunc("/repos/"+full+"/contributors", jsonHandler(contribs))
+
+		// Issues closed by the subject's experts in turn, so the GitHub source
+		// carries more than pull requests.
+		issues := make([]map[string]any, 0, repoIssues)
+		for k := range repoIssues {
+			p := exp[k%len(exp)]
+			if p.github == "" {
+				continue
+			}
+			issues = append(issues, map[string]any{
+				"number":     s*10 + 500 + k,
+				"title":      fmt.Sprintf("%s cleanup %d", topicSlug(s), k+1),
+				"user":       map[string]any{"login": p.github},
+				"assignees":  []map[string]any{{"login": p.github}},
+				"labels":     []map[string]any{{"name": topicSlug(s)}},
+				"updated_at": isoDaysAgo(8 + k),
+			})
+		}
 
 		pulls := make([]map[string]any, 0, 3)
 		if exp[0].github != "" {
@@ -159,7 +192,7 @@ func (c *company) githubServer() (*httptest.Server, []string) {
 			}
 		}
 		mux.HandleFunc("/repos/"+full+"/pulls", jsonHandler(pulls))
-		mux.HandleFunc("/repos/"+full+"/issues", jsonHandler([]map[string]any{}))
+		mux.HandleFunc("/repos/"+full+"/issues", jsonHandler(issues))
 	}
 
 	for login, p := range logins {
@@ -205,6 +238,30 @@ func (c *company) jiraServer() *httptest.Server {
 						"accountId": "j-" + owner.id, "displayName": owner.name, "emailAddress": owner.email,
 					},
 					"resolutiondate": jiraDaysAgo(5 + k),
+					"status": map[string]any{
+						"name": "Done", "statusCategory": map[string]any{"key": "done"},
+					},
+				},
+			})
+		}
+		// One ticket for each contributor the rotation above passed over, so
+		// everyone who holds the subject has closed work in it.
+		covered := jiraCovered(exp)
+		for j, p := range exp {
+			if covered[j] {
+				continue
+			}
+			issues = append(issues, map[string]any{
+				"key": fmt.Sprintf("%s-%d", proj, 5000+s*100+j),
+				"fields": map[string]any{
+					"summary": fmt.Sprintf("%s issue %d", topicSlug(s), 100+j),
+					"labels":  []string{topicSlug(s)},
+					"project": map[string]any{"key": proj, "name": topicSlug(s)},
+					"updated": jiraDaysAgo(12 + j%20),
+					"assignee": map[string]any{
+						"accountId": "j-" + p.id, "displayName": p.name, "emailAddress": p.email,
+					},
+					"resolutiondate": jiraDaysAgo(12 + j%20),
 					"status": map[string]any{
 						"name": "Done", "statusCategory": map[string]any{"key": "done"},
 					},
@@ -273,6 +330,22 @@ func (c *company) confluenceServer() *httptest.Server {
 			})
 		}
 	}
+	// Business work is written down rather than committed, so each contributor to a
+	// business subject has a page of their own on it.
+	for s := range c.owners {
+		if !isBusiness(s) {
+			continue
+		}
+		for j, p := range c.experts(s)[1:] {
+			sp, aid := fmt.Sprintf("sp-%s-%d", p.id, s), "c-"+p.id
+			spaceName[sp] = topicSlug(s)
+			users[aid] = map[string]any{"accountId": aid, "displayName": p.name, "email": p.email}
+			pages = append(pages, page{
+				fmt.Sprintf("n%d-%d", s, j), fmt.Sprintf("%s notes %d", topicSlug(s), j+1),
+				sp, aid, []string{topicSlug(s)}, 9 + j%20,
+			})
+		}
+	}
 	// Pages written about two areas at once, by the person who works across them.
 	for _, x := range c.crossCuts() {
 		sp, aid := "sp-"+x.Who.id, "c-"+x.Who.id
@@ -328,10 +401,13 @@ func (c *company) confluenceServer() *httptest.Server {
 }
 
 // pagerdutyServer serves services, resolved incidents, and on-calls in PagerDuty's
-// wire format for the first several subjects, owned by their experts.
+// wire format for every engineering subject, owned by their experts.
 func (c *company) pagerdutyServer() *httptest.Server {
 	var services, incidents, oncalls []map[string]any
-	for s := 0; s < len(c.owners) && s < 8; s++ {
+	for s := range c.owners {
+		if isBusiness(s) {
+			continue
+		}
 		exp := c.experts(s)
 		owner := exp[0]
 		sid, epid, pid := fmt.Sprintf("S%d", s), fmt.Sprintf("EP%d", s), "P"+owner.id
@@ -420,6 +496,21 @@ func (c *company) buildGitRepo(dir string) error {
 			owner := exp[k%len(exp)]
 			if err := commit(rel, fmt.Sprintf("v%d", k), owner.name, owner.email,
 				now.AddDate(0, 0, -(s*3+k+1))); err != nil {
+				return fmt.Errorf("simorg: git commit: %w", err)
+			}
+		}
+	}
+	// The base commits above reach the first three experts. Every engineering
+	// contributor past them commits once, so their work shows in code too.
+	for s := range c.owners {
+		if isBusiness(s) {
+			continue
+		}
+		exp := c.experts(s)
+		rel := topicSlug(s) + "/main"
+		for j := 3; j < len(exp); j++ {
+			if err := commit(rel, fmt.Sprintf("c%d", j), exp[j].name, exp[j].email,
+				now.AddDate(0, 0, -(s%30+j+2))); err != nil {
 				return fmt.Errorf("simorg: git commit: %w", err)
 			}
 		}

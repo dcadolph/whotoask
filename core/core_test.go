@@ -3244,7 +3244,7 @@ func TestPeopleOnRecord(t *testing.T) {
 		}
 	}
 	t.Logf("%d of %d sample people are on record", marked, len(people))
-	if diff := cmp.Diff(48, marked); diff != "" {
+	if diff := cmp.Diff(204, marked); diff != "" {
 		t.Errorf("people on record mismatch (-want +got):\n%s", diff)
 	}
 	raw, err := h.People(0)

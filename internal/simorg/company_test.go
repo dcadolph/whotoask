@@ -78,3 +78,102 @@ func TestBuildBigIndex(t *testing.T) {
 		t.Errorf("expected a show surname among the generated people")
 	}
 }
+
+// TestBigCompanyFullyPopulated holds the big company to being a full one: every
+// contributor is on record for some subject, and every empty case left in it is
+// one of the planted ones, so an empty row in the sample is always worth a look.
+func TestBigCompanyFullyPopulated(t *testing.T) {
+	t.Parallel()
+	ix, err := BuildBigIndex(t.TempDir())
+	if err != nil {
+		t.Fatalf("BuildBigIndex: %v", err)
+	}
+	c := buildCompany(BigSpec())
+	g := ix.Graph
+	onRecord := resolve.OnRecordPeople(ix)
+
+	var missing, hires []string
+	teamsOnRecord := make(map[string]bool)
+	for i, p := range c.people {
+		id := p.canonical()
+		switch {
+		case p.newHire:
+			hires = append(hires, p.name)
+			if onRecord[id] {
+				t.Errorf("new hire %s is on record for a subject", p.name)
+			}
+		case c.manages(i):
+		case !onRecord[id]:
+			missing = append(missing, p.name)
+		}
+		if onRecord[id] {
+			teamsOnRecord[p.team] = true
+		}
+	}
+	if len(missing) > 0 {
+		t.Errorf("%d contributors are on record for nothing: %s", len(missing), strings.Join(missing, ", "))
+	}
+	if len(hires) != len(newHireTeams) {
+		t.Errorf("new hires = %v, want one on each of %v", hires, newHireTeams)
+	}
+	for _, team := range teams {
+		if !teamsOnRecord[team] {
+			t.Errorf("team %s has nobody on record", team)
+		}
+	}
+
+	headings := make(map[resolve.Heading]int)
+	for _, r := range resolve.Risk(ix, 0) {
+		headings[resolve.HeadingOf(r)]++
+	}
+	for _, h := range []resolve.Heading{resolve.HeadingNone, resolve.HeadingOne, resolve.HeadingTwo, resolve.HeadingMore} {
+		if headings[h] == 0 {
+			t.Errorf("no subject has heading %v, got %v", h, headings)
+		}
+	}
+
+	reports := make(map[string]int)
+	for _, p := range g.People {
+		if p.ManagerID != "" {
+			reports[string(p.ManagerID)]++
+		}
+	}
+	var deactivated, departedManagers, noLink, untitled, long int
+	for id, p := range g.People {
+		if id.IsTeam() {
+			continue
+		}
+		if p.Deactivated() {
+			deactivated++
+			if reports[string(id)] > 0 {
+				departedManagers++
+			}
+		}
+		if len(p.Links) == 0 {
+			noLink++
+		}
+		if p.Title == "" {
+			untitled++
+		}
+		if p.Name == longName {
+			long++
+		}
+	}
+	if deactivated != 5 {
+		t.Errorf("deactivated = %d, want 5", deactivated)
+	}
+	if departedManagers != 1 {
+		t.Errorf("departed managers with reports = %d, want 1", departedManagers)
+	}
+	if noLink > 0 {
+		t.Errorf("%d people have no contact link", noLink)
+	}
+	if untitled != 1 || long != 1 {
+		t.Errorf("untitled = %d, long names = %d, want one of each", untitled, long)
+	}
+	for i, p := range c.people {
+		if c.manages(i) && reports[string(p.canonical())] == 0 {
+			t.Errorf("%s (%s) has reports in the roster and none in the index", p.name, p.title)
+		}
+	}
+}
