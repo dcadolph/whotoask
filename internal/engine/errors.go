@@ -47,3 +47,21 @@ var ErrSelfTied = errors.New("a sign-in already says which record is yours")
 // ErrSelfPicked indicates a second hand pick of the user's own record. Only a
 // reset of the data directory takes the first one back.
 var ErrSelfPicked = errors.New("your record was already picked: reset to pick again")
+
+// ErrNamesPerson indicates a pin, saved ask, or page item that names a person.
+var ErrNamesPerson = errors.New("pins, saved asks, and pages hold subjects and channels, never a person")
+
+// ErrSavedLimit indicates a pin, ask, page, group, or page item past its limit.
+var ErrSavedLimit = errors.New("full")
+
+// ErrUnknownPage indicates a page id this data directory does not hold.
+var ErrUnknownPage = errors.New("no page with that link on this Mac")
+
+// ErrPageName indicates a page name that is blank, too long, or taken.
+var ErrPageName = errors.New("a page needs its own name of 1 to 80 characters")
+
+// ErrGroupName indicates a group name that is blank or too long.
+var ErrGroupName = errors.New("a group needs a name of 1 to 40 characters")
+
+// ErrAskText indicates a question that is blank or too long to keep.
+var ErrAskText = errors.New("a saved ask needs a question of 1 to 300 characters")

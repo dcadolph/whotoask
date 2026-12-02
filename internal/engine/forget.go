@@ -11,6 +11,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/feedback"
 	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/model"
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -33,13 +34,16 @@ type ForgetReport struct {
 	Votes int
 	// Self reports whether the record tied to the user named the person.
 	Self bool
+	// Saved is how many pins, saved asks, and page items went.
+	Saved int
 }
 
 // ForgetPerson purges p from everything whotoask stores in the directory: the
 // index ix, which the caller loaded with its sources, the conversations eps,
 // or the stored ones when eps is nil, the recorded facts, the change log, the
-// feedback votes, the record tied to the user, and any out-of-date mark keyed by
-// one of their labels. Every identifier p was known
+// feedback votes, the record tied to the user, any out-of-date mark keyed by one
+// of their labels, and every pin, saved ask, and page item that names them.
+// Every identifier p was known
 // by goes on the exclusion list first, so a purge that stops partway still
 // keeps them out of the next index, which finishes the job. It refuses with
 // ErrSample on sample data. The caller holds the index lock.
@@ -81,7 +85,10 @@ func (s *Store) ForgetPerson(ix *index.Index, p *model.Person, eps *episode.Stor
 	if rep.Self, err = s.ForgetSelf(purgeIDs); err != nil {
 		return rep, err
 	}
-	_, err = s.ForgetStale(labels)
+	if _, err = s.ForgetStale(labels); err != nil {
+		return rep, err
+	}
+	rep.Saved, err = s.ForgetSaved(labels, personTerms(p, purgeIDs))
 	return rep, err
 }
 
@@ -155,6 +162,68 @@ func changeLabels(p *model.Person, ids []model.ID) []string {
 		labels = append(labels, string(id))
 	}
 	return labels
+}
+
+// canonicalLabels returns labels in the form the index keys subjects by, so a
+// subject keyed by a purged person's name or address is found however it was
+// spelled.
+func canonicalLabels(labels []string) map[string]bool {
+	set := make(map[string]bool, len(labels))
+	for _, l := range labels {
+		if v := index.CanonicalTopic(strings.TrimSpace(l)); v != "" {
+			set[v] = true
+		}
+	}
+	return set
+}
+
+// personTermLen is the shortest part of a purged person's name that a question
+// is checked for, the same floor the person check in resolve reads.
+const personTermLen = 3
+
+// personTerms returns the words a question names p by: every part of the name
+// of three bytes or more, the email and its mailbox name, and each identity
+// with any kind cut off, all lowercased.
+func personTerms(p *model.Person, ids []model.ID) map[string]bool {
+	terms := map[string]bool{}
+	for _, tok := range text.Tokenize(p.Name) {
+		if len(tok) >= personTermLen {
+			terms[tok] = true
+		}
+	}
+	if email := strings.ToLower(strings.TrimSpace(p.Email)); email != "" {
+		terms[email] = true
+		if local, _, _ := strings.Cut(email, "@"); local != "" {
+			terms[local] = true
+		}
+	}
+	for _, id := range ids {
+		v := strings.ToLower(strings.TrimSpace(string(id)))
+		if _, rest, ok := strings.Cut(v, ":"); ok {
+			v = rest
+		}
+		if v != "" {
+			terms[v] = true
+		}
+	}
+	return terms
+}
+
+// namesTerms reports whether question q names a person through terms: one of
+// its words is a term, or it holds a term that is an address.
+func namesTerms(q string, terms map[string]bool) bool {
+	for _, tok := range text.Tokenize(q) {
+		if terms[tok] {
+			return true
+		}
+	}
+	lower := strings.ToLower(q)
+	for term := range terms {
+		if strings.Contains(term, "@") && strings.Contains(lower, term) {
+			return true
+		}
+	}
+	return false
 }
 
 // factRefNames reports whether a fact reference names one of the purged

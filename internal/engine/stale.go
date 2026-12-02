@@ -140,12 +140,7 @@ func (s *Store) ClearStale(names []string) error {
 // the index keys subjects by, so no mark is ever keyed by a person who was forgotten. It
 // reports whether any went. A missing file is left missing. The caller holds the index lock.
 func (s *Store) ForgetStale(labels []string) (bool, error) {
-	set := make(map[string]bool, len(labels))
-	for _, l := range labels {
-		if v := index.CanonicalTopic(strings.TrimSpace(l)); v != "" {
-			set[v] = true
-		}
-	}
+	set := canonicalLabels(labels)
 	return s.dropStale(func(name string) bool { return set[index.CanonicalTopic(name)] })
 }
 

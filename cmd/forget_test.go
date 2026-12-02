@@ -75,12 +75,26 @@ func TestForgetPurgesPerson(t *testing.T) {
 		}
 	}
 
+	// Saved asks from the app, one naming bob and one not. Only his goes.
+	if _, err := engine.NewStore(engine.Dir(dir), nil).UpdateSaved(func(r *engine.SavedRecord) error {
+		return errors.Join(r.AddAsk("ask bob about consumer lag"), r.AddAsk("who knows consumer lag"))
+	}); err != nil {
+		t.Fatalf("save asks: %v", err)
+	}
+
 	_, stderr, err := runCmd(t, "forget", "--data-dir", dir, "--yes", "bob@corp.com")
 	if err != nil {
 		t.Fatalf("forget: %v\n%s", err, stderr)
 	}
-	if !strings.Contains(string(stderr), "1 votes removed") {
-		t.Errorf("forget did not report the removed vote:\n%s", stderr)
+	if !strings.Contains(string(stderr), "1 votes removed, 1 saved items removed") {
+		t.Errorf("forget did not report the removed vote and saved ask:\n%s", stderr)
+	}
+	saved, err := engine.NewStore(engine.Dir(dir), nil).LoadSaved()
+	if err != nil {
+		t.Fatalf("load saved after forget: %v", err)
+	}
+	if diff := cmp.Diff([]string{"who knows consumer lag"}, saved.Asks); diff != "" {
+		t.Errorf("saved asks after forget mismatch (-want +got):\n%s", diff)
 	}
 	votesOut, _, err := runCmd(t, "feedback", "list", "--data-dir", dir, "--json")
 	if err != nil {
