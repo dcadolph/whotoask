@@ -774,13 +774,20 @@ without running a query. People are listed by name with their title, team, and
 org. A people row holds the person's id, name, email, title, team, org, the
 deactivated mark, and their manager's id, and says nothing about what the person
 is on record for. The topics section lists each subject with how many people are
-on record for it. The web UI's directory and the MCP tool `whotoask_directory`
-serve the same rows.
+on record for it. The teams section lists each team of record with its org and
+how many people are on it, and each CODEOWNERS group marked as one. A team row
+names no subjects, since a team is a list of people and never an area. The web
+UI's directory and the MCP tool `whotoask_directory` serve the same rows.
 
 In the web UI, people are listed by name and in no other order, and no list of
-people can be exported. The org chart draws who reports to whom with no count,
-mark, or filter beside a name, and exports nothing. What one person is on record
-for shows only on that person's own record, opened one at a time.
+people can be exported. The subject, team, channel, and exposure exports hold no
+column that names a person and no share beside a name. The recall export keeps
+who was in each conversation, since recall covers only the conversations you
+took part in. The org chart draws who reports to whom with no count, mark, or
+filter beside a name, exports nothing, and has no multi-select: a person's
+email, invite, and handle are on their own card, one person at a time. What one
+person is on record for shows only on that person's own record, opened one at a
+time.
 
 ## whotoask status
 

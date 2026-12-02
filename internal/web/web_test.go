@@ -544,6 +544,46 @@ func TestDirectoryAPIPeopleRowKeys(t *testing.T) {
 	}
 }
 
+// TestDirectoryAPITeamRowKeys verifies the team row the page reads names the
+// team, its org, and its size, and nothing about what the team works on, since
+// a team is a list of people and never an area. Zoe carries two subjects, and
+// neither reaches the Billing row.
+func TestDirectoryAPITeamRowKeys(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Build([]connector.Record{{
+		Kind: connector.KindPerson, Email: "zoe@x.com", Name: "Zoe Lang",
+		Title: "Engineer", Team: "Billing", Org: "Payments",
+		Topics: []string{"billing", "retries"}, Source: "t",
+	}})
+	dir := resolve.BuildDirectory(ix)
+	ask := func(_ context.Context, _, _, _ string, _ int) (resolve.Answer, error) {
+		return resolve.Answer{}, nil
+	}
+	h, err := Handler(Config{Ask: ask, Version: "test", Directory: &dir})
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/directory", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var got struct {
+		Teams []map[string]any `json:"teams"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got.Teams) != 1 {
+		t.Fatalf("teams = %v, want one row", got.Teams)
+	}
+	want := []string{"name", "org", "people"}
+	if diff := cmp.Diff(want, slices.Sorted(maps.Keys(got.Teams[0]))); diff != "" {
+		t.Errorf("team row keys mismatch (-want +got):\n%s", diff)
+	}
+}
+
 // TestModesAPI verifies the modes endpoint reports mode and provider
 // readiness and is absent when not configured.
 func TestModesAPI(t *testing.T) {
@@ -1164,6 +1204,161 @@ func readTemplate(t *testing.T, name string) string {
 	return string(b)
 }
 
+// jsBlock returns the object literal assigned to the named const in a script,
+// from its open brace to the matching close brace.
+func jsBlock(t *testing.T, src, name string) string {
+	t.Helper()
+	i := strings.Index(src, "const "+name+" = {")
+	if i < 0 {
+		t.Fatalf("%s is missing from the script", name)
+	}
+	depth, start := 0, strings.Index(src[i:], "{")+i
+	for j := start; j < len(src); j++ {
+		switch src[j] {
+		case '{':
+			depth++
+		case '}':
+			if depth--; depth == 0 {
+				return src[start : j+1]
+			}
+		}
+	}
+	t.Fatalf("%s is not closed in the script", name)
+	return ""
+}
+
+// columnHeaders returns the header of each column one DIR_COLUMNS view exports,
+// in order.
+func columnHeaders(t *testing.T, block, view string) []string {
+	t.Helper()
+	list := regexp.MustCompile(`(?s)\b` + regexp.QuoteMeta(view) + `:\s*\[(.*?)\n\s*\],`).
+		FindStringSubmatch(block)
+	if list == nil {
+		t.Fatalf("DIR_COLUMNS has no %s view", view)
+	}
+	var headers []string
+	for _, m := range regexp.MustCompile(`\["([^"]+)",`).FindAllStringSubmatch(list[1], -1) {
+		headers = append(headers, m[1])
+	}
+	return headers
+}
+
+// csvHeader returns the header row the script writes into the named CSV file:
+// the quoted strings in the first list after that file's downloadCSV call.
+func csvHeader(t *testing.T, src, file string) []string {
+	t.Helper()
+	i := strings.Index(src, `downloadCSV("`+file+`"`)
+	if i < 0 {
+		t.Fatalf("nothing writes %s", file)
+	}
+	open := strings.Index(src[i:], "[")
+	if open < 0 {
+		t.Fatalf("%s has no header list", file)
+	}
+	open += i
+	end := strings.Index(src[open:], "]")
+	if end < 0 {
+		t.Fatalf("%s header list is not closed", file)
+	}
+	var headers []string
+	for _, m := range regexp.MustCompile(`"([^"]*)"`).FindAllStringSubmatch(src[open:open+end], -1) {
+		headers = append(headers, m[1])
+	}
+	return headers
+}
+
+// exportBodies returns each exportButton call in a script, from its open paren
+// to the matching close paren, so a test reads everything an export writes.
+func exportBodies(t *testing.T, src string) []string {
+	t.Helper()
+	const call = "exportButton("
+	var bodies []string
+	for at := 0; ; {
+		i := strings.Index(src[at:], call)
+		if i < 0 {
+			return bodies
+		}
+		start := at + i + len(call) - 1
+		end := -1
+		depth := 0
+		for j := start; j < len(src) && end < 0; j++ {
+			switch src[j] {
+			case '(':
+				depth++
+			case ')':
+				if depth--; depth == 0 {
+					end = j
+				}
+			}
+		}
+		if end < 0 {
+			t.Fatalf("the exportButton call at byte %d is not closed", start)
+		}
+		bodies = append(bodies, src[start:end+1])
+		at = end + 1
+	}
+}
+
+// TestNoPageExportNamesAPerson checks every file the page writes holds no
+// column that names a person and no share beside a name. Each export is read
+// from the shipped script: its header, and every field the rows are built from.
+// The topics file lists subjects with their counts and no lead, the findings
+// file lists findings by subject with no one they rest on, and recall keeps who
+// was in each conversation, since recall covers only the reader's own.
+func TestNoPageExportNamesAPerson(t *testing.T) {
+	t.Parallel()
+	src := readStatic(t, "app.js")
+	columns := jsBlock(t, src, "DIR_COLUMNS")
+	tests := []struct {
+		View       string
+		File       string
+		WantHeader []string
+	}{{ // Test 0: The topics view exports subjects with their counts.
+		View: "topics", WantHeader: []string{"Subject", "People", "Still active"},
+	}, { // Test 1: The teams view exports teams with their size.
+		View: "teams", WantHeader: []string{"Team", "Org", "People"},
+	}, { // Test 2: The channels view exports channels.
+		View: "channels", WantHeader: []string{"Channel", "Topic", "Members"},
+	}, { // Test 3: The exposure findings export by subject.
+		File: "whotoask-findings.csv", WantHeader: []string{"Finding", "Subject", "Detail", "Count"},
+	}, { // Test 4: Recall exports the reader's own conversations.
+		File:       "whotoask-recall.csv",
+		WantHeader: []string{"When", "Source", "Title", "Who", "Summary", "Link"},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			if test.View != "" {
+				got = columnHeaders(t, columns, test.View)
+			} else {
+				got = csvHeader(t, src, test.File)
+			}
+			if diff := cmp.Diff(test.WantHeader, got); diff != "" {
+				t.Errorf("export header mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+	// A field that names a person, or a share turned into a percent, has no
+	// place in a file. The findings rows join each finding's subjects, so
+	// topics is banned from the directory columns alone.
+	const fields = `share|experts|holders|lead|leadId|person|personId|declared|actual`
+	inBody := regexp.MustCompile(`\.(` + fields + `)\b|"%"|\* ?100`)
+	inColumns := regexp.MustCompile(`\.(` + fields + `|topics)\b|"%"|\* ?100`)
+	if got := inColumns.FindString(columns); got != "" {
+		t.Errorf("DIR_COLUMNS exports %q", got)
+	}
+	bodies := exportBodies(t, src)
+	if len(bodies) < 3 {
+		t.Fatalf("found %d exports, want the directory, recall, and findings ones", len(bodies))
+	}
+	for _, body := range bodies {
+		if got := inBody.FindString(body); got != "" {
+			t.Errorf("an export writes %q:\n%s", got, body)
+		}
+	}
+}
+
 // TestDirectoryViewsSortAndExport checks each browsable view of channels, teams,
 // and topics knows how to order itself and what to put in a file, and that the
 // people view sorts by name only and exports nothing. A person is reached one at
@@ -1179,26 +1374,8 @@ func TestDirectoryViewsSortAndExport(t *testing.T) {
 	src := string(app)
 
 	// The views the directory offers, taken from the script itself.
-	block := func(name string) string {
-		i := strings.Index(src, "const "+name+" = {")
-		if i < 0 {
-			t.Fatalf("%s is missing from app.js", name)
-		}
-		depth, start := 0, strings.Index(src[i:], "{")+i
-		for j := start; j < len(src); j++ {
-			switch src[j] {
-			case '{':
-				depth++
-			case '}':
-				if depth--; depth == 0 {
-					return src[start : j+1]
-				}
-			}
-		}
-		t.Fatalf("%s is not closed in app.js", name)
-		return ""
-	}
-	views, sorts, columns := block("DIR_VIEWS"), block("DIR_SORTS"), block("DIR_COLUMNS")
+	views, sorts := jsBlock(t, src, "DIR_VIEWS"), jsBlock(t, src, "DIR_SORTS")
+	columns := jsBlock(t, src, "DIR_COLUMNS")
 
 	// The key has to be the whole key. Matching a substring passes on "xtopics"
 	// and would have made this whole test decorative.
@@ -1236,8 +1413,8 @@ func TestDirectoryViewsSortAndExport(t *testing.T) {
 		t.Error("the people view can be exported, so a roster leaves the page as a file")
 	}
 	// The mechanisms themselves have to be there for any of that to work. They
-	// live in portable.js because the org chart needs them too, and two copies
-	// would drift apart the first time one of them was fixed.
+	// live in portable.js, which both pages load, and two copies would drift
+	// apart the first time one of them was fixed.
 	portable := readStatic(t, "portable.js")
 	for _, fn := range []string{"function el(", "function copyButton(", "function csvCell(",
 		"function downloadCSV(", "function exportButton("} {
@@ -1272,9 +1449,12 @@ func TestDirectoryViewsSortAndExport(t *testing.T) {
 // to whom and nothing that rests on one person: no export of the seats, no mark
 // or filter for what a person holds alone or has gone quiet on, and no count
 // beside a name. A person can still be copied as a block of text, one at a time.
+// There is no selection of several people, and a person's contact actions open
+// from their own card, one at a time.
 func TestTheOrgChartShowsOnlyWhoSitsWhere(t *testing.T) {
 	t.Parallel()
 	js, tpl := readStatic(t, "orgchart.js"), readTemplate(t, "orgchart.html")
+	css := readStatic(t, "orgchart.css")
 	tests := []struct {
 		Src  string
 		Name string
@@ -1282,7 +1462,8 @@ func TestTheOrgChartShowsOnlyWhoSitsWhere(t *testing.T) {
 	}{{ // Test 0: The page has no export control.
 		Src: tpl, Name: "orgchart.html", Bad: regexp.MustCompile(`id="oc-export"`),
 	}, { // Test 1: The script writes no file of people.
-		Src: js, Name: "orgchart.js", Bad: regexp.MustCompile(`downloadCSV\(|exportVisible|oc-export`),
+		Src: js, Name: "orgchart.js",
+		Bad: regexp.MustCompile(`downloadCSV\(|exportButton\(|csvCell\(|exportVisible|oc-export`),
 	}, { // Test 2: The page has no at-risk filter and no key for seat marks.
 		Src: tpl, Name: "orgchart.html", Bad: regexp.MustCompile(`id="oc-risk"|oc-key`),
 	}, { // Test 3: The script reads no alone or quiet subjects off a person.
@@ -1290,6 +1471,18 @@ func TestTheOrgChartShowsOnlyWhoSitsWhere(t *testing.T) {
 	}, { // Test 4: No count of reports stands beside a name.
 		Src: js, Name: "orgchart.js",
 		Bad: regexp.MustCompile(`subtreeCount|oc-toggle-n|\+\s*reports\.length|\(n\.childIds \|\| \[\]\)\.length`),
+	}, { // Test 5: The page has no bar for several people.
+		Src: tpl, Name: "orgchart.html", Bad: regexp.MustCompile(`id="oc-contact"`),
+	}, { // Test 6: The script builds no selection of several people.
+		Src: js, Name: "orgchart.js",
+		Bad: regexp.MustCompile(
+			`shiftKey|\bselection\b|selectedPeople|updateContactBar|" selected"|"picked"|oc-contact`),
+	}, { // Test 7: No invite or email goes to several people at once.
+		Src: js, Name: "orgchart.js",
+		Bad: regexp.MustCompile(`downloadICS\(\[|function downloadICS\(people|emails\.join\(`),
+	}, { // Test 8: The stylesheet keeps no selection styles.
+		Src: css, Name: "orgchart.css",
+		Bad: regexp.MustCompile(`\.picked|\.oc-contact|\.oc-cbtn|\.oc-copybox|\.oc-copyin|multi-select`),
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
@@ -1301,6 +1494,11 @@ func TestTheOrgChartShowsOnlyWhoSitsWhere(t *testing.T) {
 	}
 	if !strings.Contains(js, "copyButton(") {
 		t.Error("a person in the org chart cannot be copied")
+	}
+	for _, want := range []string{`data-m="email"`, `data-m="cal"`, `data-m="copy"`, `data-m="slack"`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("a person's card lost its %s contact action", want)
+		}
 	}
 }
 
@@ -1374,17 +1572,20 @@ func TestTheNavSaysWhichQuestionEachGroupAnswers(t *testing.T) {
 			t.Errorf("the sidebar never says %q, so the three questions are invisible again", group)
 		}
 	}
-	// The org chart belongs under the third question: what it now shows that no
-	// other org chart does is which seats hold something alone.
-	thin := strings.Index(full, "Where it is thin")
-	if chart := strings.Index(full, `href="/orgchart"`); thin < 0 || chart < thin {
-		t.Error("the org chart is not under the group about where the organization is thin")
+	// The org chart belongs under the first question: it shows who sits where,
+	// and nothing about what rests on a seat.
+	who, how := strings.Index(full, "Who works on what"), strings.Index(full, "How it was done")
+	if chart := strings.Index(full, `href="/orgchart"`); who < 0 || chart < who || chart > how {
+		t.Error("the org chart is not under the group about who works on what")
 	}
 
-	// With recall off, its heading has to go with it.
+	// With recall and exposure off, their headings have to go with them.
 	bare := render(t, Config{})
 	if strings.Contains(bare, "How it was done") {
 		t.Error("the recall heading renders with no recall view under it")
+	}
+	if strings.Contains(bare, "Where it is thin") {
+		t.Error("the exposure heading renders with no exposure view under it")
 	}
 	if !strings.Contains(bare, "Who works on what") {
 		t.Error("the directory heading vanished; it does not depend on anything optional")

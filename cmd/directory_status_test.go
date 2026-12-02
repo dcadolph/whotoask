@@ -95,6 +95,36 @@ func TestDirectoryPeopleRowKeys(t *testing.T) {
 	}
 }
 
+// TestDirectoryTeamRowKeys verifies the team rows the directory command prints
+// name the team and its size and nothing about what it works on, since a team
+// is a list of people and never an area. The sample's one person carries two
+// subjects, and neither reaches the Billing row.
+func TestDirectoryTeamRowKeys(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	csv := writeOrgCSV(t, dir)
+	if _, _, err := runCmd(t, "index", "--data-dir", dir, "--source", "org-csv", "--file", csv); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	out, _, err := runCmd(t, "directory", "teams", "--json", "--data-dir", dir)
+	if err != nil {
+		t.Fatalf("directory teams: %v", err)
+	}
+	var got struct {
+		Teams []map[string]any `json:"teams"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("decode: %v\n%s", err, out)
+	}
+	if len(got.Teams) != 1 || got.Teams[0]["name"] != "Billing" {
+		t.Fatalf("teams = %v, want the one Billing row", got.Teams)
+	}
+	want := []string{"name", "people"}
+	if diff := cmp.Diff(want, slices.Sorted(maps.Keys(got.Teams[0]))); diff != "" {
+		t.Errorf("team row keys mismatch (-want +got):\n%s", diff)
+	}
+}
+
 // TestStatusReportsFreshnessAndCounts verifies status prints the counts, the
 // per-source sizes, and a build time, so a user can tell what is indexed and how
 // stale it is without re-indexing.

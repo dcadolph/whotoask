@@ -887,19 +887,18 @@ const DIR_SORTS = {
 
 // DIR_COLUMNS are what each view exports, so a download is the table the reader
 // is looking at rather than a dump of the whole index. The people view has no
-// entry, so no roster of people leaves the page as a file.
+// entry, so no roster of people leaves the page as a file, and no column names
+// a person.
 const DIR_COLUMNS = {
   topics: [
     ["Subject", (r) => r.name],
     ["People", (r) => r.people],
     ["Still active", (r) => r.active],
-    ["Lead on record", (r) => r.lead],
   ],
   teams: [
     ["Team", (r) => r.name],
     ["Org", (r) => r.org],
     ["People", (r) => (r.group ? "Not on record" : r.people)],
-    ["Works on", (r) => (r.topics || []).join("; ")],
   ],
   channels: [
     ["Channel", (r) => r.name],
@@ -953,7 +952,7 @@ function fillExport(view, rows) {
 
 // rowText flattens a directory row for filtering.
 function rowText(r) {
-  return [r.name, r.email, r.title, r.team, r.topic, r.org, ...(r.topics || [])]
+  return [r.name, r.email, r.title, r.team, r.topic, r.org]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
@@ -1042,11 +1041,6 @@ function dirTeamRow(t) {
     : t.people + (t.people === 1 ? " person" : " people");
   const sub = [t.org, size].filter(Boolean).join(" · ");
   if (sub) card.appendChild(el("div", "sub", sub));
-  // What the team actually works on, so the row says something about the team
-  // rather than only counting it.
-  if (t.topics && t.topics.length) {
-    card.appendChild(el("p", "exp-also", t.topics.join(", ")));
-  }
   activate(card, () => {
     pendingTeamFacet = t.name;
     dirFilter.value = "";
@@ -1446,32 +1440,28 @@ async function renderExposure() {
         "No joined work found. Index git, Jira, Confluence, or GitHub: those record which subjects one piece of work touched."));
     }
   }
-  // The findings are what goes into a planning conversation, so they leave as a
-  // file rather than as a screenshot of a screen somebody had open once.
+  // The findings leave as a file by subject, which is how a planning
+  // conversation takes them. No column names a person: who a finding rests on
+  // is read on screen, one person at a time.
   if (expStatus && expStatus.parentElement && !expStatus.parentElement.querySelector(".exp-export")) {
     const b = exportButton("Export findings", () => {
       const out = [];
       for (const p of places) {
-        out.push(["System", p.dir, (p.bus || 0) <= 1 ? "sole" : "", p.bus,
-          (p.holders || []).map((h) =>
-            h.name + " " + Math.round(100 * (h.share || 0)) + "%").join("; ")]);
+        out.push(["System", p.dir, (p.bus || 0) <= 1 ? "sole" : "", p.bus]);
       }
       for (const r of risk) {
-        out.push(["Concentration", r.topic, r.level || "", r.busFactor,
-          (r.experts || []).map((e) => e.name + " " + Math.round((e.share || 0) * 100) + "%").join("; ")]);
+        out.push(["Concentration", r.topic, r.level || "", r.busFactor]);
       }
       for (const s of (data.spans || [])) {
-        out.push(["One-person connection", (s.topics || []).join(" + "), "", s.on_record, s.person]);
+        out.push(["One-person connection", (s.topics || []).join(" + "), "", s.on_record]);
       }
       for (const r of (data.regions || [])) {
-        out.push(["Joined work", (r.topics || []).join("; "), "", (r.topics || []).length, r.lead]);
+        out.push(["Joined work", (r.topics || []).join("; "), "", (r.topics || []).length]);
       }
       for (const d of drift) {
-        out.push(["Ownership drift", d.topic, d.why || "", "", "declared " +
-          (d.declared || []).join("; ") + "; on record " + (d.actual || "")]);
+        out.push(["Ownership drift", d.topic, d.why || "", ""]);
       }
-      downloadCSV("whotoask-findings.csv",
-        ["Finding", "Subject", "Detail", "Count", "People"], out);
+      downloadCSV("whotoask-findings.csv", ["Finding", "Subject", "Detail", "Count"], out);
     });
     b.classList.add("exp-export");
     expStatus.parentElement.appendChild(b);

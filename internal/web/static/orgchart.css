@@ -237,21 +237,9 @@ html, body { margin: 0; }
 }
 
 
-/* My team button + multi-select contact */
+/* My team button */
 .oc-btn2 { height: 38px; padding: 0 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: border-color .12s, color .12s, background .12s; }
 .oc-btn2:hover { border-color: var(--accent-2); color: var(--accent-2); background: var(--accent-soft); }
-.oc-node.picked { border-color: var(--accent-2); box-shadow: 0 0 0 2px var(--accent-2), var(--shadow); }
-.oc-node.picked::after { content: "\2713"; position: absolute; top: -8px; right: -8px; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-2); color: var(--bg); font-size: 12px; font-weight: 800; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 6px var(--lift); }
-.oc-contact { position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%); z-index: 4; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
-.oc-contact-row { display: flex; align-items: center; gap: 8px; }
-.oc-copybox { display: flex; gap: 8px; }
-.oc-copyin { flex: 1; min-width: 260px; padding: 7px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; }
-.oc-contact-n { font-size: 13px; font-weight: 600; color: var(--fg); margin-right: 4px; }
-.oc-cbtn { padding: 7px 13px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; transition: border-color .12s, color .12s, background .12s; }
-.oc-cbtn:hover:not(:disabled) { border-color: var(--accent-2); color: var(--accent-2); background: var(--accent-soft); }
-.oc-cbtn:disabled { opacity: 0.45; cursor: default; }
-.oc-cbtn-x { border: none; background: none; color: var(--muted); padding: 7px 10px; }
-.oc-cbtn-x:hover { color: var(--fg); background: none; }
 .oc-toast { position: absolute; bottom: 108px; left: 50%; transform: translateX(-50%) translateY(8px); z-index: 7; padding: 8px 16px; background: var(--fg); color: var(--bg); border-radius: 999px; font-size: 13px; font-weight: 600; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; }
 .oc-toast.on { opacity: 1; transform: translateX(-50%) translateY(0); }
 

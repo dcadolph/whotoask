@@ -6,8 +6,9 @@
 // affordance for leaving with it belongs next to the thing itself rather than
 // in a menu somewhere.
 //
-// This lives apart from any one page because both the app and the org chart
-// need it, and two copies would drift.
+// This lives apart from any one page because both pages load it. The app uses
+// all of it. The org chart uses copyButton alone, to copy one person's seat as
+// text, and writes no file.
 
 // el builds an element in one call, since nearly every one of these needs a
 // class and some text and nothing else.

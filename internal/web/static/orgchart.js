@@ -18,7 +18,6 @@
 		team: document.getElementById("oc-team"),
 		zoomLabel: document.getElementById("oc-zoomlevel"),
 		crumbs: document.getElementById("oc-crumbs"),
-		contact: document.getElementById("oc-contact"),
 	};
 
 	var nodes = new Map();
@@ -29,7 +28,6 @@
 	var rootSet = new Set();
 	var selected = null;
 	var searchMatches = [], searchIdx = -1;
-	var selection = new Set();
 	var view = { tx: 40, ty: 30, scale: 1 };
 	// How much a pinch zooms per wheel event, and the largest single delta that
 	// counts. Trackpads report wildly different magnitudes, so both are needed to
@@ -248,7 +246,6 @@
 			var n = nodes.get(id), d = nodeEl(n);
 			d.style.display = "";
 			d.style.transform = "translate(" + pos.x + "px," + pos.y + "px)";
-			d.classList.toggle("picked", selection.has(id));
 			d.classList.toggle("is-collapsed", collapsed.has(id));
 			maxX = Math.max(maxX, pos.x + NODE_W);
 			maxY = Math.max(maxY, pos.y + d.offsetHeight);
@@ -462,7 +459,7 @@
 			b.onclick = function () {
 				var m = b.getAttribute('data-m');
 				if (m === 'email' && n.email) window.location.href = 'mailto:' + n.email;
-				else if (m === 'cal' && n.email) downloadICS([n]);
+				else if (m === 'cal' && n.email) downloadICS(n);
 				else if (m === 'copy' && n.email) copyText(n.email, 'Copied ' + n.email);
 				else if (m === 'slack') copyText(handleFor(n), 'Copied ' + handleFor(n));
 				var list = el.detail.querySelector('.d-menu-list'); if (list) list.hidden = true;
@@ -500,11 +497,6 @@
 		});
 		if (hit) focusNode(hit); else toast("You (" + me + ") are not in this org.");
 	}
-	function selectedPeople() {
-		var out = [];
-		selection.forEach(function (id) { var n = nodes.get(id); if (n && n.kind === "person") out.push(n); });
-		return out;
-	}
 	function handleFor(p) {
 		var base = p.email ? p.email.split("@")[0] : (p.name || "").toLowerCase().replace(/[^a-z0-9]+/g, ".");
 		return "@" + base.replace(/^\.+|\.+$/g, "");
@@ -513,53 +505,19 @@
 	function icsStamp(d) {
 		return d.getUTCFullYear() + pad2(d.getUTCMonth() + 1) + pad2(d.getUTCDate()) + "T" + pad2(d.getUTCHours()) + pad2(d.getUTCMinutes()) + "00Z";
 	}
-	function downloadICS(people) {
+	// downloadICS hands over a calendar invite with one person, starting at the next hour.
+	function downloadICS(p) {
 		var start = new Date(Date.now() + 3600000); start.setMinutes(0, 0, 0);
 		var end = new Date(start.getTime() + 1800000);
 		var lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//whotoask//org chart//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "BEGIN:VEVENT",
 			"UID:whotoask-" + icsStamp(start) + "@whotoask", "DTSTAMP:" + icsStamp(new Date()), "DTSTART:" + icsStamp(start), "DTEND:" + icsStamp(end),
-			"SUMMARY:whotoask: " + people.map(function (p) { return p.name; }).join(", ")];
-		people.forEach(function (p) { if (p.email) lines.push("ATTENDEE;CN=" + p.name + ";RSVP=TRUE:mailto:" + p.email); });
+			"SUMMARY:whotoask: " + p.name];
+		if (p.email) lines.push("ATTENDEE;CN=" + p.name + ";RSVP=TRUE:mailto:" + p.email);
 		lines.push("END:VEVENT", "END:VCALENDAR");
 		var blob = new Blob([lines.join(String.fromCharCode(13, 10))], { type: "text/calendar;charset=utf-8" });
 		var url = URL.createObjectURL(blob);
 		var a = document.createElement("a"); a.href = url; a.download = "whotoask-event.ics";
 		document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-	}
-	function updateContactBar() {
-		if (!el.contact) return;
-		var people = selectedPeople();
-		if (!people.length) { el.contact.hidden = true; el.contact.innerHTML = ""; return; }
-		var emails = people.map(function (p) { return p.email; }).filter(Boolean);
-		var dis = emails.length ? "" : " disabled";
-		el.contact.hidden = false;
-		el.contact.innerHTML =
-			'<div class="oc-contact-row">' +
-			'<span class="oc-contact-n">' + people.length + ' selected</span>' +
-			'<button class="oc-cbtn" data-c="email"' + dis + '>Email</button>' +
-			'<button class="oc-cbtn" data-c="cal"' + dis + '>Calendar</button>' +
-			'<button class="oc-cbtn" data-c="slack">Slack</button>' +
-			'<button class="oc-cbtn oc-cbtn-x" data-c="clear">Clear</button>' +
-			'</div>' +
-			'<div class="oc-copybox" hidden><input class="oc-copyin" type="text" readonly aria-label="Slack handles"><button class="oc-cbtn oc-copybtn" type="button">Copy</button></div>';
-		el.contact.querySelector('[data-c="email"]').onclick = function () { if (emails.length) window.location.href = "mailto:" + emails.join(","); };
-		el.contact.querySelector('[data-c="cal"]').onclick = function () { if (emails.length) downloadICS(people); };
-		el.contact.querySelector('[data-c="slack"]').onclick = function () {
-			var box = el.contact.querySelector(".oc-copybox"), inp = el.contact.querySelector(".oc-copyin");
-			inp.value = people.map(handleFor).join(" ");
-			box.hidden = false; inp.focus(); inp.select();
-		};
-		el.contact.querySelector(".oc-copybtn").onclick = function () {
-			var inp = el.contact.querySelector(".oc-copyin");
-			inp.focus(); inp.select();
-			var done = function () { toast("Copied"); };
-			if (navigator.clipboard) navigator.clipboard.writeText(inp.value).then(done, function () { try { document.execCommand("copy"); done(); } catch (e) {} });
-			else { try { document.execCommand("copy"); done(); } catch (e) {} }
-		};
-		el.contact.querySelector('[data-c="clear"]').onclick = function () {
-			selection.forEach(function (id) { var d = domNodes.get(id); if (d) d.classList.remove("picked"); });
-			selection.clear(); updateContactBar();
-		};
 	}
 	var _toastT = null;
 	function toast(msg) {
@@ -579,12 +537,6 @@
 			if (!node) return;
 			var id = node.dataset.id;
 			if (tog) { collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id); render(); return; }
-			if (e.shiftKey || e.metaKey || e.ctrlKey) {
-				if (selection.has(id)) selection.delete(id); else selection.add(id);
-				var dn = domNodes.get(id); if (dn) dn.classList.toggle("picked", selection.has(id));
-				updateContactBar();
-				return;
-			}
 			openDetail(id);
 		});
 		el.search.addEventListener("input", function () { searchIdx = -1; render(); });

@@ -39,13 +39,13 @@
           <span class="nav-count" data-count="teams"></span></a>
         <a href="#/topics" data-view="topics">Topics
           <span class="nav-count" data-count="topics"></span></a>
+        <a href="/orgchart">Org chart</a>
 
         {{if .Recall}}<p class="nav-group">How it was done</p>
         <a href="#/recall" data-view="recall">Recall</a>{{end}}
 
-        <p class="nav-group">Where it is thin</p>
-        {{if .Exposure}}<a href="#/exposure" data-view="exposure">Exposure</a>{{end}}
-        <a href="/orgchart">Org chart</a>
+        {{if .Exposure}}<p class="nav-group">Where it is thin</p>
+        <a href="#/exposure" data-view="exposure">Exposure</a>{{end}}
 
         {{if .CLI}}<a class="nav-tool" href="#/cli" data-view="cli">Command line</a>{{end}}
         <button id="fb-how" class="nav-tool nav-tool-btn" type="button">Tell us how it went</button>
@@ -282,7 +282,7 @@
   </div>
 
   <script src="/static/portable.js?v=1"></script>
-  <script src="/static/app.js?v=41"></script>
+  <script src="/static/app.js?v=42"></script>
   <script src="/static/story.js?v=3"></script>
 </body>
 </html>

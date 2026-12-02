@@ -59,7 +59,9 @@ type DirectoryChannel struct {
 	Members int `json:"members"`
 }
 
-// DirectoryTeam is one row of the team directory.
+// DirectoryTeam is one row of the team directory. It names the team and how
+// many people are on it, and never what the team works on: a team is a list of
+// people and never an area.
 type DirectoryTeam struct {
 	// Name is the team name.
 	Name string `json:"name"`
@@ -72,9 +74,6 @@ type DirectoryTeam struct {
 	// on record, so it is not a team of record and its People is unknown rather
 	// than zero.
 	Group bool `json:"group,omitempty"`
-	// Topics are what the team works on most, so the row says something about
-	// the team rather than only counting it.
-	Topics []string `json:"topics,omitempty"`
 }
 
 // DirectoryTopic is one row of the topic directory.
@@ -100,24 +99,20 @@ func BuildDirectory(ix *index.Index) Directory {
 
 	teamSize := make(map[model.ID]int)
 	topicSize := make(map[model.ID]int)
-	// What each team's people work on, summed, so a team row can say what the
-	// team is about instead of only how many are in it.
-	teamWeight := make(map[model.ID]map[model.ID]float64)
 	var squads []DirectoryTeam
-	// People run in ID order: a team's topic weights sum one share per member,
-	// and in map order those sums differ in their last digits between runs.
+	// People run in ID order, so rows that sort equal land in the same order every run.
 	for _, id := range slices.Sorted(maps.Keys(g.People)) {
 		p := g.People[id]
 		// A group named as a CODEOWNERS owner is a team, not a person: it
-		// belongs on the teams list with the areas it was declared over, and
-		// its membership is unknown here rather than zero-sized.
+		// belongs on the teams list marked as a group, and its membership is
+		// unknown here rather than zero-sized.
 		if util.NamesATeam(string(p.ID)) {
 			name := p.Name
 			if name == "" {
 				name = string(p.ID)
 			}
 			squads = append(squads, DirectoryTeam{
-				Name: name, Group: true, Topics: salientTopics(ix, p.Topics, 4),
+				Name: name, Group: true,
 			})
 			continue
 		}
@@ -135,16 +130,6 @@ func BuildDirectory(ix *index.Index) Directory {
 		if t := g.Teams[p.TeamID]; t != nil {
 			row.Team = t.Name
 			teamSize[p.TeamID]++
-			into := teamWeight[p.TeamID]
-			if into == nil {
-				into = make(map[model.ID]float64)
-				teamWeight[p.TeamID] = into
-			}
-			for tid, w := range p.Topics {
-				if g.Topics[tid].Salient() {
-					into[tid] += w
-				}
-			}
 		}
 		if o := g.Orgs[p.OrgID]; o != nil {
 			row.Org = o.Name
@@ -176,10 +161,7 @@ func BuildDirectory(ix *index.Index) Directory {
 	})
 
 	for tid, t := range g.Teams {
-		row := DirectoryTeam{
-			Name: t.Name, People: teamSize[tid],
-			Topics: topTopics(teamWeight[tid], 4),
-		}
+		row := DirectoryTeam{Name: t.Name, People: teamSize[tid]}
 		if o := g.Orgs[t.OrgID]; o != nil {
 			row.Org = o.Name
 		}

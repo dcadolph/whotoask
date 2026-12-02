@@ -137,6 +137,34 @@ func TestMCPDirectoryPeopleRowKeys(t *testing.T) {
 	}
 }
 
+// TestMCPDirectoryTeamRowKeys verifies every team row the MCP directory tool
+// returns names the team, its org, and its size, and never what the team works
+// on, since a team is a list of people and never an area.
+func TestMCPDirectoryTeamRowKeys(t *testing.T) {
+	t.Parallel()
+	got := runMCP(t, savedDemo(t), `{"jsonrpc":"2.0","id":1,"method":"tools/call",`+
+		`"params":{"name":"whotoask_directory","arguments":{"kind":"teams"}}}`+"\n")
+	r, ok := got[1]
+	if !ok || len(r.Result.Content) == 0 || r.Result.IsError {
+		t.Fatalf("whotoask_directory teams: no answer: %+v", r)
+	}
+	var teams []map[string]any
+	if err := json.Unmarshal([]byte(r.Result.Content[0].Text), &teams); err != nil {
+		t.Fatalf("decode teams: %v", err)
+	}
+	if len(teams) == 0 {
+		t.Fatal("whotoask_directory teams: no rows")
+	}
+	allowed := []string{"group", "name", "org", "people"}
+	for _, row := range teams {
+		for _, k := range slices.Sorted(maps.Keys(row)) {
+			if !slices.Contains(allowed, k) {
+				t.Errorf("team row %v carries %q", row["name"], k)
+			}
+		}
+	}
+}
+
 // runMCP feeds the request lines to the MCP server over stdio against the data
 // directory and returns each reply by its request id.
 func runMCP(t *testing.T, dir, requests string) map[int]mcpReply {

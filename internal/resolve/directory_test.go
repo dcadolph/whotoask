@@ -117,9 +117,64 @@ func TestDirectoryPeopleRowsHoldNoSubjects(t *testing.T) {
 	}
 }
 
+// TestDirectoryTeamRowsHoldNoSubjects checks a team row names the team and its
+// size and nothing about what it works on: a team is a list of people and never
+// an area. Its JSON holds exactly the keys below, so subjects summed from the
+// members' records, or declared over a CODEOWNERS group, cannot come back
+// unnoticed.
+func TestDirectoryTeamRowsHoldNoSubjects(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Build([]connector.Record{{
+		Kind: connector.KindPerson, Email: "zoe@x.com", Name: "Zoe Lang",
+		Team: "Billing", Org: "Payments", Topics: []string{"billing", "retries"}, Source: "t",
+	}, {
+		Kind: connector.KindPerson, Email: "al@x.com", Name: "Al Ono",
+		Team: "Billing", Org: "Payments", Topics: []string{"billing"}, Source: "t",
+	}, {
+		Kind: connector.KindPerson, Name: "@grafana/alerting-squad",
+		PersonID: "codeowners:grafana/alerting-squad",
+		Topics:   []string{"alerting", "silences"}, Source: "codeowners", Weight: 1,
+	}})
+	rows := make(map[string]DirectoryTeam)
+	for _, team := range BuildDirectory(ix).Teams {
+		rows[team.Name] = team
+	}
+	tests := []struct {
+		Name     string
+		WantKeys []string
+	}{{ // Test 0: A team of record names itself, its org, and its size.
+		Name:     "Billing",
+		WantKeys: []string{"name", "org", "people"},
+	}, { // Test 1: A CODEOWNERS group is marked as one, with no subjects.
+		Name:     "@grafana/alerting-squad",
+		WantKeys: []string{"group", "name", "people"},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			row, ok := rows[test.Name]
+			if !ok {
+				t.Fatalf("no team row for %s", test.Name)
+			}
+			raw, err := json.Marshal(row)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if diff := cmp.Diff(test.WantKeys, slices.Sorted(maps.Keys(got))); diff != "" {
+				t.Errorf("team row keys mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // TestDirectoryRoutesSquadsToTeams covers the CODEOWNERS group owner: a
-// @org/team handle is a team on the teams list, carrying the areas it was
-// declared over, and never a person on the people list.
+// @org/team handle is a team on the teams list, marked as a group with its
+// membership unknown, and never a person on the people list.
 func TestDirectoryRoutesSquadsToTeams(t *testing.T) {
 	t.Parallel()
 	ix := index.New()
@@ -156,9 +211,6 @@ func TestDirectoryRoutesSquadsToTeams(t *testing.T) {
 		if topic.Name == "alerting" || topic.Name == "silences" {
 			t.Errorf("topic %q counted the squad as a person: %+v", topic.Name, topic)
 		}
-	}
-	if len(squad.Topics) == 0 {
-		t.Errorf("squad row carries no areas: %+v", squad)
 	}
 }
 
