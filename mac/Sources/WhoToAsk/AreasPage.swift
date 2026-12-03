@@ -50,7 +50,7 @@ struct AreasPage: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.secondText.swiftUI)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 564, alignment: .leading)
+                        .measured()
                         .padding(.top, 24)
                 }
             }
