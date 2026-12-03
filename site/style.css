@@ -101,6 +101,11 @@ p b { color: var(--fg); font-weight: 600; }
 
 /* Sections take turns on the background so each reads as its own room. */
 .band { padding: clamp(64px, 9vw, 112px) 0; }
+.watch video {
+  display: block; width: min(980px, 100%); height: auto; aspect-ratio: 16 / 9;
+  margin: clamp(32px, 4vw, 48px) auto 0;
+  border-radius: 18px; border: 1px solid var(--line); background: #000;
+}
 .warm { background: linear-gradient(180deg, var(--cream), var(--cream2)); border-block: 1px solid var(--line); }
 .saddle { background: linear-gradient(135deg, var(--cognac), var(--saddle)); color: var(--band-fg); }
 .saddle h2 { color: var(--white); }
