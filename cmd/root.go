@@ -121,8 +121,8 @@ sources you connect (such as git, Slack, GitHub, Jira, Confluence, PagerDuty, an
 your org chart) with the people to talk to and the channels to ask in, best match
 first. With --mode llm, a model you choose sets the order instead.
 
-The order describes the record, not the person. It is not for performance
-reviews, layoffs, or any other employment decision.
+The order describes the record, not the person. It is not for judging anyone:
+not in performance reviews, pay, discipline, or layoffs.
 
 Start with a repository you already have, then ask a question. To try it on a
 built-in sample company first, run whotoask demo.`,

@@ -417,8 +417,8 @@ public struct PersonRisk: Equatable, Sendable {
     // alsoHeading heads the subjects the person is on record for and does not lead.
     public static let alsoHeading = "On record, not the lead"
     // notice is the use notice every surface that reports on people carries.
-    public static let notice = "WhoToAsk describes the record, not the person. Its findings must "
-        + "not be used for performance reviews, layoffs, or any other employment decision."
+    public static let notice = "WhoToAsk describes the record, not the person. Do not use it to judge "
+        + "anyone: not in performance reviews, pay, discipline, or layoffs."
 
     // init sorts answer's subjects and names alphabetically for the window.
     public init(_ answer: DepartureAnswer) {

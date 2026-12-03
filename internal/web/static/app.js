@@ -4,8 +4,8 @@
 
 // NOT_FOR is the use the findings must never be put to. It appears wherever
 // the page describes a person's record, so it travels with the finding.
-const NOT_FOR = "Its findings must not be used for performance reviews, layoffs, "
-  + "or any other employment decision.";
+const NOT_FOR = "Do not use WhoToAsk to judge anyone: "
+  + "not in performance reviews, pay, discipline, or layoffs.";
 
 const form = document.getElementById("ask-form");
 const qInput = document.getElementById("q");

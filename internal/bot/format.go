@@ -10,8 +10,8 @@ import (
 // notFor closes every answer that names people. It is the sentence every other
 // surface carries, so a reply quoted into a thread keeps it.
 const notFor = "WhoToAsk describes the record, not the person. " +
-	"Its findings must not be used for performance reviews, layoffs, " +
-	"or any other employment decision."
+	"Do not use it to judge anyone: " +
+	"not in performance reviews, pay, discipline, or layoffs."
 
 // Format renders an answer as Slack mrkdwn. Every value drawn from the query or
 // the graph is escaped, so text like <!channel> or <@Uxxx> renders as literal

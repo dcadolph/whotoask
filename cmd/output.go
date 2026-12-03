@@ -52,8 +52,10 @@ const notForLine = "WhoToAsk reads the record your team's tools keep. " +
 
 // notForSentence is the one sentence every surface that reports on people
 // carries, the assessment summary and the MCP tool descriptions among them.
-const notForSentence = "Its findings must not be used for performance reviews, layoffs, " +
-	"or any other employment decision."
+const notForSentence = "Do not use WhoToAsk to judge anyone: " + notForList
+
+// notForList names the uses the findings must never be put to.
+const notForList = "not in performance reviews, pay, discipline, or layoffs."
 
 // renderNotFor writes notForLine as the last line of a finding.
 func renderNotFor(w io.Writer, s style) {

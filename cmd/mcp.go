@@ -131,7 +131,8 @@ func registerRecallTool(srv *mcp.Server, res *recall.Resolver, me model.ID, noMe
 
 // mcpNotFor closes every tool description, so the calling model reads the
 // limit on use alongside what the tool does.
-const mcpNotFor = " WhoToAsk describes the record, not the person. " + notForSentence
+const mcpNotFor = " WhoToAsk describes the record, not the person. " +
+	"Do not use it to judge anyone: " + notForList
 
 // registerMCPTools wires the ask, person, and directory tools over the engine.
 func registerMCPTools(srv *mcp.Server, eng *engine.Engine, embedModel, ollamaURL string) {

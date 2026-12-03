@@ -37,8 +37,8 @@ under how many people with an open account are on record for it: nobody, one,
 two, or three or more. A folder matches the subject of its last folder name and
 every subject stated by a folder beneath it.
 
-WhoToAsk describes the record, not the person. Its findings must not be used
-for performance reviews, layoffs, or any other employment decision.
+WhoToAsk describes the record, not the person. Do not use it to judge anyone:
+not in performance reviews, pay, discipline, or layoffs.
 
 Deterministic arithmetic over the graph, no model needed.
 
