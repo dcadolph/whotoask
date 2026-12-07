@@ -127,14 +127,6 @@ type teamsPost struct {
 	text string
 	// created is when it was sent.
 	created time.Time
-	// root is the id of the thread's root, the message's own id for a root.
-	root string
-	// rootURL opens the thread.
-	rootURL string
-	// isRoot marks a thread's first message.
-	isRoot bool
-	// attachments are the names of attached files.
-	attachments []string
 }
 
 // teamsDrops counts messages left out of a read, by why.
@@ -168,7 +160,7 @@ func (t *Teams) Fetch(ctx context.Context) ([]Record, error) {
 	read, consecFailed := 0, 0
 	var lastFailure error
 	for i, ch := range channels {
-		posts, pos, err := t.readChannel(ctx, ch, tenant, window, start, &drops)
+		posts, threads, pos, err := t.readChannel(ctx, ch, tenant, window, start, &drops)
 		if err != nil && ctx.Err() != nil {
 			return nil, fmt.Errorf("teams messages for %s: %w", ch.name, err)
 		}
@@ -203,6 +195,9 @@ func (t *Teams) Fetch(ctx context.Context) ([]Record, error) {
 		chRec, authorText, authorLatest := teamsChannelRecord(ch, posts)
 		records = append(records, chRec)
 		records = append(records, teamsAuthorRecords(authorText, authorLatest)...)
+		if t.opts.Episodes {
+			t.episodes = append(t.episodes, t.threadEpisodes(ch, threads, tenant)...)
+		}
 		read++
 		fmt.Fprintf(t.opts.Log, "teams: indexed %s (%d messages)\n", ch.name, len(posts))
 	}
@@ -294,10 +289,12 @@ func (t *Teams) wanted(ch graph.Channel, tenant string) bool {
 // the window and the channel's previous cursor, and returns them with the
 // position the next read resumes from. Graph lists roots newest reply chain
 // first, so the read stops at the first root whose chain is older than the
-// bound. A channel that lists oldest first is read whole.
+// bound. A channel that lists oldest first is read whole. When episodes are
+// asked for it also returns each root that gained a counted reply, with its
+// whole reply chain oldest first.
 func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string, window, start time.Time,
 	drops *teamsDrops,
-) ([]teamsPost, Position, error) {
+) ([]teamsPost, []graph.Message, Position, error) {
 	prev := t.opts.Resume[ch.channel.ID]
 	bound := window
 	if prev.Cursor.After(bound) {
@@ -305,9 +302,10 @@ func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string,
 	}
 	b := newBoundary(prev, start, 0)
 	var posts []teamsPost
+	var threads []graph.Message
 	var firstChain time.Time
 	roots, whole, capped := 0, false, false
-	count := func(m graph.Message, key, rootID, rootURL string, isRoot bool) bool {
+	count := func(m graph.Message, key string) bool {
 		if m.CreatedDateTime.Before(bound) {
 			return true
 		}
@@ -318,13 +316,9 @@ func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string,
 		if b.counted(key, m.CreatedDateTime) {
 			return true
 		}
-		names := make([]string, 0, len(m.Attachments))
-		for _, a := range m.Attachments {
-			names = append(names, a.Name)
-		}
 		posts = append(posts, teamsPost{
 			author: author.ID, authorName: author.DisplayName, text: teamsText(m),
-			created: m.CreatedDateTime, root: rootID, rootURL: rootURL, isRoot: isRoot, attachments: names,
+			created: m.CreatedDateTime,
 		})
 		if len(posts) >= t.opts.MaxMessages {
 			capped = true
@@ -344,22 +338,27 @@ func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string,
 		case !whole && chain.Before(bound):
 			return false
 		}
-		if !count(root, root.ID, root.ID, root.WebURL, true) {
+		if !count(root, root.ID) {
 			return false
 		}
 		replies := slices.Clone(root.Replies)
 		slices.SortStableFunc(replies, func(a, b graph.Message) int {
 			return a.CreatedDateTime.Compare(b.CreatedDateTime)
 		})
+		before, more := len(posts), true
 		for _, r := range replies {
-			if !count(r, root.ID+"/"+r.ID, root.ID, root.WebURL, false) {
-				return false
+			if more = count(r, root.ID+"/"+r.ID); !more {
+				break
 			}
 		}
-		return true
+		if t.opts.Episodes && len(posts) > before {
+			root.Replies = replies
+			threads = append(threads, root)
+		}
+		return more
 	})
 	if err != nil {
-		return nil, Position{}, err
+		return nil, nil, Position{}, err
 	}
 	if capped {
 		fmt.Fprintf(t.opts.Log, "teams: %s hit the %d message cap; older messages skipped\n",
@@ -369,7 +368,7 @@ func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string,
 	if pos.Cursor.IsZero() {
 		pos = Position{Cursor: bound}
 	}
-	return posts, pos, nil
+	return posts, threads, pos, nil
 }
 
 // teamsAuthor returns a message's sender when the message counts: a live

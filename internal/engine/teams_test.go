@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -288,7 +290,8 @@ func TestTeamsPrivateDeniedByPolicy(t *testing.T) {
 }
 
 // TestTeamsArchiveNeedsKey verifies keeping the words of Teams conversations is
-// refused with no index key, before any request is sent, and allowed with one.
+// refused with no index key, before any request is sent, and allowed with one,
+// and that the kept words reach disk only sealed under that key.
 func TestTeamsArchiveNeedsKey(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -307,8 +310,9 @@ func TestTeamsArchiveNeedsKey(t *testing.T) {
 			clock := time.Now()
 			var log bytes.Buffer
 			x := teamsIndexer(t, creds, &clock, &log)
+			var c vault.Codec
 			if test.Keyed {
-				c := testKeyCodec(t)
+				c = testKeyCodec(t)
 				x.Codec = func() (vault.Codec, error) { return c, nil }
 			}
 			req := IndexRequest{Source: "teams"}
@@ -320,6 +324,32 @@ func TestTeamsArchiveNeedsKey(t *testing.T) {
 			read := fake.Calls("/token") > signIns
 			if read != (test.Want == nil) {
 				t.Errorf("read = %v, want %v", read, test.Want == nil)
+			}
+			raw, err := os.ReadFile(x.Dir.Episodes())
+			if !test.Keyed {
+				if !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("episodes file read = %v, want it absent", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("read episodes: %v", err)
+			}
+			for _, words := range []string{"ledger", "Ledger", "Reconciliation", "Friday"} {
+				if bytes.Contains(raw, []byte(words)) {
+					t.Errorf("episodes file holds %q unsealed", words)
+				}
+			}
+			store, err := NewStore(x.Dir, c).LoadEpisodes()
+			if err != nil {
+				t.Fatalf("load episodes: %v", err)
+			}
+			ep, ok := store.Episode("teams:c-general:r1")
+			if !ok {
+				t.Fatalf("thread not stored")
+			}
+			if got := ep.ArchiveText(); !strings.Contains(got, "Reconciliation job is ready") {
+				t.Errorf("archive = %q, want the reply kept under the key", got)
 			}
 		})
 	}
