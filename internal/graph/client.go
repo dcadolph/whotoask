@@ -62,8 +62,8 @@ func (u User) ManagerEmail() string {
 
 // Client reads users from Microsoft Graph.
 type Client struct {
-	// token is the bearer token; it is never serialized or logged.
-	token string
+	// tokens supplies the bearer token; it is never serialized or logged.
+	tokens TokenSource
 	// baseURL is the Graph root, overridable for a sovereign cloud or tests.
 	baseURL string
 	// http performs requests.
@@ -93,13 +93,24 @@ func WithBaseURL(u string) Option {
 	}
 }
 
-// New returns a Client for token. It panics on an empty token; callers validate
-// token presence before constructing the client.
+// New returns a Client for a fixed token. It panics on an empty token; callers
+// validate token presence before constructing the client.
 func New(token string, opts ...Option) *Client {
 	if token == "" {
 		panic("graph: New requires a non-empty token")
 	}
-	c := &Client{token: token, baseURL: defaultBaseURL, http: httputil.NewClient(apiTimeout), maxRetries: 3}
+	return NewWithTokens(TokenSourceFunc(func(context.Context) (string, error) {
+		return token, nil
+	}), opts...)
+}
+
+// NewWithTokens returns a Client that asks src for a token on every request, so
+// a sign-in can renew it mid-run. It panics on a nil src.
+func NewWithTokens(src TokenSource, opts ...Option) *Client {
+	if src == nil {
+		panic("graph: NewWithTokens requires a TokenSource")
+	}
+	c := &Client{tokens: src, baseURL: defaultBaseURL, http: httputil.NewClient(apiTimeout), maxRetries: 3}
 	for _, o := range opts {
 		o(c)
 	}
@@ -172,10 +183,15 @@ func (c *Client) Ping(ctx context.Context) error {
 }
 
 // getURL performs one GET against a full URL and decodes the body into out. It
-// takes a full URL so a Graph nextLink is followed as-is.
-func (c *Client) getURL(ctx context.Context, endpoint string, out any) error {
-	return failure(httputil.GetJSON(ctx, c.http, c.maxRetries, endpoint, out,
-		"Authorization", "Bearer "+c.token, "Accept", "application/json"))
+// takes a full URL so a Graph nextLink is followed as-is. Extra headers come as
+// pairs of name then value.
+func (c *Client) getURL(ctx context.Context, endpoint string, out any, headers ...string) error {
+	token, err := c.tokens.Token(ctx)
+	if err != nil {
+		return err
+	}
+	all := append([]string{"Authorization", "Bearer " + token, "Accept", "application/json"}, headers...)
+	return failure(httputil.GetJSON(ctx, c.http, c.maxRetries, endpoint, out, all...))
 }
 
 // failure names this package in an error from a shared helper, and maps it onto

@@ -1,6 +1,6 @@
-// Package graph reads an organization's people and reporting lines from
-// Microsoft Graph, the live directory behind Entra ID. It is the org-chart
-// source that stays current without re-exporting a CSV.
+// Package graph reads an organization's people, reporting lines, and Microsoft
+// Teams channels from Microsoft Graph, the live directory behind Entra ID. The
+// org chart part is the source that stays current without re-exporting a CSV.
 package graph
 
 import "errors"
@@ -16,4 +16,8 @@ var (
 	// produces. The read fails outright rather than passing a partial
 	// directory off as the organization.
 	ErrPagination = errors.New("pagination broken")
+	// ErrSignIn marks a refused sign-in, token exchange, or refresh.
+	ErrSignIn = errors.New("sign-in refused")
+	// ErrNotFound marks a user the directory does not list.
+	ErrNotFound = errors.New("not found")
 )
