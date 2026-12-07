@@ -435,6 +435,8 @@ Common fixes:
 | Private or shared channels are missing        | Add `--include-private`. Denied if org policy pins `private_channels: deny`.             |
 | "read less than a day ago"                    | A refresh reads Teams once a day. `whotoask index --source teams --merge` reads it now. |
 
+Someone whose Microsoft account was removed before Teams was first read cannot be tied to their org chart entry by Teams alone, and an org chart read from Microsoft Graph while their account still existed ties them by id.
+
 There is no Teams bot. The Slack bot and the web UI cover the same ask-from-chat need.
 
 ## Connect everything
