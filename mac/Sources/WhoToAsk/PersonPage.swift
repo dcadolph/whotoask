@@ -133,8 +133,9 @@ struct PersonPage: View {
         }
     }
 
-    // contact is the link that opens a conversation, then the email on its own line. A closed
-    // account shows only that it is closed.
+    // contact is every message link, one per line and Slack first, or the first other link when
+    // there is no message link, then the email on its own line. A closed account shows only that
+    // it is closed.
     @ViewBuilder private var contact: some View {
         let links = SearchModel.contactLinks(person.links ?? [], deactivated: person.isDeactivated)
         let email = person.email ?? ""
@@ -144,7 +145,7 @@ struct PersonPage: View {
             Text("None on record").foregroundStyle(Palette.secondText.swiftUI)
         } else {
             VStack(alignment: .leading, spacing: 0) {
-                if let link = links.first {
+                ForEach(Self.shown(links), id: \.self) { link in
                     Button(Self.title(link)) { model.openLink(link) }
                         .buttonStyle(.plain)
                         .foregroundStyle(Palette.link.swiftUI)
@@ -161,9 +162,17 @@ struct PersonPage: View {
         }
     }
 
-    // title names the app a link opens.
+    // shown is the contact links the page lists: every message link, Slack first, or the first
+    // other link when there is no message link.
+    static func shown(_ links: [String]) -> [String] {
+        let messages = MessageLink.messages(links)
+        return messages.isEmpty ? Array(links.prefix(1)) : messages
+    }
+
+    // title names the app a link opens: "Message in Slack", "Message in Teams", or "Open" and the
+    // link's scheme.
     static func title(_ link: String) -> String {
-        link.hasPrefix("slack:") ? "Message in Slack" : "Open \(URL(string: link)?.scheme ?? "link")"
+        MessageLink.app(for: link).map { "Message in \($0)" } ?? "Open \(URL(string: link)?.scheme ?? "link")"
     }
 
     // pair is a label in 11 semibold second text over its value in 13.

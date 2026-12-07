@@ -20,4 +20,16 @@ struct ChatAppTests {
     @Test func missing() {
         #expect(ChatApp.name(for: nil) == "Not known")
     }
+
+    // label puts "#" before a name with no space, such as a Slack channel's, and leaves a name
+    // with a space, such as a Teams channel's, as it is.
+    @Test(arguments: [
+        ("payments", "#payments"),
+        ("payments-oncall", "#payments-oncall"),
+        ("Payments / General", "Payments / General"),
+        ("", ""),
+    ])
+    func label(name: String, want: String) {
+        #expect(ChatApp.label(name) == want)
+    }
 }

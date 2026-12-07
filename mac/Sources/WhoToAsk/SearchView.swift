@@ -603,7 +603,7 @@ struct ChannelRow: View {
     var body: some View {
         HStack(spacing: 8) {
             if let url = channel.url, SearchModel.openable(url) != nil {
-                Button("#\(channel.name)") { model.openLink(url) }
+                Button(ChatApp.label(channel.name)) { model.openLink(url) }
                     .buttonStyle(.plain)
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.link.swiftUI)
@@ -615,7 +615,7 @@ struct ChannelRow: View {
                     .foregroundStyle(Palette.secondText.swiftUI)
                     .accessibilityHidden(true)
             } else {
-                Text("#\(channel.name)").font(.system(size: 13)).foregroundStyle(Palette.text.swiftUI)
+                Text(ChatApp.label(channel.name)).font(.system(size: 13)).foregroundStyle(Palette.text.swiftUI)
             }
         }
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)

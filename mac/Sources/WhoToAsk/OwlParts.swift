@@ -44,7 +44,7 @@ final class WindowRequest: ObservableObject {
 struct PersonCard: View {
     // person is the person shown.
     let person: PersonDetail
-    // model opens the person's Slack link.
+    // model opens the person's message links.
     @ObservedObject var model: SearchModel
     // openInWindow opens the window on this person.
     let openInWindow: () -> Void
@@ -84,8 +84,14 @@ struct PersonCard: View {
                 .padding(.top, 12)
             }
             HStack(spacing: 8) {
-                if let slack {
-                    Button("Message in Slack") { model.openLink(slack) }.buttonStyle(MainFaceButton())
+                ForEach(Array(messages.enumerated()), id: \.offset) { index, message in
+                    if index == 0 {
+                        Button("Message in \(message.app)") { model.openLink(message.link) }
+                            .buttonStyle(MainFaceButton())
+                    } else {
+                        Button("Message in \(message.app)") { model.openLink(message.link) }
+                            .buttonStyle(PlainFaceButton())
+                    }
                 }
                 Button("Open in Window", action: openInWindow).buttonStyle(PlainFaceButton())
             }
@@ -100,10 +106,14 @@ struct PersonCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // slack is the person's Slack link, nil for a closed account or a person with none.
-    private var slack: String? {
-        SearchModel.contactLinks(person.links ?? [], deactivated: person.isDeactivated)
-            .first { $0.lowercased().hasPrefix("slack:") }
+    // messages are the person's message links, one per app, Slack first. A closed account has none.
+    var messages: [(app: String, link: String)] {
+        var seen = Set<String>()
+        let links = SearchModel.contactLinks(person.links ?? [], deactivated: person.isDeactivated)
+        return MessageLink.messages(links).compactMap { link in
+            guard let app = MessageLink.app(for: link), seen.insert(app).inserted else { return nil }
+            return (app, link)
+        }
     }
 
     // roleLine is the title and team in second text, led by "Account closed." for a closed account.
@@ -197,7 +207,7 @@ struct KeyHints: View {
         .padding(.top, 1)
     }
 
-    // owl picks the hints for what the owl shows. Return messages a person with a Slack link and
+    // owl picks the hints for what the owl shows. Return messages a person with a message link and
     // shows anyone else, opens a marked channel or pin, or asks a marked saved question, and the
     // hint says which. Tab and Shift Tab show while they would move the mark.
     @MainActor
@@ -225,15 +235,15 @@ struct KeyHints: View {
             ? [] : [KeyHint(key: "⇥", word: "Channels", help: "Mark the first channel to ask in")]
         if let detail = model.detail {
             let links = SearchModel.contactLinks(detail.links ?? [], deactivated: detail.isDeactivated)
-            let slack = links.contains { $0.lowercased().hasPrefix("slack:") }
-            var hints = slack ? [KeyHint(key: "↩", word: "Message", help: "Open a Slack message to this person")] : []
+            let app = MessageLink.preferred(links).flatMap(MessageLink.app(for:))
+            var hints = app.map { [KeyHint(key: "↩", word: "Message", help: "Open a \($0) message to this person")] } ?? []
             hints += [window, KeyHint(key: "esc", word: "Back", help: "Go back to the answer")]
             return hints
         }
         guard let marked = model.marked else { return [window] }
         if marked.isReachable {
             return [
-                KeyHint(key: "↩", word: "Message", help: "Open a Slack message to the marked person"),
+                KeyHint(key: "↩", word: "Message", help: "Open a message to the marked person"),
                 KeyHint(key: "⌘↩", word: "Person", help: "Show the marked person here"),
             ] + channels + [window]
         }

@@ -534,6 +534,26 @@ struct LinkTests {
         #expect(model.detail == nil)
     }
 
+    // Test 3: Enter on a person with a Teams link sorted ahead of their Slack link opens Slack, and
+    // on a person whose only message link is Teams opens Teams.
+    @Test func enterPrefersSlackThenTeams() async throws {
+        let teams = "https://teams.microsoft.com/l/chat/0/0?tenantId=t1&users=ada%40example.com"
+        for (change, want) in [("\"\(teams)\",\"slack://user?", "slack"), ("\"\(teams)\",\"x-gone://user?", "https")] {
+            let dir = try demoDir()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            try editIndex(dir) { $0.replacingOccurrences(of: "\"slack://user?", with: change) }
+            let opened = Opened()
+            let core = try Core.open(dir: dir, key: "", secrets: KeychainSecrets())
+            let model = SearchModel(core: core, opener: opened.open)
+            model.query = "terraform"
+            await model.submit()
+            let first = try #require(model.people.first)
+            #expect(try await core.person(first.id).links?.first == teams)
+            #expect(opened.urls.map(\.scheme) == [want])
+            #expect(opened.urls.first.map { MessageLink.app(for: $0.absoluteString) } == (want == "slack" ? "Slack" : "Teams"))
+        }
+    }
+
     // editIndex rewrites the plain index in dir through change, and fails if change does nothing.
     private func editIndex(_ dir: URL, _ change: (String) -> String) throws {
         let file = dir.appendingPathComponent("index.json")

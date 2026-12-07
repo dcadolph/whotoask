@@ -463,6 +463,60 @@ function safeHref(url) {
   var s = String(url == null ? "" : url).trim();
   return /^(https?:|mailto:)/i.test(s) ? s : "#";
 }
+
+// messageApp names the chat app a link messages a person in: "slack" for a
+// slack link, "teams" for an https link to a Teams chat, and "" for any other.
+// The core's messageApp and the Mac app's MessageLink apply the same rule.
+function messageApp(url) {
+  let u;
+  try {
+    u = new URL(String(url == null ? "" : url));
+  } catch (e) {
+    return "";
+  }
+  if (u.protocol === "slack:") return "slack";
+  if (u.protocol === "https:" && u.hostname === "teams.microsoft.com" && u.pathname.startsWith("/l/chat/")) {
+    return "teams";
+  }
+  return "";
+}
+
+// CHAT_APPS maps a link's host, or the domain it ends in, to the chat app's
+// name, as the Mac app's ChatApp does.
+const CHAT_APPS = [
+  ["slack.com", "Slack"],
+  ["teams.microsoft.com", "Teams"],
+  ["teams.live.com", "Teams"],
+  ["discord.com", "Discord"],
+  ["chat.google.com", "Google Chat"],
+  ["zoom.us", "Zoom"],
+  ["mattermost.com", "Mattermost"],
+  ["webex.com", "Webex"],
+];
+
+// chatAppName names the app a channel's link opens. A host the list does not
+// know is shown as the host itself, and a link with no host gives "".
+function chatAppName(url) {
+  let host = "";
+  try {
+    host = new URL(String(url == null ? "" : url)).hostname.toLowerCase();
+  } catch (e) {
+    return "";
+  }
+  for (const [domain, name] of CHAT_APPS) {
+    if (host === domain || host.endsWith("." + domain)) return name;
+  }
+  return host.startsWith("www.") ? host.slice(4) : host;
+}
+
+// channelLabel shows a channel's name with a leading "#" when the name has no
+// space. Slack names never hold one, and every Teams name does, as in
+// "Payments / General", which is shown as it is.
+function channelLabel(name) {
+  const s = String(name == null ? "" : name);
+  if (s === "" || s.includes(" ")) return s;
+  return "#" + s;
+}
 function showProfile(p) {
   closeProfile();
   const backdrop = el("div", "modal-backdrop");
@@ -500,6 +554,16 @@ function showProfile(p) {
     mail.href = "mailto:" + p.email;
     v.appendChild(mail);
     row("Email", v);
+  }
+  const teamsChat = p.deactivated ? "" : (p.links || []).find((link) => messageApp(link) === "teams");
+  if (teamsChat) {
+    const chat = el("a", "detail-action", "Message in Teams");
+    chat.href = safeHref(teamsChat);
+    chat.target = "_blank";
+    chat.rel = "noopener";
+    const v = el("span", "detail-value");
+    v.appendChild(chat);
+    row("Message", v);
   }
   if (p.id && p.id !== p.email) row("Id", el("span", "detail-value", p.id));
   if (p.identities && p.identities.length) {
@@ -539,7 +603,7 @@ function showProfile(p) {
   }
   if (p.channels && p.channels.length) {
     const v = el("span", "detail-value detail-chips");
-    for (const c of p.channels) v.appendChild(el("span", "chip chip-channel", "#" + c));
+    for (const c of p.channels) v.appendChild(el("span", "chip chip-channel", channelLabel(c)));
     row("Has posted in", v);
   }
   if (p.topics && p.topics.length) {
@@ -670,8 +734,8 @@ document.addEventListener("keydown", (event) => {
 
 function channelCard(c, query) {
   const card = el("div", "card");
-  const name = el("div", "name", "#" + c.name);
-  name.appendChild(copyButton("#" + c.name));
+  const name = el("div", "name", channelLabel(c.name));
+  name.appendChild(copyButton(channelLabel(c.name)));
   card.appendChild(name);
   if (c.topic) card.appendChild(el("div", "sub", c.topic));
 
@@ -686,7 +750,8 @@ function channelCard(c, query) {
     card.appendChild(sub);
   }
   if (c.url) {
-    const link = el("a", "card-open", "Open in Slack");
+    const app = chatAppName(c.url);
+    const link = el("a", "card-open", app ? "Open in " + app : "Open");
     link.href = safeHref(c.url);
     link.target = "_blank";
     link.rel = "noopener";
@@ -706,7 +771,7 @@ const DIR_VIEWS = {
   },
   channels: {
     title: "Channels",
-    empty: "No channels indexed yet. Channels come from Slack, so this stays empty until whotoask index --source slack has run.",
+    empty: "No channels indexed yet. Channels come from Slack or Microsoft Teams, so this stays empty until one of them has been indexed.",
   },
   teams: {
     title: "Teams",
@@ -1007,8 +1072,8 @@ function dirPersonRow(p) {
 
 function dirChannelRow(c) {
   const card = el("div", "card");
-  const name = el("div", "name", "#" + c.name);
-  name.appendChild(copyButton("#" + c.name));
+  const name = el("div", "name", channelLabel(c.name));
+  name.appendChild(copyButton(channelLabel(c.name)));
   card.appendChild(name);
   if (c.topic) card.appendChild(el("div", "sub", c.topic));
   card.appendChild(el("div", "sub", c.members + " active " + (c.members === 1 ? "person" : "people")));
@@ -1252,7 +1317,7 @@ function recallCard(ep) {
   card.appendChild(head);
 
   if (ep.place) {
-    const place = ep.kind === "thread" || ep.kind === "window" ? "#" + ep.place : ep.place;
+    const place = ep.kind === "thread" || ep.kind === "window" ? channelLabel(ep.place) : ep.place;
     card.appendChild(el("h3", "rc-title", place));
   }
   card.appendChild(recallPeopleLine(ep));

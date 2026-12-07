@@ -288,7 +288,7 @@ public final class SearchModel: ObservableObject {
         if let detail, answered == query {
             commit()
             let links = Self.contactLinks(detail.links ?? [], deactivated: detail.isDeactivated)
-            if let link = links.first {
+            if let link = MessageLink.preferred(links) {
                 openLink(link)
             }
             return
@@ -337,7 +337,7 @@ public final class SearchModel: ObservableObject {
         }
         if !channels.isEmpty {
             let rows = channels.map { channel in
-                let head = "#\(channel.name) (\(ChatApp.name(for: channel.url)))"
+                let head = "\(ChatApp.label(channel.name)) (\(ChatApp.name(for: channel.url)))"
                 let topic = channel.topic.map { "\(head): \($0)" } ?? head
                 return channel.url.map { "\(topic)\n  \($0)" } ?? topic
             }
@@ -450,12 +450,12 @@ public final class SearchModel: ObservableObject {
         return people[row].name
     }
 
-    // markChannel marks the channel on row and returns "#name", nil when it was marked already.
+    // markChannel marks the channel on row and returns its label, nil when it was marked already.
     private func markChannel(_ row: Int) -> String? {
         guard channels.indices.contains(row), row != channelMark else { return nil }
         channelMark = row
         selected = nil
-        return "#\(channels[row].name)"
+        return ChatApp.label(channels[row].name)
     }
 
     // markRest marks the resting row and returns its words, nil when it was marked already.
@@ -522,7 +522,7 @@ public final class SearchModel: ObservableObject {
         guard let detail else {
             if answered == query, let channel = markedChannel {
                 guard let url = channel.url, Self.openable(url) != nil else { return nil }
-                return "Enter opens #\(channel.name) in \(ChatApp.name(for: url))."
+                return "Enter opens \(ChatApp.label(channel.name)) in \(ChatApp.name(for: url))."
             }
             let nobody = query.isEmpty || (answered == query && people.isEmpty)
             if nobody {
@@ -540,14 +540,14 @@ public final class SearchModel: ObservableObject {
         return links.isEmpty ? nil : "Enter messages this person."
     }
 
-    // open looks up the person with id and opens their first link the app allows, showing them
-    // when there is none or it does not open.
+    // open looks up the person with id and opens their preferred link, Slack before Teams before
+    // any other link the app allows, showing them when there is none or it does not open.
     public func open(_ id: String) async {
         let mine = nextGeneration()
         guard let person = await lookUp(id, mine), mine == generation else { return }
-        // A deactivated person has no Slack link to follow, so they are shown instead.
+        // A deactivated person has no message link to follow, so they are shown instead.
         let links = Self.contactLinks(person.links ?? [], deactivated: person.isDeactivated)
-        if let url = links.lazy.compactMap(Self.openable).first, opener(url) {
+        if let link = MessageLink.preferred(links), let url = Self.openable(link), opener(url) {
             return
         }
         show(person)
@@ -587,20 +587,20 @@ public final class SearchModel: ObservableObject {
 
     // openableSchemes are the only link schemes the app opens, since links come from servers and
     // Enter opens without asking.
-    private static let openableSchemes: Set<String> = ["https", "http", "slack", "mailto"]
+    nonisolated private static let openableSchemes: Set<String> = ["https", "http", "slack", "mailto"]
 
     // openable returns link as a URL when its scheme is one the app opens, and nil otherwise.
-    public static func openable(_ link: String) -> URL? {
+    nonisolated public static func openable(_ link: String) -> URL? {
         guard let url = URL(string: link), let scheme = url.scheme?.lowercased(),
               openableSchemes.contains(scheme) else { return nil }
         return url
     }
 
-    // contactLinks returns the links worth a button: the ones the app opens, without any
-    // slack: link for a deactivated person, since a message there can no longer reach them.
+    // contactLinks returns the links worth a button: the ones the app opens, without any Slack or
+    // Teams message link for a deactivated person, since a message there can no longer reach them.
     public static func contactLinks(_ links: [String], deactivated: Bool) -> [String] {
         links.filter { link in
-            openable(link) != nil && !(deactivated && link.lowercased().hasPrefix("slack:"))
+            openable(link) != nil && !(deactivated && MessageLink.app(for: link) != nil)
         }
     }
 

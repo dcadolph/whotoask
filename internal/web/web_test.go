@@ -448,6 +448,103 @@ func TestPersonAPI(t *testing.T) {
 	}
 }
 
+// TestPersonAPICarriesTeamsLink verifies the profile JSON of a person with a
+// Teams chat link carries it beside the Slack link, so the page can offer a
+// Teams message.
+func TestPersonAPICarriesTeamsLink(t *testing.T) {
+	t.Parallel()
+	teams := "https://teams.microsoft.com/l/chat/0/0?tenantId=t1&users=jane%40x.com"
+	slack := "slack://user?team=T0&id=U1"
+	ask := func(_ context.Context, _, _, _ string, _ int) (resolve.Answer, error) {
+		return resolve.Answer{}, nil
+	}
+	person := func(id string) (resolve.JSONProfile, bool) {
+		p := &model.Person{ID: model.ID(id), Name: "Jane Roe", Email: id, Links: []string{teams, slack}}
+		return resolve.ProfileView(nil, index.Profile{Person: p}), true
+	}
+	h, err := Handler(Config{Ask: ask, Person: person, Version: "test"})
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/person?id=jane%40x.com", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Links []string `json:"links"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if diff := cmp.Diff([]string{teams, slack}, got.Links); diff != "" {
+		t.Errorf("links mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestThePageMessagesInTeamsOnly verifies the page's message rule: the profile
+// offers "Message in Teams" only through messageApp's Teams answer and never
+// for a closed account, messageApp takes a slack link for Slack and only an
+// https link to teams.microsoft.com under /l/chat/ for Teams, and no slack link
+// is ever offered, since safeHref refuses it.
+func TestThePageMessagesInTeamsOnly(t *testing.T) {
+	t.Parallel()
+	src := readStatic(t, "app.js")
+	rule := funcBody(t, src, "messageApp")
+	for _, want := range []string{
+		`u.protocol === "slack:") return "slack"`,
+		`u.protocol === "https:" && u.hostname === "teams.microsoft.com" && u.pathname.startsWith("/l/chat/")`,
+	} {
+		if !strings.Contains(rule, want) {
+			t.Errorf("messageApp lost %q", want)
+		}
+	}
+	if strings.Count(rule, "return \"teams\"") != 1 || strings.Count(rule, "return \"slack\"") != 1 {
+		t.Error("messageApp names an app on more than one path")
+	}
+	profile := funcBody(t, src, "showProfile")
+	for _, want := range []string{
+		`p.deactivated ? "" : (p.links || []).find((link) => messageApp(link) === "teams")`,
+		`"Message in Teams"`,
+		`chat.href = safeHref(teamsChat)`,
+	} {
+		if !strings.Contains(profile, want) {
+			t.Errorf("showProfile lost %q", want)
+		}
+	}
+	if strings.Contains(profile, "Message in Slack") {
+		t.Error("the profile offers a Slack message, which the page cannot open")
+	}
+}
+
+// TestChannelsSayWhereTheyLive verifies every channel name goes through
+// channelLabel, which leaves a Teams name with a space bare, and the channel
+// card names the app its link opens rather than always saying Slack.
+func TestChannelsSayWhereTheyLive(t *testing.T) {
+	t.Parallel()
+	src := readStatic(t, "app.js")
+	label := funcBody(t, src, "channelLabel")
+	if !strings.Contains(label, `if (s === "" || s.includes(" ")) return s;`) {
+		t.Error("channelLabel no longer leaves a name with a space as it is")
+	}
+	if n := strings.Count(src, `"#" +`); n != 1 {
+		t.Errorf("%d places prefix a #, want only channelLabel's", n)
+	}
+	card := funcBody(t, src, "channelCard")
+	if strings.Contains(card, `"Open in Slack"`) || !strings.Contains(card, "chatAppName(c.url)") {
+		t.Error("the channel card does not name the app its link opens")
+	}
+	apps := funcBody(t, src, "chatAppName")
+	if !strings.Contains(apps, `host === domain || host.endsWith("." + domain)`) {
+		t.Error("chatAppName no longer matches a host or its parent domain")
+	}
+	for _, want := range []string{`["teams.microsoft.com", "Teams"]`, `["teams.live.com", "Teams"]`, `["slack.com", "Slack"]`} {
+		if !strings.Contains(src, want) {
+			t.Errorf("CHAT_APPS lost %s", want)
+		}
+	}
+}
+
 // TestDirectoryAPI verifies the directory endpoint serves the inventory and
 // is absent when not configured.
 func TestDirectoryAPI(t *testing.T) {
@@ -1741,10 +1838,10 @@ func TestEmptyViewsSayWhatWouldFillThem(t *testing.T) {
 	t.Parallel()
 	src := readStatic(t, "app.js")
 	for _, want := range []string{
-		"whotoask index --source git",   // people
-		"whotoask index --source slack", // channels
-		"a source of record",            // teams
-		"index a CODEOWNERS file",       // ownership drift
+		"whotoask index --source git", // people
+		"Slack or Microsoft Teams",    // channels
+		"a source of record",          // teams
+		"index a CODEOWNERS file",     // ownership drift
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("no empty state mentions %q, so a blank view says nothing about how to fill it", want)

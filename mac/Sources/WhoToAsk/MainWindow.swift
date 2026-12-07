@@ -374,7 +374,7 @@ struct MainWindowView: View {
                      placeholder: "Filter subjects", filterHelp: "Show subjects whose name has these letters (⌥⌘F)",
                      rowHelp: record.subjects.map(\.heading.words))
         case .channels:
-            ListPane(title: "Channels", rows: record.channels.map { "#\($0.name)" },
+            ListPane(title: "Channels", rows: record.channels.map { ChatApp.label($0.name) },
                      keys: record.channels.map { [$0.name, $0.topic] },
                      selected: $channelRow, filterField: filterField, loading: !record.read, retry: recordRetry,
                      placeholder: "Filter channels", filterHelp: "Show channels whose name or topic matches (⌥⌘F)",

@@ -130,7 +130,7 @@ public enum HomeChanges: Equatable, Sendable {
     public static func groups(_ changes: IndexChanges, people: Int) -> HomeChanges {
         let joined = changes.peopleJoined ?? []
         if people > 0 && joined.count >= people { return .everythingNew }
-        let channel = { (names: [String]?) in (names ?? []).map { "#\($0)" } }
+        let channel = { (names: [String]?) in (names ?? []).map(ChatApp.label) }
         let all = [
             HomeChangeGroup(label: "Joined", names: joined),
             HomeChangeGroup(label: "No longer in the index", names: changes.peopleLeft ?? []),

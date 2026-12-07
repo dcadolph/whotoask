@@ -12,8 +12,8 @@ public enum ChangeSummary {
             line("No longer in index", c.peopleLeft),
             line("New teams", c.teamsAdded),
             line("Teams gone", c.teamsRemoved),
-            line("New channels", c.channelsAdded?.map { "#\($0)" }),
-            line("Channels gone", c.channelsRemoved?.map { "#\($0)" }),
+            line("New channels", c.channelsAdded?.map(ChatApp.label)),
+            line("Channels gone", c.channelsRemoved?.map(ChatApp.label)),
         ].compactMap { $0 }
     }
 

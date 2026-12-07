@@ -333,7 +333,7 @@ enum HomePins {
 
     // label is the pin's name, a channel's as "#name".
     static func label(_ pin: SavedPin) -> String {
-        pin.kind == .channel ? "#\(pin.name)" : pin.name
+        pin.kind == .channel ? ChatApp.label(pin.name) : pin.name
     }
 
     // symbol is the pin kind's SF Symbol.

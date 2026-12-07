@@ -323,7 +323,8 @@ public struct PersonDetail: Codable, Sendable, Identifiable {
     public let channels: [String]?
     // identities are the other ids merged into this person.
     public let identities: [String]?
-    // links open a conversation with the person in a source's own app, such as slack://user.
+    // links open a conversation with the person in a source's own app, such as a slack://user
+    // link or a Teams chat link, https://teams.microsoft.com/l/chat/0/0?tenantId=T&users=U.
     public let links: [String]?
     // deactivated is true when every account the index knows for the person is deactivated,
     // absent otherwise.
@@ -507,7 +508,8 @@ public struct ListedPerson: Codable, Hashable, Sendable, Identifiable {
     public let title: String
     // team is the name of the person's team, empty when not known.
     public let team: String
-    // links open a conversation with the person in a source's own app.
+    // links open a conversation with the person in a source's own app, such as a slack://user
+    // link or a Teams chat link.
     public let links: [String]
     // deactivated is true when every account the index knows for the person is deactivated,
     // absent otherwise.

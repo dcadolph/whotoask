@@ -366,7 +366,7 @@ struct SubjectPage: View {
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(subject.channels) { channel in
-                    TextLink(text: "#\(channel.name)", help: "Open the #\(channel.name) page") {
+                    TextLink(text: ChatApp.label(channel.name), help: "Open the \(ChatApp.label(channel.name)) page") {
                         openChannel(channel.id)
                     }
                     .frame(minHeight: 16)
@@ -485,7 +485,7 @@ struct ChannelPage: View {
     // body stacks the title, the topic, the link, and the subjects.
     var body: some View {
         RecordPage { grid in
-            PageTitle(text: "#\(channel.name)")
+            PageTitle(text: ChatApp.label(channel.name))
             Text(channel.topic.isEmpty ? "No topic set." : channel.topic)
                 .font(.system(size: 13))
                 .foregroundStyle(channel.topic.isEmpty ? Palette.secondText.swiftUI : Palette.text.swiftUI)
@@ -497,7 +497,7 @@ struct ChannelPage: View {
             }
             if !channel.url.isEmpty, SearchModel.openable(channel.url) != nil {
                 let app = ChatApp.name(for: channel.url)
-                TextLink(text: "Open in \(app)", help: "Open #\(channel.name) in \(app)") { openLink(channel.url) }
+                TextLink(text: "Open in \(app)", help: "Open \(ChatApp.label(channel.name)) in \(app)") { openLink(channel.url) }
                     .accessibilityLabel(SpokenText.link("Open in \(app)", to: channel.name))
                     .padding(.top, 8)
             }

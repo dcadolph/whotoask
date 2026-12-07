@@ -107,7 +107,7 @@ struct MyRecordPage: View {
             ("Alone on record for", (risk?.sole ?? []).joined(separator: ", ")),
             ("Lead on record for", (risk?.led ?? []).map(\.subject).joined(separator: ", ")),
             ("Accounts tied", (person.identities ?? []).joined(separator: ", ")),
-            ("Your channels", model.ownChannels(person).map { "#\($0)" }.joined(separator: ", ")),
+            ("Your channels", model.ownChannels(person).map(ChatApp.label).joined(separator: ", ")),
         ].filter { !$0.1.isEmpty }
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(before, id: \.0) { keyRow($0, value: $1) }

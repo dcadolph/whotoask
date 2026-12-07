@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/model"
@@ -197,7 +198,8 @@ type JSONProfile struct {
 	// Identities lists alternate identifiers merged into this person.
 	Identities []string `json:"identities,omitempty"`
 	// Links are deep links that open a conversation with the person in a
-	// source's own app, such as slack://user?team=T0&id=U1, sorted.
+	// source's own app, such as slack://user?team=T0&id=U1 or a Teams chat
+	// link, https://teams.microsoft.com/l/chat/0/0?tenantId=T&users=U, sorted.
 	Links []string `json:"links,omitempty"`
 	// Joins explains the inferred merges among those identities: which alias,
 	// how confident, and the evidence. Certain email or provider-id joins are
@@ -241,12 +243,37 @@ func ProfileView(ix *index.Index, p index.Profile) JSONProfile {
 	return out
 }
 
+// messageApp names the chat app a link opens a message to the person in:
+// "slack" for a slack link, "teams" for an https link to a Teams chat, and
+// empty for any other link. The Mac app's MessageLink and the web page's
+// messageApp apply the same rule.
+func messageApp(link string) string {
+	u, err := url.Parse(link)
+	if err != nil {
+		return ""
+	}
+	switch {
+	case u.Scheme == "slack":
+		return "slack"
+	case u.Scheme == "https" && strings.EqualFold(u.Host, "teams.microsoft.com") &&
+		strings.HasPrefix(u.Path, "/l/chat/"):
+		return "teams"
+	}
+	return ""
+}
+
 // reachable reports whether links hold one the Mac app opens to reach the
-// person: an https, http, slack, or mailto link, never counting a Slack link for
-// a deactivated person, since a message there can no longer reach them. It is
-// the rule the app's contactLinks applies.
+// person: an https, http, slack, or mailto link, never counting a message link
+// for a deactivated person, since a message there can no longer reach them. It
+// is the rule the app's contactLinks applies.
 func reachable(links []string, deactivated bool) bool {
 	for _, link := range links {
+		if messageApp(link) != "" {
+			if !deactivated {
+				return true
+			}
+			continue
+		}
 		u, err := url.Parse(link)
 		if err != nil {
 			continue
@@ -254,10 +281,6 @@ func reachable(links []string, deactivated bool) bool {
 		switch u.Scheme {
 		case "https", "http", "mailto":
 			return true
-		case "slack":
-			if !deactivated {
-				return true
-			}
 		}
 	}
 	return false

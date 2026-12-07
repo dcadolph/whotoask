@@ -14,11 +14,55 @@ import (
 	"github.com/dcadolph/whotoask/internal/model"
 )
 
+// TestMessageApp verifies the rule that names the chat app a link messages a
+// person in: a slack link is Slack, an https Teams chat link is Teams, and no
+// link is ever taken for the other app.
+func TestMessageApp(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Link       string
+		WantResult string
+	}{{ // Test 0: A Slack direct message link.
+		Link: "slack://user?team=T0&id=U1", WantResult: "slack",
+	}, { // Test 1: A Teams chat link.
+		Link:       "https://teams.microsoft.com/l/chat/0/0?tenantId=t1&users=ada%40example.com",
+		WantResult: "teams",
+	}, { // Test 2: The scheme and host are read in any case.
+		Link:       "HTTPS://Teams.Microsoft.com/l/chat/0/0?tenantId=t1&users=ada%40example.com",
+		WantResult: "teams",
+	}, { // Test 3: A Slack web link is not a message link.
+		Link: "https://corp.slack.com/team/U1",
+	}, { // Test 4: A Teams channel link opens a channel, not a person.
+		Link: "https://teams.microsoft.com/l/channel/19%3Aabc/General?groupId=g",
+	}, { // Test 5: A look-alike host is not Teams.
+		Link: "https://teams.microsoft.com.example.org/l/chat/0/0?users=ada",
+	}, { // Test 6: Plain http to Teams is not taken as a Teams chat.
+		Link: "http://teams.microsoft.com/l/chat/0/0?users=ada",
+	}, { // Test 7: A msteams link is not built, so it is not taken either.
+		Link: "msteams://teams.microsoft.com/l/chat/0/0?users=ada",
+	}, { // Test 8: Mail.
+		Link: "mailto:ada@example.com",
+	}, { // Test 9: Empty.
+	}, { // Test 10: A link that does not parse.
+		Link: "%zz",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if diff := cmp.Diff(test.WantResult, messageApp(test.Link)); diff != "" {
+				t.Errorf("messageApp(%q) mismatch (-want +got):\n%s", test.Link, diff)
+			}
+		})
+	}
+}
+
 // TestReachable verifies a person counts as reachable only through a link the
-// Mac app opens, and never through a Slack link once deactivated.
+// Mac app opens, and never through a Slack or Teams message link once
+// deactivated.
 func TestReachable(t *testing.T) {
 	t.Parallel()
 	slack := "slack://user?team=T0&id=U1"
+	teams := "https://teams.microsoft.com/l/chat/0/0?tenantId=t1&users=ada%40example.com"
 	tests := []struct {
 		Links       []string
 		Deactivated bool
@@ -42,6 +86,15 @@ func TestReachable(t *testing.T) {
 		Links: []string{"ftp://corp.example.com/u/1", "file:///etc/hosts"},
 	}, { // Test 9: Links that do not parse.
 		Links: []string{"://bad", "%zz"},
+	}, { // Test 10: An active person's Teams chat link.
+		Links: []string{teams}, WantResult: true,
+	}, { // Test 11: A deactivated person's Teams chat link.
+		Links: []string{teams}, Deactivated: true,
+	}, { // Test 12: A deactivated person with both message links.
+		Links: []string{slack, teams}, Deactivated: true,
+	}, { // Test 13: A deactivated person's Teams channel link is a web page, not a message.
+		Links:       []string{"https://teams.microsoft.com/l/channel/19%3Aabc/General"},
+		Deactivated: true, WantResult: true,
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {

@@ -27,4 +27,10 @@ public enum ChatApp {
         }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
+
+    // label shows a channel's name with a leading "#" when the name has no space. Slack names never
+    // hold one, and every Teams name does, such as "Payments / General", which is shown as it is.
+    public static func label(_ name: String) -> String {
+        name.isEmpty || name.contains(" ") ? name : "#" + name
+    }
 }

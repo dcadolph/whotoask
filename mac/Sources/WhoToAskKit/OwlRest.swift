@@ -12,7 +12,7 @@ public enum OwlRestRow: Equatable, Sendable {
     // question.
     public var words: String {
         switch self {
-        case .pin(let pin): pin.kind == .channel ? "#\(pin.name)" : pin.name
+        case .pin(let pin): pin.kind == .channel ? ChatApp.label(pin.name) : pin.name
         case .ask(let question): question
         }
     }

@@ -76,9 +76,9 @@ struct PageDetail: View {
     // channelRow is one channel: "#name" as a link, or in second text when the index lost it,
     // then its topic.
     private func channelRow(_ channel: PageChannel, grid: PageGrid) -> some View {
-        PageItemRow(name: "#\(channel.name)", remove: { remove(.channel, channel.id) }) {
+        PageItemRow(name: ChatApp.label(channel.name), remove: { remove(.channel, channel.id) }) {
             HStack(alignment: .firstTextBaseline, spacing: PageGrid.gap) {
-                nameCell("#\(channel.name)", present: channel.present) { openChannel(channel.id) }
+                nameCell(ChatApp.label(channel.name), present: channel.present) { openChannel(channel.id) }
                     .frame(width: grid.a, alignment: .leading)
                 secondCell(Self.second(channel))
             }

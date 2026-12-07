@@ -204,14 +204,14 @@ struct SearchPage: View {
                 ruled {
                     Group {
                         if let link = channel.url, SearchModel.openable(link) != nil {
-                            Button("#\(channel.name)") { model.openLink(link) }
+                            Button(ChatApp.label(channel.name)) { model.openLink(link) }
                                 .buttonStyle(.plain)
                                 .foregroundStyle(Palette.link.swiftUI)
                                 .pointerStyle(.link)
                                 .help("\(channel.topic.map { "\($0). " } ?? "")Opens in \(app).")
                                 .accessibilityLabel(SpokenText.link("Open in \(app)", to: channel.name))
                         } else {
-                            Text("#\(channel.name)")
+                            Text(ChatApp.label(channel.name))
                                 .foregroundStyle(Palette.text.swiftUI)
                                 .help("No link on record for this channel.")
                         }
