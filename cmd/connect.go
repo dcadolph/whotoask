@@ -696,7 +696,15 @@ func firstIndexOptions(opts *options, ui *prompt.IO, id string) (engine.SourceOp
 				return o, err
 			}
 		}
-		o.Teams = connector.TeamsOptions{IncludePrivate: includePrivate, SinceDays: 180, MaxMessages: 5000}
+		remember, err := ui.Confirm(
+			"Remember conversations, so whotoask recall can find who helped you and when?", true)
+		if err != nil {
+			return o, err
+		}
+		o.Teams = connector.TeamsOptions{
+			IncludePrivate: includePrivate, SinceDays: 180, MaxMessages: 5000,
+			Episodes: remember, MaxEpisodesPerChannel: 200,
+		}
 	case "github":
 		gho, err := promptGitHubScope(ui)
 		if err != nil {

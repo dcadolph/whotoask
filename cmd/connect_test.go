@@ -364,7 +364,8 @@ func testBrowser(url string) error {
 // TestConnectTeams drives the Microsoft Teams wizard against the fake: the two
 // typed ids, a browser sign-in back to the loopback listener, the check, the
 // keychain save, and the first index. The keychain ends up holding all three
-// values, and nothing the run prints holds a token.
+// values, the first index remembers conversations, and nothing the run prints
+// holds a token.
 func TestConnectTeams(t *testing.T) {
 	fake := testTeamsCompany()
 	srv := fake.Server()
@@ -382,8 +383,9 @@ func TestConnectTeams(t *testing.T) {
 	cmd.SetContext(context.Background())
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
-	// Tenant, client id, keep in the keychain, index now, no private channels.
-	ui := prompt.New(strings.NewReader("tenant-1\nclient-1\ny\ny\nn\n"), &out, &out)
+	// Tenant, client id, keep in the keychain, index now, no private channels,
+	// remember conversations.
+	ui := prompt.New(strings.NewReader("tenant-1\nclient-1\ny\ny\nn\ny\n"), &out, &out)
 	l := &teamsLoopback{open: testBrowser, after: time.After}
 	if err := runConnect(cmd, opts, ui, teamsSpecWith(l)); err != nil {
 		t.Fatalf("runConnect: %v\n%s\n%s", err, out.String(), errOut.String())
@@ -413,7 +415,15 @@ func TestConnectTeams(t *testing.T) {
 	if got := fake.Calls("/authorize"); got != 1 {
 		t.Errorf("authorize calls = %d, want 1", got)
 	}
-	hosts, err := engine.NewStore(engine.Dir(dir), nil).LoadHosts()
+	st := engine.NewStore(engine.Dir(dir), nil)
+	eps, err := st.LoadEpisodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eps.Len() == 0 {
+		t.Error("the first index remembered no conversations")
+	}
+	hosts, err := st.LoadHosts()
 	if err != nil {
 		t.Fatal(err)
 	}
