@@ -185,8 +185,12 @@ index, and the sandbox keeps it from reading the command line's `~/.whotoask`.
 The app's version is stamped from the newest `v*` tag when it is built, so cut the release
 first and build from its tag: `make -C mac dmg` refuses a tree that is not clean on the tag the
 app says it is. `CFBundleVersion` in `mac/Sources/WhoToAsk/Info.plist` is an integer that goes up
-with every build shipped. The notarized disk image is attached to that release.
-`NOTARY_PROFILE` names a `notarytool store-credentials` profile for the signing team.
+with every build shipped. The notarized disk image and a zip of the stapled app are attached
+to that release by hand, since the release workflow does not hold the signing identity. The
+`whotoask-app` cask in `dcadolph/homebrew-tap` installs from the zip, as the tap's other app
+casks do, and is bumped by hand to the new version and the zip's SHA-256. The release workflow
+rewrites only the command line cask, `whotoask`. `NOTARY_PROFILE` names a
+`notarytool store-credentials` profile for the signing team.
 
 The app is universal, one build per architecture joined with `lipo`, with the core's own arm64
 and x86_64 slices inside. `make -C mac app` ends by running `verify-bundle.sh`, which fails on a
@@ -203,6 +207,12 @@ xcrun stapler staple mac/.build/WhoToAsk.dmg
 xcrun stapler validate mac/.build/WhoToAsk.app
 xcrun stapler validate mac/.build/WhoToAsk.dmg
 spctl --assess --type open --context context:primary-signature -v mac/.build/WhoToAsk.dmg
+v=$(git describe --tags --exact-match --match 'v*' | sed 's/^v//')
+cp mac/.build/WhoToAsk.dmg "mac/.build/WhoToAsk_${v}_macos_universal.dmg"
+ditto -c -k --keepParent mac/.build/WhoToAsk.app "mac/.build/WhoToAsk_${v}_macos_universal.zip"
+gh release upload "v$v" "mac/.build/WhoToAsk_${v}_macos_universal.dmg" \
+  "mac/.build/WhoToAsk_${v}_macos_universal.zip"
+shasum -a 256 "mac/.build/WhoToAsk_${v}_macos_universal.zip"
 ```
 
 `make -C mac dmg` packs the app already built and never rebuilds it, so the stapled app

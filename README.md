@@ -39,6 +39,17 @@ person on it.
 
 ## Install
 
+### Mac app
+
+The menu bar owl, for macOS 26 or later:
+
+    brew install --cask dcadolph/tap/whotoask-app
+
+Or download the notarized disk image, `WhoToAsk_<version>_macos_universal.dmg`, from the
+[latest release](https://github.com/dcadolph/whotoask/releases/latest).
+
+### Command line
+
 With Homebrew on macOS:
 
     brew install --cask dcadolph/tap/whotoask
