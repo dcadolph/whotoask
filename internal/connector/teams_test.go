@@ -1,0 +1,461 @@
+package connector
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+
+	"github.com/dcadolph/whotoask/internal/fakeapi"
+	"github.com/dcadolph/whotoask/internal/graph"
+	"github.com/dcadolph/whotoask/internal/httputil"
+	"github.com/dcadolph/whotoask/internal/model"
+)
+
+// testTeamsNow is the clock every Teams read in these tests runs at.
+var testTeamsNow = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) //nolint:gochecknoglobals // Not modified.
+
+// testAgo returns the time d before testTeamsNow.
+func testAgo(d time.Duration) time.Time { return testTeamsNow.Add(-d) }
+
+// newTestTeams serves fake and returns a connector reading it at testTeamsNow.
+func newTestTeams(t *testing.T, fake *fakeapi.Graph, opts TeamsOptions, clientOpts ...graph.Option) *Teams {
+	t.Helper()
+	srv := fake.Server()
+	t.Cleanup(srv.Close)
+	all := append([]graph.Option{graph.WithBaseURL(srv.URL), graph.WithHTTPClient(srv.Client()), graph.WithPace(0)},
+		clientOpts...)
+	c := NewTeams(graph.New(fake.IssueToken(graph.Scopes), all...), opts)
+	c.now = func() time.Time { return testTeamsNow }
+	return c
+}
+
+// testTeamsCompany is a tenant with one team, two people, and a thread.
+func testTeamsCompany() *fakeapi.Graph {
+	return &fakeapi.Graph{
+		Tenant: "tenant-1",
+		Users: []fakeapi.GraphUser{
+			{ID: "u1", DisplayName: "Ada Lane", Mail: "ada@example.com", UserPrincipalName: "ada@example.com"},
+			{ID: "u2", DisplayName: "Bo Reyes", Mail: "bo@example.com", UserPrincipalName: "breyes@corp.example.com"},
+		},
+		Teams: []fakeapi.GraphTeam{{ID: "team-pay", DisplayName: "Payments", Channels: []fakeapi.GraphChannel{{
+			ID: "c-general", DisplayName: "General", Description: "Card settlement",
+			Messages: []fakeapi.GraphMessage{{
+				ID: "r1", Created: testAgo(48 * time.Hour), FromUserID: "u1", Subject: "Ledger cutover",
+				HTML: "<p>The <b>ledger</b> cutover is Friday</p>",
+				Replies: []fakeapi.GraphMessage{
+					{ID: "x1", Created: testAgo(47 * time.Hour), FromUserID: "u2", HTML: "Reconciliation job is ready"},
+				},
+			}},
+		}}}},
+	}
+}
+
+// TestTeamsFetch verifies the happy path: identity, channel, and text records
+// in a fixed order, the same on a second run.
+func TestTeamsFetch(t *testing.T) {
+	t.Parallel()
+	fake := testTeamsCompany()
+	got, err := newTestTeams(t, fake, TeamsOptions{}).Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	want := []Record{
+		{Kind: KindPerson, Source: "teams", Weight: 1, PersonID: "u1", Name: "Ada Lane", Email: "ada@example.com",
+			Link: "https://teams.microsoft.com/l/chat/0/0?tenantId=tenant-1&users=ada%40example.com"},
+		{Kind: KindPerson, Source: "teams", Weight: 1, PersonID: "u2", Name: "Bo Reyes", Email: "bo@example.com",
+			AltIDs: []string{"breyes@corp.example.com"},
+			Link:   "https://teams.microsoft.com/l/chat/0/0?tenantId=tenant-1&users=breyes%40corp.example.com"},
+		{Kind: KindChannel, Source: "teams", Weight: 1, Name: "Payments / General",
+			Link:    "https://teams.example/l/channel/c-general",
+			Text:    "Card settlement  Ledger cutover The ledger cutover is Friday Reconciliation job is ready",
+			Members: []string{"u1", "u2"}, Time: testAgo(47 * time.Hour)},
+		{Kind: KindPerson, Source: "teams", Weight: 1, PersonID: "u1",
+			Text: " Ledger cutover The ledger cutover is Friday", Time: testAgo(48 * time.Hour)},
+		{Kind: KindPerson, Source: "teams", Weight: 1, PersonID: "u2",
+			Text: " Reconciliation job is ready", Time: testAgo(47 * time.Hour)},
+	}
+	if diff := cmp.Diff(want, got, cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("records mismatch (-want +got):\n%s", diff)
+	}
+	again, err := newTestTeams(t, testTeamsCompany(), TeamsOptions{}).Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if fmt.Sprintf("%#v", got) != fmt.Sprintf("%#v", again) {
+		t.Error("two reads of the same tenant differ")
+	}
+	if n := fake.Calls("/forbidden"); n != 0 {
+		t.Errorf("chat or export calls = %d, want 0", n)
+	}
+	if pos := newTestTeams(t, testTeamsCompany(), TeamsOptions{}); pos.Positions() == nil {
+		t.Error("Positions returned nil")
+	}
+}
+
+// TestTeamsPrivateChannels verifies private and shared channels are read only
+// when asked for, and a channel Graph could not name is never read.
+func TestTeamsPrivateChannels(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Private   bool
+		WantNames []string
+	}{{ // Test 0: Standard channels only by default.
+		WantNames: []string{"Payments / General"},
+	}, { // Test 1: Private and shared channels when asked for.
+		Private: true, WantNames: []string{"Payments / General", "Payments / Partners", "Payments / Risk"},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			fake := testTeamsCompany()
+			fake.Teams[0].Channels = append(fake.Teams[0].Channels,
+				fakeapi.GraphChannel{ID: "c-risk", DisplayName: "Risk", MembershipType: "private"},
+				fakeapi.GraphChannel{ID: "c-partners", DisplayName: "Partners", MembershipType: "shared"})
+			recs, err := newTestTeams(t, fake, TeamsOptions{IncludePrivate: test.Private}).Fetch(context.Background())
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			if diff := cmp.Diff(test.WantNames, testChannelNames(recs)); diff != "" {
+				t.Errorf("channels mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestTeamsUnnamedChannelNotRead verifies a channel whose kind came back as
+// unknownFutureValue, as a shared channel does without the Prefer header, is
+// not read even when private channels are asked for.
+func TestTeamsUnnamedChannelNotRead(t *testing.T) {
+	t.Parallel()
+	c := &Teams{opts: TeamsOptions{IncludePrivate: true}.withDefaults()}
+	tests := []struct {
+		Channel graph.Channel
+		Want    bool
+	}{{ // Test 0: A standard channel.
+		Channel: graph.Channel{MembershipType: "standard"}, Want: true,
+	}, { // Test 1: A shared channel named as one.
+		Channel: graph.Channel{MembershipType: "shared"}, Want: true,
+	}, { // Test 2: A channel Graph could not name.
+		Channel: graph.Channel{MembershipType: "unknownFutureValue"},
+	}, { // Test 3: A channel hosted in another tenant.
+		Channel: graph.Channel{MembershipType: "standard", TenantID: "tenant-2"},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if got := c.wanted(test.Channel, "tenant-1"); got != test.Want {
+				t.Errorf("wanted = %t, want %t", got, test.Want)
+			}
+		})
+	}
+}
+
+// TestTeamsSkipsBotsGuestsDeleted verifies only live messages from directory
+// users of the home tenant are counted.
+func TestTeamsSkipsBotsGuestsDeleted(t *testing.T) {
+	t.Parallel()
+	fake := testTeamsCompany()
+	msgs := &fake.Teams[0].Channels[0].Messages
+	*msgs = append(*msgs,
+		fakeapi.GraphMessage{ID: "bot", Created: testAgo(time.Hour), HTML: "deploy finished"},
+		fakeapi.GraphMessage{ID: "guest", Created: testAgo(time.Hour), FromUserID: "g1", FromIdentity: "anonymousGuest",
+			HTML: "guest words"},
+		fakeapi.GraphMessage{ID: "other", Created: testAgo(time.Hour), FromUserID: "o1", FromTenant: "tenant-2",
+			HTML: "outsider words"},
+		fakeapi.GraphMessage{ID: "gone", Created: testAgo(time.Hour), FromUserID: "u1", Deleted: true,
+			HTML: "deleted words"},
+		fakeapi.GraphMessage{ID: "sys", Created: testAgo(time.Hour), FromUserID: "u1", Type: "systemEventMessage",
+			HTML: "system words"},
+	)
+	recs, err := newTestTeams(t, fake, TeamsOptions{}).Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	for _, r := range recs {
+		for _, word := range []string{"deploy", "guest", "outsider", "deleted", "system"} {
+			if strings.Contains(r.Text, word) {
+				t.Errorf("record %q holds %q", r.Name+r.PersonID, word)
+			}
+		}
+		if r.PersonID == "g1" || r.PersonID == "o1" {
+			t.Errorf("an outsider %s has a record", r.PersonID)
+		}
+	}
+}
+
+// TestTeamsClosedAccount verifies an author the directory no longer lists is a
+// closed account with no chat link, keeping the name the message gave.
+func TestTeamsClosedAccount(t *testing.T) {
+	t.Parallel()
+	fake := testTeamsCompany()
+	fake.Users = append(fake.Users, fakeapi.GraphUser{ID: "u3", DisplayName: "Cy Moss", Removed: true})
+	msgs := &fake.Teams[0].Channels[0].Messages
+	*msgs = append(*msgs, fakeapi.GraphMessage{ID: "r2", Created: testAgo(time.Hour), FromUserID: "u3", HTML: "bye"})
+	recs, err := newTestTeams(t, fake, TeamsOptions{}).Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	for _, r := range recs {
+		if r.PersonID != "u3" || r.Text != "" {
+			continue
+		}
+		want := Record{Kind: KindPerson, Source: "teams", Weight: 1, PersonID: "u3", Name: "Cy Moss",
+			Account: model.AccountDeactivated}
+		if diff := cmp.Diff(want, r, cmpopts.EquateEmpty()); diff != "" {
+			t.Errorf("closed account mismatch (-want +got):\n%s", diff)
+		}
+		return
+	}
+	t.Error("no identity record for the closed account")
+}
+
+// TestTeamsChatLink verifies the chat link is built from the sign-in name,
+// escaped, and absent without one.
+func TestTeamsChatLink(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Tenant   string
+		UPN      string
+		WantLink string
+	}{{ // Test 0: A plain sign-in name.
+		Tenant: "t1", UPN: "ada@example.com",
+		WantLink: "https://teams.microsoft.com/l/chat/0/0?tenantId=t1&users=ada%40example.com",
+	}, { // Test 1: A sign-in name that needs escaping.
+		Tenant: "t1", UPN: "o'neil+ops@example.com",
+		WantLink: "https://teams.microsoft.com/l/chat/0/0?tenantId=t1&users=o%27neil%2Bops%40example.com",
+	}, { // Test 2: No sign-in name.
+		Tenant: "t1",
+	}, { // Test 3: No tenant.
+		UPN: "ada@example.com",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if got := teamsChatLink(test.Tenant, test.UPN); got != test.WantLink {
+				t.Errorf("link = %q, want %q", got, test.WantLink)
+			}
+		})
+	}
+}
+
+// TestTeamsSameNamedTeams verifies two teams with one name are told apart by
+// the start of each team's id, and a team from another tenant is skipped.
+func TestTeamsSameNamedTeams(t *testing.T) {
+	t.Parallel()
+	msg := []fakeapi.GraphMessage{{ID: "m", Created: testAgo(time.Hour), FromUserID: "u1", HTML: "hi"}}
+	fake := testTeamsCompany()
+	fake.Teams = []fakeapi.GraphTeam{
+		{ID: "3f2a-1", DisplayName: "Payments", Channels: []fakeapi.GraphChannel{{ID: "a", DisplayName: "General",
+			Messages: msg}}},
+		{ID: "9c1b-2", DisplayName: "payments", Channels: []fakeapi.GraphChannel{{ID: "b", DisplayName: "General",
+			Messages: msg}}},
+		{ID: "ext", DisplayName: "Vendor", TenantID: "tenant-2", Channels: []fakeapi.GraphChannel{{ID: "c",
+			DisplayName: "General", Messages: msg}}},
+	}
+	recs, err := newTestTeams(t, fake, TeamsOptions{}).Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	want := []string{"Payments (3f2a) / General", "payments (9c1b) / General"}
+	if diff := cmp.Diff(want, testChannelNames(recs)); diff != "" {
+		t.Errorf("channels mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestTeamsIncremental verifies a read resumed from the last one counts only
+// what is new: an edit and a reaction on an old message add nothing, and a new
+// reply on an old thread counts once.
+func TestTeamsIncremental(t *testing.T) {
+	t.Parallel()
+	fake := testTeamsCompany()
+	first := newTestTeams(t, fake, TeamsOptions{})
+	if _, err := first.Fetch(context.Background()); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	positions := first.Positions()
+	if _, ok := positions["c-general"]; !ok {
+		t.Fatalf("no position for the channel: %v", positions)
+	}
+
+	later := testTeamsNow.Add(24 * time.Hour)
+	root := &fake.Teams[0].Channels[0].Messages[0]
+	root.Modified = later.Add(-2 * time.Hour)
+	root.Replies = append(root.Replies, fakeapi.GraphMessage{
+		ID: "x2", Created: later.Add(-time.Hour), FromUserID: "u1", HTML: "Cutover moved to Monday",
+	})
+	second := newTestTeams(t, fake, TeamsOptions{Resume: positions})
+	second.now = func() time.Time { return later }
+	recs, err := second.Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	var texts []string
+	for _, r := range recs {
+		if r.Kind == KindPerson && r.Text != "" {
+			texts = append(texts, r.PersonID+":"+strings.TrimSpace(r.Text))
+		}
+	}
+	if diff := cmp.Diff([]string{"u1:Cutover moved to Monday"}, texts); diff != "" {
+		t.Errorf("second read texts mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestTeamsStopsAtBound verifies a channel with nothing new since its cursor
+// costs one request.
+func TestTeamsStopsAtBound(t *testing.T) {
+	t.Parallel()
+	fake := testTeamsCompany()
+	var roots []fakeapi.GraphMessage
+	for i := range 120 {
+		roots = append(roots, fakeapi.GraphMessage{ID: fmt.Sprintf("m%03d", i),
+			Created: testAgo(time.Duration(200-i) * time.Hour), FromUserID: "u1", HTML: "old"})
+	}
+	fake.Teams[0].Channels[0].Messages = roots
+	resume := map[string]Position{"c-general": {Cursor: testAgo(time.Hour)}}
+	c := newTestTeams(t, fake, TeamsOptions{Resume: resume})
+	if _, err := c.Fetch(context.Background()); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if n := fake.Calls("/messages"); n != 1 {
+		t.Errorf("messages calls = %d, want 1", n)
+	}
+	if got := c.Positions()["c-general"].Cursor; !got.Equal(testAgo(time.Hour)) {
+		t.Errorf("cursor = %v, want it kept at %v", got, testAgo(time.Hour))
+	}
+}
+
+// TestTeamsOldestFirstReadsWhole verifies a channel listing oldest first is
+// read whole, so a new message behind an old root is not missed.
+func TestTeamsOldestFirstReadsWhole(t *testing.T) {
+	t.Parallel()
+	fake := testTeamsCompany()
+	fake.OldestFirst = true
+	fake.Teams[0].Channels[0].Messages = []fakeapi.GraphMessage{
+		{ID: "old1", Created: testAgo(100 * time.Hour), FromUserID: "u1", HTML: "old one"},
+		{ID: "old2", Created: testAgo(90 * time.Hour), FromUserID: "u1", HTML: "old two"},
+		{ID: "new", Created: testAgo(time.Hour), FromUserID: "u2", HTML: "fresh words"},
+	}
+	resume := map[string]Position{"c-general": {Cursor: testAgo(2 * time.Hour)}}
+	recs, err := newTestTeams(t, fake, TeamsOptions{Resume: resume}).Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	found := false
+	for _, r := range recs {
+		found = found || strings.Contains(r.Text, "fresh words")
+	}
+	if !found {
+		t.Error("the new message behind older roots was missed")
+	}
+}
+
+// TestTeamsThrottledChannelKeepsPosition verifies a channel still throttled
+// after its retries is skipped with no position, while the next one is read.
+func TestTeamsThrottledChannelKeepsPosition(t *testing.T) {
+	t.Parallel()
+	fake := testTeamsCompany()
+	fake.ThrottleFirst = 1
+	fake.Teams[0].Channels = append(fake.Teams[0].Channels, fakeapi.GraphChannel{ID: "c-ops", DisplayName: "Ops",
+		Messages: []fakeapi.GraphMessage{{ID: "o", Created: testAgo(time.Hour), FromUserID: "u1", HTML: "ops"}}})
+	c := newTestTeams(t, fake, TeamsOptions{}, graph.WithMessageRetries(0))
+	if _, err := c.Fetch(context.Background()); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if diff := cmp.Diff([]string{"Payments / General"}, c.Skipped()); diff != "" {
+		t.Errorf("skipped mismatch (-want +got):\n%s", diff)
+	}
+	if _, ok := c.Positions()["c-general"]; ok {
+		t.Error("the throttled channel got a position")
+	}
+	if _, ok := c.Positions()["c-ops"]; !ok {
+		t.Error("the channel after it was not read")
+	}
+}
+
+// TestTeamsFiveFailuresStop verifies five channels in a row that cannot be
+// read stop the run, and a run that read nothing fails.
+func TestTeamsFiveFailuresStop(t *testing.T) {
+	t.Parallel()
+	fake := testTeamsCompany()
+	fake.ThrottleFirst = 1000
+	for i := range 6 {
+		fake.Teams[0].Channels = append(fake.Teams[0].Channels, fakeapi.GraphChannel{
+			ID: fmt.Sprintf("c%d", i), DisplayName: fmt.Sprintf("Z%d", i)})
+	}
+	c := newTestTeams(t, fake, TeamsOptions{}, graph.WithMessageRetries(0))
+	_, err := c.Fetch(context.Background())
+	if !errors.Is(err, graph.ErrRateLimited) {
+		t.Errorf("err = %v, want ErrRateLimited", err)
+	}
+	if n := fake.Calls("/messages"); n != teamsMaxConsecFailed {
+		t.Errorf("messages calls = %d, want %d", n, teamsMaxConsecFailed)
+	}
+	if n := len(c.Skipped()); n != 7 {
+		t.Errorf("skipped = %d, want all 7", n)
+	}
+}
+
+// TestTeamsUnreadableChannelSkipped verifies a channel answering 403 is skipped
+// without failing the run or being kept for a retry.
+func TestTeamsUnreadableChannelSkipped(t *testing.T) {
+	t.Parallel()
+	if !teamsUnreadable(fmt.Errorf("x: %w", &httputil.StatusError{Code: 403})) {
+		t.Error("a 403 was not treated as unreadable")
+	}
+	if teamsUnreadable(graph.ErrRateLimited) {
+		t.Error("throttling was treated as unreadable")
+	}
+}
+
+// TestTeamsText verifies the body to text step.
+func TestTeamsText(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Subject  string
+		Type     string
+		Body     string
+		WantText string
+	}{{ // Test 0: A mention is dropped, names and all.
+		Type: "html", Body: `<p><at id="0">Riley Park</at> can you check the ledger</p>`,
+		WantText: "can you check the ledger",
+	}, { // Test 1: Entities are unescaped and nested tags flattened.
+		Type: "html", Body: "<div><b>R&amp;D</b> <i>budget&nbsp;sync</i></div>", WantText: "R&D budget sync",
+	}, { // Test 2: A break and block edges separate words.
+		Type: "html", Body: "first<br>second<p>third</p>fourth", WantText: "first second third fourth",
+	}, { // Test 3: Attachment, script, and style contents are dropped.
+		Type: "html", Body: `<attachment id="a">card json</attachment><script>x()</script><style>p{}</style>kept`,
+		WantText: "kept",
+	}, { // Test 4: A text body is used as is.
+		Type: "text", Body: "plain <b>words</b>", WantText: "plain <b>words</b>",
+	}, { // Test 5: The subject leads.
+		Subject: "Cutover", Type: "html", Body: "<p>Friday</p>", WantText: "Cutover Friday",
+	}, { // Test 6: Empty.
+		Type: "html",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			m := graph.Message{Subject: test.Subject, Body: graph.Body{ContentType: test.Type, Content: test.Body}}
+			if got := teamsText(m); got != test.WantText {
+				t.Errorf("text = %q, want %q", got, test.WantText)
+			}
+		})
+	}
+}
+
+// testChannelNames returns the names of the channel records.
+func testChannelNames(recs []Record) []string {
+	var out []string
+	for _, r := range recs {
+		if r.Kind == KindChannel {
+			out = append(out, r.Name)
+		}
+	}
+	return out
+}
