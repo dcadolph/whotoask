@@ -8,8 +8,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // graphTokenLife is the lifetime in seconds of every access token the fake issues.
@@ -37,6 +39,20 @@ type Graph struct {
 	// NoAdminConsent answers every code exchange with invalid_grant and
 	// AADSTS65001, as a tenant does before an admin grants consent.
 	NoAdminConsent bool
+	// Users are the directory's users.
+	Users []GraphUser
+	// Teams are the teams the signed-in person belongs to.
+	Teams []GraphTeam
+	// PageSize is the default page size; zero means 20, Graph's default for messages.
+	PageSize int
+	// InlineReplies caps replies returned inline with a root; zero means 200.
+	InlineReplies int
+	// OldestFirst lists roots oldest chain first, to test a client's order guard.
+	OldestFirst bool
+	// ThrottleFirst answers the first N message and reply calls with 429.
+	ThrottleFirst int
+	// ForeignNextLink points the first next link served at another host.
+	ForeignNextLink bool
 	// mu guards the fields below.
 	mu sync.Mutex
 	// calls counts requests per path.
@@ -49,6 +65,10 @@ type Graph struct {
 	refresh map[string]string
 	// seq numbers issued codes and tokens.
 	seq int
+	// throttled counts 429s served.
+	throttled int
+	// foreignServed records that the foreign next link was served.
+	foreignServed bool
 }
 
 // Calls returns how many requests reached path, such as "/token".
@@ -68,6 +88,7 @@ func (g *Graph) Server() *httptest.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{tenant}/oauth2/v2.0/authorize", g.handleAuthorize)
 	mux.HandleFunc("POST /{tenant}/oauth2/v2.0/token", g.handleToken)
+	g.graphRoutes(mux)
 	return httptest.NewServer(mux)
 }
 
@@ -226,4 +247,429 @@ func graphOAuthError(w http.ResponseWriter, status int, code, description string
 func pkceChallenge(verifier string) string {
 	sum := sha256.Sum256([]byte(verifier))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// GraphUser is one directory user the fake holds.
+type GraphUser struct {
+	// ID is the directory object id.
+	ID string
+	// DisplayName is the person's name.
+	DisplayName string
+	// Mail is the primary email.
+	Mail string
+	// UserPrincipalName is the sign-in name.
+	UserPrincipalName string
+	// JobTitle is held but never served, since the basic profile leaves it out.
+	JobTitle string
+	// Removed makes the directory answer 404 for this user.
+	Removed bool
+}
+
+// GraphMessage is one channel message. A root carries its replies.
+type GraphMessage struct {
+	// ID is the message id.
+	ID string
+	// Type is the message type; empty means message.
+	Type string
+	// Created is when the message was sent.
+	Created time.Time
+	// Modified is the last edit or reaction; zero means Created.
+	Modified time.Time
+	// Deleted marks a deleted message.
+	Deleted bool
+	// Subject is a root's subject line.
+	Subject string
+	// HTML is the body, served as html.
+	HTML string
+	// FromUserID is the sender's directory id; empty means an app sent it.
+	FromUserID string
+	// FromIdentity is the sender's identity type; empty means aadUser.
+	FromIdentity string
+	// FromTenant is the sender's home tenant; empty means the fake's tenant.
+	FromTenant string
+	// Attachments are attachment names.
+	Attachments []string
+	// Replies are a root's replies.
+	Replies []GraphMessage
+}
+
+// GraphChannel is one channel of a team.
+type GraphChannel struct {
+	// ID is the channel id.
+	ID string
+	// DisplayName is the channel name.
+	DisplayName string
+	// Description is the channel description.
+	Description string
+	// MembershipType is standard, private, or shared; empty means standard.
+	MembershipType string
+	// Hidden keeps the channel out of the list and refuses its messages, as a
+	// private channel does for a non-member.
+	Hidden bool
+	// Messages are the channel's roots.
+	Messages []GraphMessage
+}
+
+// GraphTeam is one team the signed-in person belongs to.
+type GraphTeam struct {
+	// ID is the team id.
+	ID string
+	// DisplayName is the team name.
+	DisplayName string
+	// Archived marks an archived team.
+	Archived bool
+	// TenantID is the team's tenant; empty means the fake's tenant.
+	TenantID string
+	// Channels are the team's channels.
+	Channels []GraphChannel
+}
+
+// graphScopes names the scope each Graph route needs.
+var graphScopes = map[string]string{
+	"/organization": "User.Read",
+	"/joinedTeams":  "Team.ReadBasic.All",
+	"/channels":     "Channel.ReadBasic.All",
+	"/messages":     "ChannelMessage.Read.All",
+	"/replies":      "ChannelMessage.Read.All",
+	"/users":        "User.ReadBasic.All",
+}
+
+// graphRoutes registers the Graph read routes on mux.
+func (g *Graph) graphRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1.0/organization", g.authed("/organization", g.handleOrganization))
+	mux.HandleFunc("GET /v1.0/me/joinedTeams", g.authed("/joinedTeams", g.handleJoinedTeams))
+	mux.HandleFunc("GET /v1.0/teams/{team}/channels", g.authed("/channels", g.handleChannels))
+	mux.HandleFunc("GET /v1.0/teams/{team}/channels/{channel}/messages",
+		g.authed("/messages", g.handleMessages))
+	mux.HandleFunc("GET /v1.0/teams/{team}/channels/{channel}/messages/{message}/replies",
+		g.authed("/replies", g.handleReplies))
+	mux.HandleFunc("GET /v1.0/users/{id}", g.authed("/users", g.handleUser))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "getAllMessages") || strings.Contains(r.URL.Path, "/chats") {
+			g.count("/forbidden")
+			graphError(w, http.StatusForbidden, "Forbidden", "chats and exports are not read")
+			return
+		}
+		graphError(w, http.StatusNotFound, "NotFound", "no such resource")
+	})
+}
+
+// authed wraps a Graph route: it counts the call, refuses a token the fake
+// never issued with 401 and one lacking the route's scope with 403, and serves
+// a 429 while ThrottleFirst has calls left on the message routes.
+func (g *Graph) authed(name string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		g.count(name)
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		g.mu.Lock()
+		scope, issued := g.access[token]
+		throttle := (name == "/messages" || name == "/replies") && g.throttled < g.ThrottleFirst
+		if throttle {
+			g.throttled++
+		}
+		g.mu.Unlock()
+		switch {
+		case !ok || !issued:
+			graphError(w, http.StatusUnauthorized, "InvalidAuthenticationToken", "access token is empty or not valid")
+		case !slices.Contains(strings.Fields(scope), graphScopes[name]):
+			graphError(w, http.StatusForbidden, "Forbidden", "missing scope "+graphScopes[name])
+		case throttle:
+			w.Header().Set("Retry-After", "0")
+			graphError(w, http.StatusTooManyRequests, "TooManyRequests", "throttled")
+		default:
+			h(w, r)
+		}
+	}
+}
+
+// IssueToken returns an access token for scope without a sign-in, for tests of
+// the Graph reads.
+func (g *Graph) IssueToken(scope string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.next("access")
+	g.access[t] = scope
+	return t
+}
+
+// tenant returns the fake's tenant id.
+func (g *Graph) tenant() string {
+	if g.Tenant != "" {
+		return g.Tenant
+	}
+	return "tenant-1"
+}
+
+// handleOrganization serves the tenant id.
+func (g *Graph) handleOrganization(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, map[string]any{"value": []any{map[string]any{"id": g.tenant()}}})
+}
+
+// handleJoinedTeams serves the teams, with only the fields Graph fills there.
+func (g *Graph) handleJoinedTeams(w http.ResponseWriter, r *http.Request) {
+	items := make([]any, 0, len(g.Teams))
+	for _, t := range g.Teams {
+		tenant := t.TenantID
+		if tenant == "" {
+			tenant = g.tenant()
+		}
+		items = append(items, map[string]any{
+			"id": t.ID, "displayName": t.DisplayName, "isArchived": t.Archived, "tenantId": tenant,
+		})
+	}
+	g.servePage(w, r, items)
+}
+
+// handleChannels serves a team's visible channels.
+func (g *Graph) handleChannels(w http.ResponseWriter, r *http.Request) {
+	team := g.team(r.PathValue("team"))
+	if team == nil {
+		graphError(w, http.StatusNotFound, "NotFound", "no such team")
+		return
+	}
+	prefer := preferUnknown(r)
+	var items []any
+	for _, c := range team.Channels {
+		if c.Hidden {
+			continue
+		}
+		kind := c.MembershipType
+		if kind == "" {
+			kind = "standard"
+		}
+		if kind == "shared" && !prefer {
+			kind = "unknownFutureValue"
+		}
+		items = append(items, map[string]any{
+			"id": c.ID, "displayName": c.DisplayName, "description": c.Description,
+			"membershipType": kind, "tenantId": g.tenant(),
+			"webUrl": "https://teams.example/l/channel/" + url.PathEscape(c.ID),
+		})
+	}
+	g.servePage(w, r, items)
+}
+
+// handleMessages serves a channel's roots, newest chain first unless
+// OldestFirst, with replies inline only when asked for.
+func (g *Graph) handleMessages(w http.ResponseWriter, r *http.Request) {
+	ch, ok := g.channelFor(w, r)
+	if !ok {
+		return
+	}
+	roots := slices.Clone(ch.Messages)
+	slices.SortStableFunc(roots, func(a, b GraphMessage) int {
+		if g.OldestFirst {
+			return graphChainTime(a).Compare(graphChainTime(b))
+		}
+		return graphChainTime(b).Compare(graphChainTime(a))
+	})
+	expand := r.URL.Query().Get("$expand") == "replies"
+	prefer := preferUnknown(r)
+	items := make([]any, 0, len(roots))
+	for _, m := range roots {
+		obj := g.messageObject(m, prefer)
+		if expand {
+			inline := g.InlineReplies
+			if inline <= 0 {
+				inline = 200
+			}
+			replies := graphNewestFirst(m.Replies)
+			shown := replies[:min(inline, len(replies))]
+			list := make([]any, 0, len(shown))
+			for _, rep := range shown {
+				list = append(list, g.messageObject(rep, prefer))
+			}
+			obj["replies"] = list
+			if len(replies) > inline {
+				obj["replies@odata.nextLink"] = graphBase(r) + r.URL.Path + "/" + url.PathEscape(m.ID) +
+					"/replies?$skiptoken=0"
+			}
+		}
+		items = append(items, obj)
+	}
+	g.servePage(w, r, items)
+}
+
+// handleReplies serves a root's replies, newest first.
+func (g *Graph) handleReplies(w http.ResponseWriter, r *http.Request) {
+	ch, ok := g.channelFor(w, r)
+	if !ok {
+		return
+	}
+	i := slices.IndexFunc(ch.Messages, func(m GraphMessage) bool { return m.ID == r.PathValue("message") })
+	if i < 0 {
+		graphError(w, http.StatusNotFound, "NotFound", "no such message")
+		return
+	}
+	prefer := preferUnknown(r)
+	var items []any
+	for _, rep := range graphNewestFirst(ch.Messages[i].Replies) {
+		items = append(items, g.messageObject(rep, prefer))
+	}
+	g.servePage(w, r, items)
+}
+
+// handleUser serves a basic profile, whatever $select asks for, or 404 for a
+// removed or unknown user.
+func (g *Graph) handleUser(w http.ResponseWriter, r *http.Request) {
+	i := slices.IndexFunc(g.Users, func(u GraphUser) bool { return u.ID == r.PathValue("id") })
+	if i < 0 || g.Users[i].Removed {
+		graphError(w, http.StatusNotFound, "Request_ResourceNotFound", "user not found")
+		return
+	}
+	u := g.Users[i]
+	writeJSON(w, map[string]any{
+		"id": u.ID, "displayName": u.DisplayName, "mail": u.Mail, "userPrincipalName": u.UserPrincipalName,
+	})
+}
+
+// team returns the team with id, or nil.
+func (g *Graph) team(id string) *GraphTeam {
+	for i := range g.Teams {
+		if g.Teams[i].ID == id {
+			return &g.Teams[i]
+		}
+	}
+	return nil
+}
+
+// channelFor finds the request's channel, answering 404 for an unknown one and
+// 403 for a hidden one.
+func (g *Graph) channelFor(w http.ResponseWriter, r *http.Request) (*GraphChannel, bool) {
+	if team := g.team(r.PathValue("team")); team != nil {
+		for i := range team.Channels {
+			c := &team.Channels[i]
+			if c.ID != r.PathValue("channel") {
+				continue
+			}
+			if c.Hidden {
+				graphError(w, http.StatusForbidden, "Forbidden", "not a member of this channel")
+				return nil, false
+			}
+			return c, true
+		}
+	}
+	graphError(w, http.StatusNotFound, "NotFound", "no such channel")
+	return nil, false
+}
+
+// messageObject renders m in Graph's shape.
+func (g *Graph) messageObject(m GraphMessage, prefer bool) map[string]any {
+	kind := m.Type
+	if kind == "" {
+		kind = "message"
+	}
+	if kind == "systemEventMessage" && !prefer {
+		kind = "unknownFutureValue"
+	}
+	modified := m.Modified
+	if modified.IsZero() {
+		modified = m.Created
+	}
+	var deleted any
+	if m.Deleted {
+		deleted = modified.Format(time.RFC3339Nano)
+	}
+	from := map[string]any{"user": nil, "application": map[string]any{"id": "app-1", "displayName": "A bot"}}
+	if m.FromUserID != "" {
+		identity, tenant := m.FromIdentity, m.FromTenant
+		if identity == "" {
+			identity = "aadUser"
+		}
+		if tenant == "" {
+			tenant = g.tenant()
+		}
+		name := m.FromUserID
+		if i := slices.IndexFunc(g.Users, func(u GraphUser) bool { return u.ID == m.FromUserID }); i >= 0 {
+			name = g.Users[i].DisplayName
+		}
+		from = map[string]any{"application": nil, "user": map[string]any{
+			"id": m.FromUserID, "displayName": name, "userIdentityType": identity, "tenantId": tenant,
+		}}
+	}
+	attachments := make([]any, 0, len(m.Attachments))
+	for _, a := range m.Attachments {
+		attachments = append(attachments, map[string]any{"name": a})
+	}
+	return map[string]any{
+		"id": m.ID, "messageType": kind,
+		"createdDateTime":      m.Created.Format(time.RFC3339Nano),
+		"lastModifiedDateTime": modified.Format(time.RFC3339Nano),
+		"deletedDateTime":      deleted,
+		"subject":              m.Subject,
+		"body":                 map[string]any{"contentType": "html", "content": m.HTML},
+		"from":                 from,
+		"attachments":          attachments,
+		"webUrl":               "https://teams.example/l/message/" + url.PathEscape(m.ID),
+	}
+}
+
+// servePage serves one page of items: $top defaults to PageSize or 20 and is
+// clamped to 50, and $skiptoken is the offset. The next link carries the
+// request's query, so a caller that follows it gets the same shape.
+func (g *Graph) servePage(w http.ResponseWriter, r *http.Request, items []any) {
+	size := g.PageSize
+	if size <= 0 {
+		size = 20
+	}
+	q := r.URL.Query()
+	if top, err := strconv.Atoi(q.Get("$top")); err == nil && top > 0 {
+		size = top
+	}
+	size = min(size, 50)
+	start, _ := strconv.Atoi(q.Get("$skiptoken"))
+	start = max(0, min(start, len(items)))
+	end := min(start+size, len(items))
+	resp := map[string]any{"value": items[start:end]}
+	if end < len(items) {
+		q.Set("$skiptoken", strconv.Itoa(end))
+		base := graphBase(r)
+		g.mu.Lock()
+		if g.ForeignNextLink && !g.foreignServed {
+			g.foreignServed = true
+			base = "https://graph.evil.example"
+		}
+		g.mu.Unlock()
+		resp["@odata.nextLink"] = base + r.URL.Path + "?" + q.Encode()
+	}
+	writeJSON(w, resp)
+}
+
+// graphBase returns the scheme and host the request reached.
+func graphBase(r *http.Request) string { return "http://" + r.Host }
+
+// preferUnknown reports whether the request asked for newer enum values by name.
+func preferUnknown(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Prefer"), "include-unknown-enum-members")
+}
+
+// graphChainTime returns the latest change in m's reply chain.
+func graphChainTime(m GraphMessage) time.Time {
+	latest := func(x GraphMessage) time.Time {
+		if x.Modified.IsZero() {
+			return x.Created
+		}
+		return x.Modified
+	}
+	t := latest(m)
+	for _, rep := range m.Replies {
+		if lt := latest(rep); lt.After(t) {
+			t = lt
+		}
+	}
+	return t
+}
+
+// graphNewestFirst returns replies sorted newest first.
+func graphNewestFirst(replies []GraphMessage) []GraphMessage {
+	out := slices.Clone(replies)
+	slices.SortStableFunc(out, func(a, b GraphMessage) int { return b.Created.Compare(a.Created) })
+	return out
+}
+
+// graphError writes a Graph error body.
+func graphError(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	writeJSON(w, map[string]any{"error": map[string]any{"code": code, "message": message}})
 }

@@ -70,6 +70,14 @@ type Client struct {
 	http httputil.Doer
 	// maxRetries bounds retries on HTTP 429.
 	maxRetries int
+	// messageRetries bounds retries on HTTP 429 for message and reply calls.
+	messageRetries int
+	// pace is the least time between two requests for one channel's messages.
+	pace time.Duration
+	// now reads the clock.
+	now func() time.Time
+	// sleep waits, or returns early when the context ends.
+	sleep func(context.Context, time.Duration) error
 }
 
 // Option configures a Client.
@@ -110,75 +118,45 @@ func NewWithTokens(src TokenSource, opts ...Option) *Client {
 	if src == nil {
 		panic("graph: NewWithTokens requires a TokenSource")
 	}
-	c := &Client{tokens: src, baseURL: defaultBaseURL, http: httputil.NewClient(apiTimeout), maxRetries: 3}
+	c := &Client{
+		tokens:         src,
+		baseURL:        defaultBaseURL,
+		http:           httputil.NewClient(apiTimeout),
+		maxRetries:     3,
+		messageRetries: defaultMessageRetries,
+		pace:           defaultPace,
+		now:            time.Now,
+		sleep:          httputil.Sleep,
+	}
 	for _, o := range opts {
 		o(c)
 	}
 	return c
 }
 
-// page is one page of a Graph collection response.
-type page struct {
-	// Value holds the users on this page.
-	Value []User `json:"value"`
-	// NextLink is the URL of the next page, empty on the last.
-	NextLink string `json:"@odata.nextLink"`
-}
-
-// maxUserPages bounds how many nextLink pages one listing may follow. At a
-// hundred users a page it allows a million, past any real tenant, so hitting
-// it means the cursor chain is looping rather than ending, and the read fails
-// loudly instead of spinning.
-const maxUserPages = 10000
-
-// Users lists every user with their manager, following pagination. A nextLink
-// is followed only while it stays on the Graph host, because the request
-// carries the bearer token and the link is server-supplied: a hostile value
-// would otherwise send the credential wherever it pointed. A link that leaves
-// the host, or a chain that never ends, fails the read with ErrPagination
-// rather than quietly returning part of the directory.
+// Users lists every user with their manager, following pagination. A link
+// that leaves the Graph host, or a chain that never ends, fails the read with
+// ErrPagination rather than quietly returning part of the directory.
 func (c *Client) Users(ctx context.Context) ([]User, error) {
-	base, err := url.Parse(c.baseURL)
-	if err != nil {
-		return nil, fmt.Errorf("graph: base url: %w", err)
-	}
 	params := url.Values{}
 	params.Set("$select", "id,displayName,mail,userPrincipalName,jobTitle,department")
 	params.Set("$expand", "manager($select=mail,userPrincipalName)")
 	params.Set("$top", "100")
-	next := c.baseURL + "/v1.0/users?" + params.Encode()
-
 	var users []User
-	for pages := 0; next != ""; pages++ {
-		if pages >= maxUserPages {
-			return nil, fmt.Errorf("graph: %w: users listing still paging after %d pages",
-				ErrPagination, pages)
-		}
-		var p page
-		if err := c.getURL(ctx, next, &p); err != nil {
-			return nil, err
-		}
-		users = append(users, p.Value...)
-		next = p.NextLink
-		if next == "" {
-			break
-		}
-		u, err := url.Parse(next)
-		if err != nil || u.Host != base.Host {
-			host := "an unparseable URL"
-			if err == nil {
-				host = u.Host
-			}
-			return nil, fmt.Errorf("graph: %w: nextLink points at %s, where the token must not be sent",
-				ErrPagination, host)
-		}
+	err := listAll(ctx, c, c.baseURL+"/v1.0/users?"+params.Encode(), c.maxRetries, nil,
+		func(p listPage[User]) bool {
+			users = append(users, p.Value...)
+			return true
+		})
+	if err != nil {
+		return nil, err
 	}
 	return users, nil
 }
 
 // Ping reads a single user to confirm the token and endpoint work.
 func (c *Client) Ping(ctx context.Context) error {
-	var p page
+	var p listPage[User]
 	return c.getURL(ctx, c.baseURL+"/v1.0/users?$top=1", &p)
 }
 
@@ -186,12 +164,17 @@ func (c *Client) Ping(ctx context.Context) error {
 // takes a full URL so a Graph nextLink is followed as-is. Extra headers come as
 // pairs of name then value.
 func (c *Client) getURL(ctx context.Context, endpoint string, out any, headers ...string) error {
+	return c.get(ctx, endpoint, c.maxRetries, out, headers...)
+}
+
+// get performs one GET with a retry budget of retries on HTTP 429.
+func (c *Client) get(ctx context.Context, endpoint string, retries int, out any, headers ...string) error {
 	token, err := c.tokens.Token(ctx)
 	if err != nil {
 		return err
 	}
 	all := append([]string{"Authorization", "Bearer " + token, "Accept", "application/json"}, headers...)
-	return failure(httputil.GetJSON(ctx, c.http, c.maxRetries, endpoint, out, all...))
+	return failure(httputil.GetJSON(ctx, c.http, retries, endpoint, out, all...))
 }
 
 // failure names this package in an error from a shared helper, and maps it onto

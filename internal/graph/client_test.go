@@ -104,7 +104,7 @@ func (h hookDoer) Do(r *http.Request) (*http.Response, error) {
 // ends fails loudly at the page bound rather than looping forever.
 func TestUsersStopsARunawayCursorChain(t *testing.T) {
 	t.Parallel()
-	bodies := make([]string, maxUserPages+1)
+	bodies := make([]string, maxListPages+1)
 	for i := range bodies {
 		bodies[i] = fmt.Sprintf(`{"value":[{"id":"%d"}],
 			"@odata.nextLink":"https://graph.microsoft.com/v1.0/users?page=%d"}`, i, i+1)

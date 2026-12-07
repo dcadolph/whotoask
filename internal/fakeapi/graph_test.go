@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 // testGraphRedirect is the redirect URI the fake sign-in tests use.
@@ -227,5 +228,193 @@ func TestGraphRefreshRotates(t *testing.T) {
 	}
 	if got := fake.Calls("/token"); got != 4 {
 		t.Errorf("token calls = %d, want 4", got)
+	}
+}
+
+// testGraphGet calls a Graph route on the fake and returns the status and body.
+func testGraphGet(t *testing.T, srv *httptest.Server, path, token string, prefer bool) (int, map[string]any) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+path, nil)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if prefer {
+		req.Header.Set("Prefer", "include-unknown-enum-members")
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer resp.Body.Close()
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return resp.StatusCode, body
+}
+
+// testGraphTeams is a fake tenant for the read tests.
+func testGraphTeams() *Graph {
+	t0 := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	var roots []GraphMessage
+	for i := range 60 {
+		roots = append(roots, GraphMessage{ID: fmt.Sprintf("m%02d", i), Created: t0.Add(time.Duration(i) * time.Minute),
+			FromUserID: "u1"})
+	}
+	roots[0].Type = "systemEventMessage"
+	roots[1].Replies = []GraphMessage{
+		{ID: "x1", Created: t0.Add(90 * time.Minute)}, {ID: "x2", Created: t0.Add(91 * time.Minute)},
+		{ID: "x3", Created: t0.Add(92 * time.Minute)},
+	}
+	return &Graph{
+		InlineReplies: 2,
+		Users: []GraphUser{
+			{ID: "u1", DisplayName: "Ada", Mail: "ada@example.com", JobTitle: "Engineer"},
+			{ID: "u2", DisplayName: "Gone", Removed: true},
+		},
+		Teams: []GraphTeam{{ID: "t1", DisplayName: "Payments", Channels: []GraphChannel{
+			{ID: "c1", DisplayName: "General", Messages: roots},
+			{ID: "c2", DisplayName: "Partners", MembershipType: "shared"},
+			{ID: "c3", DisplayName: "Secret", MembershipType: "private", Hidden: true},
+		}}},
+	}
+}
+
+// TestGraphReadRefusals verifies the fake refuses a call with no token, a token
+// it never issued, a token without the route's scope, a hidden channel, a
+// removed user, and every chat or export path.
+func TestGraphReadRefusals(t *testing.T) {
+	t.Parallel()
+	fake := testGraphTeams()
+	srv := fake.Server()
+	t.Cleanup(srv.Close)
+	all := fake.IssueToken("User.Read Team.ReadBasic.All Channel.ReadBasic.All ChannelMessage.Read.All User.ReadBasic.All")
+	narrow := fake.IssueToken("User.Read Team.ReadBasic.All")
+	tests := []struct {
+		Path       string
+		Token      string
+		WantStatus int
+	}{{ // Test 0: A good call.
+		Path: "/v1.0/me/joinedTeams", Token: all, WantStatus: http.StatusOK,
+	}, { // Test 1: No token.
+		Path: "/v1.0/me/joinedTeams", WantStatus: http.StatusUnauthorized,
+	}, { // Test 2: A token the fake never issued.
+		Path: "/v1.0/me/joinedTeams", Token: "made-up", WantStatus: http.StatusUnauthorized,
+	}, { // Test 3: A token without the message scope.
+		Path: "/v1.0/teams/t1/channels/c1/messages", Token: narrow, WantStatus: http.StatusForbidden,
+	}, { // Test 4: A hidden channel's messages.
+		Path: "/v1.0/teams/t1/channels/c3/messages", Token: all, WantStatus: http.StatusForbidden,
+	}, { // Test 5: A removed user.
+		Path: "/v1.0/users/u2", Token: all, WantStatus: http.StatusNotFound,
+	}, { // Test 6: Chats.
+		Path: "/v1.0/me/chats", Token: all, WantStatus: http.StatusForbidden,
+	}, { // Test 7: A tenant-wide export.
+		Path: "/v1.0/teams/t1/channels/getAllMessages", Token: all, WantStatus: http.StatusForbidden,
+	}, { // Test 8: A user's chat export.
+		Path: "/v1.0/users/u1/chats/getAllMessages", Token: all, WantStatus: http.StatusForbidden,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if status, body := testGraphGet(t, srv, test.Path, test.Token, true); status != test.WantStatus {
+				t.Errorf("status = %d, want %d (%v)", status, test.WantStatus, body)
+			}
+		})
+	}
+	t.Cleanup(func() {
+		if got := fake.Calls("/forbidden"); got != 3 {
+			t.Errorf("forbidden calls = %d, want 3", got)
+		}
+	})
+}
+
+// TestGraphReadShapes verifies what the fake withholds: pages of 20 by default
+// and never more than 50, replies only on request and capped inline, newer
+// enum values only with the Prefer header, hidden channels out of the list,
+// and a basic profile only.
+func TestGraphReadShapes(t *testing.T) {
+	t.Parallel()
+	fake := testGraphTeams()
+	srv := fake.Server()
+	t.Cleanup(srv.Close)
+	tok := fake.IssueToken("Channel.ReadBasic.All ChannelMessage.Read.All User.ReadBasic.All")
+	values := func(body map[string]any) []map[string]any {
+		raw, _ := body["value"].([]any)
+		out := make([]map[string]any, 0, len(raw))
+		for _, v := range raw {
+			m, _ := v.(map[string]any)
+			out = append(out, m)
+		}
+		return out
+	}
+	_, body := testGraphGet(t, srv, "/v1.0/teams/t1/channels/c1/messages", tok, true)
+	if got := len(values(body)); got != 20 || body["@odata.nextLink"] == nil {
+		t.Errorf("default page = %d with link %v, want 20 and a link", got, body["@odata.nextLink"])
+	}
+	if _, has := values(body)[0]["replies"]; has {
+		t.Error("replies came without $expand")
+	}
+	_, body = testGraphGet(t, srv, "/v1.0/teams/t1/channels/c1/messages?$top=500&$expand=replies", tok, true)
+	page := values(body)
+	if len(page) != 50 {
+		t.Errorf("$top=500 served %d, want 50", len(page))
+	}
+	if page[0]["id"] != "m01" {
+		t.Errorf("first root = %v, want m01, whose reply chain is newest", page[0]["id"])
+	}
+	if r, _ := page[0]["replies"].([]any); len(r) != 2 || page[0]["replies@odata.nextLink"] == nil {
+		t.Errorf("inline replies = %d with link %v, want 2 and a link", len(r), page[0]["replies@odata.nextLink"])
+	}
+	_, body = testGraphGet(t, srv, "/v1.0/teams/t1/channels/c1/messages?$top=50", tok, false)
+	types := map[any]bool{}
+	for _, m := range values(body) {
+		types[m["messageType"]] = true
+	}
+	if types["systemEventMessage"] {
+		t.Error("a system message was named without the Prefer header")
+	}
+	_, body = testGraphGet(t, srv, "/v1.0/teams/t1/channels", tok, false)
+	kinds := map[any]any{}
+	for _, c := range values(body) {
+		kinds[c["displayName"]] = c["membershipType"]
+	}
+	want := map[any]any{"General": "standard", "Partners": "unknownFutureValue"}
+	if fmt.Sprint(kinds) != fmt.Sprint(want) {
+		t.Errorf("channels without Prefer = %v, want %v", kinds, want)
+	}
+	_, body = testGraphGet(t, srv, "/v1.0/users/u1?$select=id,jobTitle,department", tok, false)
+	if _, has := body["jobTitle"]; has || body["mail"] != "ada@example.com" {
+		t.Errorf("profile = %v, want basic fields only", body)
+	}
+}
+
+// TestGraphOrderThrottleAndForeignLink verifies OldestFirst flips the order,
+// ThrottleFirst answers 429 with a zero wait, and ForeignNextLink sends the
+// first next link off the host.
+func TestGraphOrderThrottleAndForeignLink(t *testing.T) {
+	t.Parallel()
+	fake := testGraphTeams()
+	fake.OldestFirst = true
+	fake.ThrottleFirst = 1
+	fake.ForeignNextLink = true
+	srv := fake.Server()
+	t.Cleanup(srv.Close)
+	tok := fake.IssueToken("ChannelMessage.Read.All")
+	status, _ := testGraphGet(t, srv, "/v1.0/teams/t1/channels/c1/messages", tok, true)
+	if status != http.StatusTooManyRequests {
+		t.Errorf("first call status = %d, want 429", status)
+	}
+	_, body := testGraphGet(t, srv, "/v1.0/teams/t1/channels/c1/messages", tok, true)
+	raw, _ := body["value"].([]any)
+	first, _ := raw[0].(map[string]any)
+	if first["id"] != "m00" {
+		t.Errorf("first root = %v, want m00 when oldest first", first["id"])
+	}
+	link, _ := body["@odata.nextLink"].(string)
+	if !strings.HasPrefix(link, "https://graph.evil.example/") {
+		t.Errorf("next link = %q, want the foreign host", link)
 	}
 }
