@@ -32,7 +32,7 @@ extension ViewTests {
                 AnyView(SubjectPage(subject: answer, roles: [:], failed: ["slack"], openSources: {},
                                     openPerson: { _ in }, openSubject: { _ in }, openChannel: { _ in },
                                     openTeam: { _ in })),
-                AnyView(ChannelPage(channel: channel, headings: record.headings, slackFailed: false,
+                AnyView(ChannelPage(channel: channel, headings: record.headings, chatFailed: [],
                                     openSources: {}, openSubject: { _ in }, openLink: { _ in })),
                 AnyView(TeamPage(team: shown, roles: [:], openPerson: { _ in }, openSubject: { _ in })),
                 AnyView(AreasPage(model: area, failed: [], openSources: {}, openSubject: { _ in })),

@@ -37,6 +37,25 @@ struct FailedSourceTests {
         #expect(two?.rest == "their last run. What came from them may be out of date.")
     }
 
+    // Test 6: Microsoft Teams is named in full, says it holds people and channels, counts as a
+    // failure only while its sign-in is stored, and a channel page names each chat source that
+    // failed and no other.
+    @Test func teams() {
+        let teams = FailedSourceLine(["teams"])
+        #expect(teams?.lead == "Microsoft Teams failed")
+        #expect(teams?.rest == "its last run. People and channels from Microsoft Teams may be out of date.")
+        #expect(FailedSourceLine(["slack", "teams"])?.lead == "Slack and Microsoft Teams failed")
+        let scopes = [Self.scope("teams", error: "AADSTS70000"), Self.scope("slack", error: "401"),
+                      Self.scope("jira", error: "no token")]
+        let signedOut: Set<String> = [SecretName.teamsTenant, SecretName.teamsClientID, SecretName.slackToken]
+        #expect(SettingsModel.failedSources(scopes, saved: signedOut) == ["slack"])
+        let signedIn = signedOut.union([SecretName.teamsRefreshToken])
+        let failed = SettingsModel.failedSources(scopes, saved: signedIn)
+        #expect(failed == ["slack", "teams"])
+        #expect(failed.filter(ChatApp.sources.contains) == ["slack", "teams"])
+        #expect(["git", "teams"].filter(ChatApp.sources.contains) == ["teams"])
+    }
+
     // Test 5: The line reads as one sentence and only the link's words carry the link.
     @Test func linkOnlyOnItsWords() throws {
         let line = try #require(FailedSourceLine(["slack"]))

@@ -337,6 +337,28 @@ struct DecodeTests {
         #expect(slack.finishLine == "Slack: found 5 people in 1 channel.")
     }
 
+    // teamsCounts names Microsoft Teams and counts its channels as Slack's are counted: read of all
+    // tried after a skip, and the channels its source holds after a clean run.
+    @Test func teamsCounts() {
+        #expect(SourceLabel.of("teams") == "Microsoft Teams")
+        #expect(Found(repos: 0, people: 12, channels: 9, read: 7, skipped: 2).sentence("teams")
+            == "Found 12 people in 7 of 9 channels.")
+        #expect(Found(repos: 0, people: 12, channels: 9, read: 9).sentence("teams") == "Found 12 people in 9 channels.")
+        let teams = IndexResult(source: "teams", scope: "", repos: 0, people: 2, log: "",
+                                found: Found(repos: 0, people: 2, channels: 1, read: 1))
+        #expect(teams.finishLine == "Microsoft Teams: found 2 people in 1 channel.")
+    }
+
+    // teamsSignInStatus decodes the status after the app's Microsoft Teams sign-in, which names the
+    // sign-in host under teams with nothing indexed yet.
+    @Test func teamsSignInStatus() throws {
+        let got: IndexStatus = try Core.decode(fixture("status_teams_signin"))
+        #expect(got.hosts.map(\.source) == ["teams"])
+        #expect(got.hosts.allSatisfy { !$0.failed })
+        #expect(got.builtAt == nil)
+        #expect(got.scopes.isEmpty)
+    }
+
     // partialRead decodes how many units a run read and skipped, reads an older record without
     // them as unknown, names read of all tried for Slack and GitHub after a skip, and names the
     // repositories a clean GitHub run read.

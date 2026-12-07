@@ -47,6 +47,8 @@ public struct SourceCard: Identifiable, Equatable, Sendable {
     public let secrets: [String]
     // slots are the places the card picks, in row order.
     public let slots: [BookmarkSlot]
+    // signedIn are the secrets a sign-in on the card stores, which nobody types.
+    public var signedIn: [String] = []
 
     // id names the card.
     public var id: String { title }
@@ -56,6 +58,9 @@ public struct SourceCard: Identifiable, Equatable, Sendable {
     public static let all: [SourceCard] = [
         SourceCard(title: "Folders and files", symbol: "folder", source: "", secrets: [], slots: [.git, .csv, .codeowners]),
         SourceCard(title: "Slack", symbol: "number", source: "slack", secrets: [SecretName.slackToken], slots: []),
+        SourceCard(title: "Microsoft Teams", symbol: "bubble.left.and.bubble.right", source: "teams",
+                   secrets: [SecretName.teamsTenant, SecretName.teamsClientID], slots: [],
+                   signedIn: [SecretName.teamsRefreshToken]),
         SourceCard(title: "GitHub", symbol: "chevron.left.forwardslash.chevron.right", source: "github",
                    secrets: [SecretName.githubToken], slots: []),
         SourceCard(title: "Jira", symbol: "checklist", source: "jira",
@@ -72,6 +77,10 @@ public struct SourceCard: Identifiable, Equatable, Sendable {
 
     // entered lists every secret a person types into a card.
     public static var entered: [String] { all.flatMap(\.secrets) }
+
+    // stored lists every secret a card keeps: each one a person types, then each one a sign-in
+    // stores.
+    public static var stored: [String] { entered + all.flatMap(\.signedIn) }
 
     // state says whether the card holds what its source needs: every required secret and a scope
     // for a token card, and at least one picked place for the places card.

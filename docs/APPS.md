@@ -129,7 +129,7 @@ and the unlock stay in Settings, which Open Settings in the toolbar opens.
 My record is its own section in the main window's sidebar: the one record in the index that is
 the user's own. The core's `MyRecord` call says which it is and how that is known. An index run of GitHub, Jira, or
 Confluence asks that source once, through the token already saved, whose token it is, and ties
-the record the answer names. Slack is never asked, and PagerDuty is not either, since its
+the record the answer names. Slack and Microsoft Teams are never asked, and PagerDuty is not either, since its
 current-user call refuses the account-level key setup asks for. Two sources naming two different
 people tie nothing, and the page says which sources disagree. With no tie, the page offers a
 one-time pick from the list through `ClaimSelf`, and only Reset takes the pick back. The page
@@ -138,10 +138,28 @@ purge as `whotoask forget`, exclusion list included. It is a view of the user's 
 nobody else a view of anything.
 
 Settings holds the tokens, Jira and Confluence sites, and scopes for each source, and the
-git folder, org chart CSV, and CODEOWNERS file it reads. Tokens go to the app's Keychain
-under the same names the command line reads from the environment. Scopes and picked places
-go there too, since they name what a person reads and the preferences file is plain. Index Now reads every
-source set up, Refresh Now replays every scope indexed before, and Clear Index deletes the index
+git folder, org chart CSV, and CODEOWNERS file it reads. Its Sources tab has one button per
+source: Folders and files, Slack, Microsoft Teams, GitHub, Jira, Confluence, and PagerDuty.
+Tokens go to the app's Keychain under the same names the command line reads from the
+environment. Scopes and picked places go there too, since they name what a person reads and the
+preferences file is plain.
+
+Microsoft Teams takes no typed token. Its card asks for the tenant ID and the client ID of the app
+registration your organization made, the recipe in `docs/CONNECT.md`, whose redirect URIs
+include `msauth.com.dcadolph.whotoask://auth`. Sign In turns on once both are filled in. It
+opens Microsoft's sign-in page in a sheet over the settings window. The page sends its answer
+back to that address, which the sheet catches, so the app runs no listener and needs no
+entitlement beyond the network client one it has. The core checks that the answer carries the
+state this sign-in drew, trades its code for a refresh token with the PKCE verifier and no
+secret, and stores the tenant, the client ID, and the refresh token in the Keychain under the
+names `whotoask connect teams` uses. The trade is a teams run in the host log. Under the button
+the card says "Signed in." or "Not signed in.". Sign Out deletes the stored sign-in and stops
+refreshing Teams, as forgetting a token does, and keeps the two IDs so Sign In works again at
+once. Closing the sheet signs in to nothing and says nothing. Each index and
+refresh of Teams stores the renewed refresh token Microsoft hands back, so a sign-in used at
+least once in 90 days does not expire.
+
+Index Now reads every source set up, Refresh Now replays every scope indexed before, and Clear Index deletes the index
 with the pins, saved asks, pages, and history.
 While either runs, Settings shows the source it is on and its newest progress line, and Cancel
 stops it. A canceled Index saves nothing for the source it was on, and a canceled Refresh keeps

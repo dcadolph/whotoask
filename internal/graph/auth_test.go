@@ -130,6 +130,59 @@ func TestNewSignInValidates(t *testing.T) {
 	}
 }
 
+// TestCallback verifies the answer a sign-in brings back gives its code only
+// when it carries the sign-in's state, and that a refusal names Microsoft's
+// error and AADSTS code and nothing else from the description.
+func TestCallback(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Query    url.Values
+		State    string
+		WantCode string
+		WantText string
+		Want     error
+	}{{ // Test 0: The state and a code.
+		Query: url.Values{"state": {"s-1"}, "code": {"c-1"}}, State: "s-1", WantCode: "c-1",
+	}, { // Test 1: Another state.
+		Query: url.Values{"state": {"forged"}, "code": {"c-1"}}, State: "s-1",
+		WantText: "the answer did not carry this sign-in's state", Want: ErrSignIn,
+	}, { // Test 2: No state on the answer.
+		Query: url.Values{"code": {"c-1"}}, State: "s-1",
+		WantText: "the answer did not carry this sign-in's state", Want: ErrSignIn,
+	}, { // Test 3: No state was drawn, so nothing matches it, not even an empty one.
+		Query: url.Values{"code": {"c-1"}}, State: "",
+		WantText: "the answer did not carry this sign-in's state", Want: ErrSignIn,
+	}, { // Test 4: Microsoft's refusal with a description that holds more than the code.
+		Query: url.Values{"state": {"s-1"}, "error": {"access_denied"},
+			"error_description": {"AADSTS65004: User declined to consent. Trace ID: 1"}},
+		State: "s-1", WantText: "access_denied AADSTS65004", Want: ErrSignIn,
+	}, { // Test 5: A refusal under another state is a wrong state first.
+		Query: url.Values{"state": {"forged"}, "error": {"access_denied"}}, State: "s-1",
+		WantText: "the answer did not carry this sign-in's state", Want: ErrSignIn,
+	}, { // Test 6: The state and no code.
+		Query: url.Values{"state": {"s-1"}}, State: "s-1",
+		WantText: "the answer carried no code", Want: ErrSignIn,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			code, err := Callback(test.Query, test.State)
+			if !errors.Is(err, test.Want) {
+				t.Fatalf("err = %v, want %v", err, test.Want)
+			}
+			if diff := cmp.Diff(test.WantCode, code); diff != "" {
+				t.Errorf("code mismatch (-want +got):\n%s", diff)
+			}
+			if err != nil && !strings.HasSuffix(err.Error(), ErrSignIn.Error()+": "+test.WantText) {
+				t.Errorf("err = %q, want it to end with %q", err, test.WantText)
+			}
+			if err != nil && strings.Contains(err.Error(), "Trace") {
+				t.Errorf("err = %q carries the description past its code", err)
+			}
+		})
+	}
+}
+
 // TestAuthorizeURL verifies the authorize URL names the tenant, the app, the
 // redirect, the scope string, and an S256 challenge of the returned verifier,
 // and that two calls draw different states and verifiers.

@@ -435,7 +435,7 @@ struct MainWindowView: View {
         } else if open == .channels {
             if record.channels.indices.contains(channelRow) {
                 ChannelPage(channel: record.channels[channelRow], headings: record.headings,
-                            slackFailed: settings.failedSources.contains("slack"), openSources: openSources,
+                            chatFailed: settings.failedSources.filter(ChatApp.sources.contains), openSources: openSources,
                             openSubject: openSubject, openLink: { person.openLink($0) })
             } else {
                 LoadingPage()
@@ -462,7 +462,7 @@ struct MainWindowView: View {
     static func emptySentence(_ item: SidebarItem) -> String {
         switch item {
         case .subjects: "No subjects yet. Index a source and they show here."
-        case .channels: "No channels yet. Channels come from Slack."
+        case .channels: "No channels yet. Channels come from Slack or Microsoft Teams."
         case .teams: "No teams yet. Teams come from the org chart and CODEOWNERS."
         default: "Nobody is in the index yet."
         }

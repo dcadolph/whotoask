@@ -8,10 +8,8 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -21,9 +19,6 @@ import (
 // teamsSignInWait caps how long the command line waits for the browser to come
 // back from the Microsoft sign-in.
 const teamsSignInWait = 5 * time.Minute
-
-// teamsCodePattern matches the code that leads a Microsoft error description.
-var teamsCodePattern = regexp.MustCompile(`^AADSTS\d+`)
 
 // teamsLoopback runs the Microsoft sign-in for the command line: a listener on
 // the loopback address, the system browser on the authorize URL, and one
@@ -129,19 +124,8 @@ func teamsCallbackHandler(state string, results chan<- teamsCallback) http.Handl
 			http.NotFound(w, r)
 			return
 		}
-		q := r.URL.Query()
 		var cb teamsCallback
-		switch {
-		case state == "" || q.Get("state") != state:
-			cb.err = fmt.Errorf("%w: the answer did not carry this sign-in's state", graph.ErrSignIn)
-		case q.Get("error") != "":
-			code := teamsCodePattern.FindString(q.Get("error_description"))
-			cb.err = fmt.Errorf("%w: %s", graph.ErrSignIn, strings.TrimSpace(q.Get("error")+" "+code))
-		case q.Get("code") == "":
-			cb.err = fmt.Errorf("%w: the answer carried no code", graph.ErrSignIn)
-		default:
-			cb.code = q.Get("code")
-		}
+		cb.code, cb.err = graph.Callback(r.URL.Query(), state)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		if cb.err != nil {
 			w.WriteHeader(http.StatusBadRequest)

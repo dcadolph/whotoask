@@ -1,0 +1,27 @@
+{
+  "age_seconds": 0,
+  "channels": 0,
+  "conversations": 0,
+  "embeddings": false,
+  "excluded": 0,
+  "hosts": [
+    {
+      "failed": false,
+      "host": "127.0.0.1",
+      "last_at": "2026-11-01T12:00:00Z",
+      "source": "teams"
+    }
+  ],
+  "people": 0,
+  "policy": {
+    "locked": false,
+    "mode": "strict"
+  },
+  "sample": false,
+  "scopes": [],
+  "sealed": false,
+  "sources": {},
+  "subjects": 0,
+  "teams": 0,
+  "words": 0
+}

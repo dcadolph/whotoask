@@ -178,10 +178,10 @@ extension ViewTests {
             let tab = try SourcesTab.open(secrets, places)
             defer { tab.close() }
             #expect(try tab.segments().map(\.title) == [
-                "Folders and files ✓", "Slack ✓", "GitHub", "Jira", "Confluence", "PagerDuty",
+                "Folders and files ✓", "Slack ✓", "Microsoft Teams", "GitHub", "Jira", "Confluence", "PagerDuty",
             ])
             let wants: [(String, CardState)] = [
-                ("Folders and files", .setUp), ("Slack", .setUp),
+                ("Folders and files", .setUp), ("Slack", .setUp), ("Microsoft Teams", .notSetUp),
                 ("GitHub", .needs("Needs a repository")), ("Jira", .needs("Needs a project")),
                 ("Confluence", .needs("Needs a space")), ("PagerDuty", .notSetUp),
             ]
@@ -205,7 +205,7 @@ extension ViewTests {
             tab.model.scopes.confluenceSpaces = "ENG"
             settle(0.2)
             #expect(try tab.segments().map(\.title) == [
-                "Folders and files ✓", "Slack ✓", "GitHub ✓", "Jira ✓", "Confluence ✓", "PagerDuty",
+                "Folders and files ✓", "Slack ✓", "Microsoft Teams", "GitHub ✓", "Jira ✓", "Confluence ✓", "PagerDuty",
             ])
             try tab.pick("Jira")
             let badge = try tab.badge()
@@ -232,5 +232,68 @@ extension ViewTests {
             #expect(tab.fields().first { $0 is NSSecureTextField }?.stringValue == "")
             #expect(tab.model.saved.isEmpty, "nothing is saved until Save")
         }
+
+        // Test 3: With every source set up, every button carries its check mark and still sits
+        // inside the window with room for its whole title.
+        @Test func everyMarkFits() throws {
+            let secrets = MemorySecrets()
+            for name in SourceCard.stored {
+                secrets.values[name] = "value"
+            }
+            var scopes = Scopes()
+            scopes.githubRepos = "acme/billing"
+            scopes.jiraProjects = "PAY"
+            scopes.confluenceSpaces = "ENG"
+            try scopes.save(secrets)
+            let places = MemoryPlaces()
+            places.urls[.csv] = URL(fileURLWithPath: "/nowhere/org.csv")
+            let tab = try SourcesTab.open(secrets, places)
+            defer { tab.close() }
+            let segments = try tab.segments()
+            #expect(segments.map(\.title) == SourceCard.all.map { "\($0.title) ✓" })
+            let font = try tab.control().font ?? .systemFont(ofSize: NSFont.systemFontSize)
+            let inside = tab.hosted.view.bounds
+            for segment in segments {
+                let title = NSAttributedString(string: segment.title, attributes: [.font: font])
+                let room = segment.frame.width - title.size().width
+                #expect(room >= 16, "\(segment.title) has \(room) points to spare")
+                #expect(segment.frame.minX >= inside.minX && segment.frame.maxX <= inside.maxX,
+                        "\(segment.title) at \(segment.frame) leaves the window")
+            }
+        }
+
+        // Test 4: The Microsoft Teams card types the tenant and client ID in plain fields and shows
+        // Sign In with a line under it saying whether a sign-in is stored, and Sign Out only when
+        // one is. Whether Sign In is on is the model's canSignInToTeams, which TeamsSignInTests
+        // check.
+        @Test func teamsCard() throws {
+            let tab = try SourcesTab.open(MemorySecrets(), MemoryPlaces())
+            defer { tab.close() }
+            try tab.pick("Microsoft Teams")
+            let fields = tab.fields()
+            #expect(fields.count == 2)
+            #expect(fields.allSatisfy { !($0 is NSSecureTextField) })
+            // The caption's status line is matched without case, since OCR reads its "in" either way.
+            let out = try lines(try tab.hosted.render())
+            for text in ["Tenant ID", "Client ID", "Sign In"] {
+                #expect(count(text, in: out) == 1, "\(text) in \(out)")
+            }
+            #expect(out.map { $0.lowercased() }.filter { $0.hasSuffix("signed in.") } == ["not signed in."], "\(out)")
+            #expect(count("Sign Out", in: out) == 0, "\(out)")
+
+            let signedIn = MemorySecrets()
+            signedIn.values = [SecretName.teamsTenant: "t", SecretName.teamsClientID: "c",
+                               SecretName.teamsRefreshToken: "r"]
+            let done = try SourcesTab.open(signedIn, MemoryPlaces())
+            defer { done.close() }
+            try done.pick("Microsoft Teams")
+            let after = try lines(try done.hosted.render())
+            for text in ["Sign In", "Sign Out"] {
+                #expect(count(text, in: after) == 1, "\(text) in \(after)")
+            }
+            #expect(after.map { $0.lowercased() }.filter { $0.hasSuffix("signed in.") } == ["signed in."], "\(after)")
+            #expect(try done.segments().first { $0.title.hasPrefix("Microsoft Teams") }?.title == "Microsoft Teams ✓")
+        }
     }
 }
+

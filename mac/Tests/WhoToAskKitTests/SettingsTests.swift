@@ -182,18 +182,25 @@ final class MemoryPlaces: PlaceStore {
     }
 }
 
-// CoreMemorySecrets hands the core what a MemorySecrets holds.
+// CoreMemorySecrets hands the core what a SecretStore holds, a MemorySecrets in most tests, and
+// stores what the core mints there.
 final class CoreMemorySecrets: NSObject, CoreSecretsProtocol {
     // store holds the secrets.
-    private let store: MemorySecrets
+    private let store: SecretStore
 
-    // init reads from store.
-    init(_ store: MemorySecrets) {
+    // init reads from and writes to store.
+    init(_ store: SecretStore) {
         self.store = store
     }
 
     // get returns the value stored under name, or empty when there is none.
     func get(_ name: String?) -> String { name.flatMap(store.get) ?? "" }
+
+    // set stores value under name, and throws when the store refuses.
+    func set(_ name: String?, value: String?) throws {
+        guard let name, !name.isEmpty else { throw KeychainError(status: errSecParam) }
+        try store.set(name, value ?? "")
+    }
 }
 
 // SilentServer listens on a local port and never answers, so a request to it waits until the
@@ -319,20 +326,34 @@ struct SettingsTests {
         let all: Set<String> = [
             SecretName.slackToken, SecretName.githubToken, SecretName.jiraURL, SecretName.jiraToken,
             SecretName.confluenceURL, SecretName.confluenceToken, SecretName.pagerdutyToken,
+            SecretName.teamsTenant, SecretName.teamsClientID, SecretName.teamsRefreshToken,
         ]
         let got = IndexJob.forTokens(scopes) { all.contains($0) }
         #expect(got == [
             IndexJob(source: "slack", flags: []),
+            IndexJob(source: "teams", flags: []),
             IndexJob(source: "github", flags: ["--repo", "o/a", "--repo", "o/b"]),
             IndexJob(source: "jira", flags: ["--jira-server", "--jira-project", "KAFKA"]),
             IndexJob(source: "confluence", flags: ["--confluence-space", "ENG"]),
             IndexJob(source: "pagerduty", flags: []),
         ])
-        #expect(IndexJob.forTokens(Scopes()) { all.contains($0) }.map(\.source) == ["slack", "pagerduty"])
+        #expect(IndexJob.forTokens(Scopes()) { all.contains($0) }.map(\.source) == ["slack", "teams", "pagerduty"])
         #expect(IndexJob.forTokens(scopes) { _ in false }.isEmpty)
         scopes.githubRepos = ""
         #expect(IndexJob.forTokens(scopes) { $0 == SecretName.githubToken }
             == [IndexJob(source: "github", flags: ["--github-org", "ignored"])])
+    }
+
+    // Test 45: Microsoft Teams runs, with no flags, only when the tenant, the client ID, and the
+    // sign-in are all stored. Any two of them run nothing.
+    @Test func teamsJobNeedsAllThree() {
+        let three: [String] = [SecretName.teamsTenant, SecretName.teamsClientID, SecretName.teamsRefreshToken]
+        #expect(IndexJob.forTokens(Scopes()) { three.contains($0) } == [IndexJob(source: "teams", flags: [])])
+        for left in three {
+            let two = three.filter { $0 != left }
+            #expect(IndexJob.forTokens(Scopes()) { two.contains($0) }.isEmpty, "without \(left)")
+        }
+        #expect(IndexJob.forTokens(Scopes()) { _ in false }.isEmpty)
     }
 
     // Test 1: Ages read in plain words with no "just now ago".

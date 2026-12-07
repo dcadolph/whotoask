@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/episode"
 	"github.com/dcadolph/whotoask/internal/fact"
+	"github.com/dcadolph/whotoask/internal/graph"
 	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/policy"
@@ -51,7 +53,7 @@ const maxLimit = 100
 // are safe to call from several threads: a question asked while Index or
 // Refresh runs answers from the index as it was until the new one is loaded.
 type Handle struct {
-	// mu guards loaded and secrets.
+	// mu guards loaded, secrets, and signIn.
 	mu sync.RWMutex
 	// loaded is the index and conversations questions answer from. Nil means
 	// the directory has no index yet.
@@ -68,6 +70,9 @@ type Handle struct {
 	progress Progress
 	// cancel stops the Index or Refresh running now, nil when none is.
 	cancel context.CancelFunc
+	// signIn is the Microsoft Teams sign-in TeamsSignInStart began and TeamsSignInFinish has
+	// not taken, nil when none is waiting. It lives in memory only.
+	signIn *pendingSignIn
 }
 
 // Progress hears an Index or Refresh as it runs, one line at a time and in order.
@@ -94,6 +99,10 @@ type Secrets interface {
 	// Names are the environment variable names the command line reads, such as
 	// WHOTOASK_JIRA_TOKEN, so the app and the command line agree on them.
 	Get(name string) string
+	// Set stores value under name, replacing what is there. The core calls it
+	// for credentials it mints, such as the Microsoft Teams sign-in and each
+	// renewal of it, never for a token a person typed.
+	Set(name, value string) error
 }
 
 // SetSecrets sets where the handle reads source credentials. A nil Secrets
@@ -169,6 +178,20 @@ func (h *Handle) secret(name string) string {
 		return ""
 	}
 	return s.Get(name)
+}
+
+// errNoSecrets is returned when the core has a credential to store and the host set no Secrets.
+var errNoSecrets = errors.New("core: no Secrets is set to store the credential in")
+
+// saveSecret stores value under name through the host's Secrets.
+func (h *Handle) saveSecret(name, value string) error {
+	h.mu.RLock()
+	s := h.secrets
+	h.mu.RUnlock()
+	if s == nil {
+		return errNoSecrets
+	}
+	return s.Set(name, value)
 }
 
 // Open opens the data directory at dir. key is the base64 index key that
@@ -1572,18 +1595,20 @@ func (l *tailLog) String() string {
 
 // indexer returns the engine indexer every write on the handle runs through,
 // so Index and Refresh cannot differ in policy, key, or credentials. It runs
-// under the strict policy, reads credentials only from the host's Secrets,
-// never prompts, and reads now as its clock.
+// under the strict policy, reads credentials and stores the ones a source
+// renews only through the host's Secrets, never prompts, and reads now as its
+// clock.
 func (h *Handle) indexer(now time.Time, log *tailLog) *engine.Indexer {
 	codec := h.store.Codec()
 	return &engine.Indexer{
-		Dir:    h.store.Dir(),
-		Codec:  func() (vault.Codec, error) { return codec, nil },
-		Policy: policy.Default(),
-		Creds:  h.secret,
-		Log:    log,
-		Stdin:  strings.NewReader(""),
-		Now:    func() time.Time { return now },
+		Dir:      h.store.Dir(),
+		Codec:    func() (vault.Codec, error) { return codec, nil },
+		Policy:   policy.Default(),
+		Creds:    h.secret,
+		SaveCred: h.saveSecret,
+		Log:      log,
+		Stdin:    strings.NewReader(""),
+		Now:      func() time.Time { return now },
 		// The host keeps one scope per source: after each run it forgets every
 		// scope but the newest. A person who picks another file or folder means
 		// to replace the old one, so its records go with it.
@@ -1938,4 +1963,130 @@ func Wipe(dir string) (out string, err error) {
 		files = []string{}
 	}
 	return toJSON(wipeView{Removed: files})
+}
+
+// TeamsRedirect is where the Microsoft sign-in sends the app back to. The app's authentication
+// session catches it by its scheme, so the app declares no URL type and runs no listener. The app
+// registration lists it beside the command line's loopback address.
+const TeamsRedirect = "msauth.com.dcadolph.whotoask://auth"
+
+// pendingSignIn is a Microsoft Teams sign-in the host started and has not finished.
+type pendingSignIn struct {
+	// signIn exchanges the code for the tenant and app registration the host named.
+	signIn *graph.SignIn
+	// tenant is the directory id or domain, as stored after the sign-in.
+	tenant string
+	// clientID is the app registration's application id, as stored after the sign-in.
+	clientID string
+	// state is the value the answer must carry back.
+	state string
+	// verifier is the PKCE verifier the exchange proves the sign-in with.
+	verifier string
+}
+
+// signInError is a Microsoft Teams sign-in that did not go through, worded as the sentence the
+// app shows. It matches graph.ErrSignIn.
+type signInError struct {
+	// text says what happened, with Microsoft's error and AADSTS code when Microsoft refused.
+	text string
+}
+
+// Error returns the sentence.
+func (e signInError) Error() string { return "core: " + e.text }
+
+// Unwrap returns graph.ErrSignIn, so a caller can tell a refused sign-in from a failure to reach
+// Microsoft.
+func (e signInError) Unwrap() error { return graph.ErrSignIn }
+
+// unfinished says the sign-in stopped on this side for why, before or without Microsoft refusing.
+func unfinished(why string) error {
+	return signInError{text: "the Teams sign-in did not finish: " + why}
+}
+
+// refused says Microsoft refused the sign-in when err is a refusal, and wraps err otherwise.
+func refused(err error) error {
+	if errors.Is(err, graph.ErrSignIn) {
+		return signInError{text: "Microsoft refused the Teams sign-in (" + engine.SignInCode(err) + ")"}
+	}
+	return fmt.Errorf("core: the Teams sign-in did not finish: %w", err)
+}
+
+// TeamsSignInStart begins a Microsoft Teams sign-in for the app registration clientID in tenant
+// and returns the address of Microsoft's sign-in page. The page sends the browser back to
+// TeamsRedirect, and the host hands that address to TeamsSignInFinish. The state and PKCE
+// verifier stay on the handle in memory, and a second start replaces the first. The sign-in
+// root is login.microsoftonline.com, or what the host's Secrets holds under
+// WHOTOASK_TEAMS_AUTHORITY. Nothing is sent anywhere.
+func (h *Handle) TeamsSignInStart(tenant, clientID string) (out string, err error) {
+	defer rescue("teams sign-in start", &err)
+	if err := h.ready(); err != nil {
+		return "", err
+	}
+	s, err := graph.NewSignIn(tenant, clientID, graph.WithAuthority(h.secret(engine.TeamsAuthorityEnv)))
+	if err != nil {
+		return "", signInError{text: "the Teams sign-in could not start: " + engine.SignInCode(err)}
+	}
+	authURL, state, verifier, err := s.AuthorizeURL(TeamsRedirect)
+	if err != nil {
+		return "", fmt.Errorf("core: the Teams sign-in could not start: %w", err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.signIn = &pendingSignIn{
+		signIn: s, tenant: strings.TrimSpace(tenant), clientID: strings.TrimSpace(clientID),
+		state: state, verifier: verifier,
+	}
+	return authURL, nil
+}
+
+// TeamsSignInFinish finishes the sign-in TeamsSignInStart began from callbackURL, the address
+// Microsoft's page sent the browser back to, at nowUnix, the host's clock in seconds since the
+// Unix epoch. The address must be TeamsRedirect and carry the sign-in's state. An address that
+// carries Microsoft's error= is refused with its code. The code is traded for tokens under the
+// host log, so the log names the sign-in host as a teams run. The tenant, the client id, and the
+// refresh token are stored through the host's Secrets, the refresh token last. The access token
+// is dropped. A sign-in is finished once: any answer, good or bad, ends it.
+func (h *Handle) TeamsSignInFinish(callbackURL string, nowUnix int64) (err error) {
+	defer rescue("teams sign-in finish", &err)
+	if err := h.ready(); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	p := h.signIn
+	h.signIn = nil
+	h.mu.Unlock()
+	if p == nil {
+		return unfinished("no sign-in was waiting, so sign in again")
+	}
+	back, err := url.Parse(strings.TrimSpace(callbackURL))
+	if err != nil || back.Scheme+"://"+back.Host+back.Path != TeamsRedirect {
+		return unfinished("the answer did not come back to WhoToAsk")
+	}
+	q := back.Query()
+	code, err := graph.Callback(q, p.state)
+	switch {
+	case err != nil && q.Get("error") != "" && q.Get("state") == p.state:
+		return refused(err)
+	case err != nil:
+		return unfinished(engine.SignInCode(err))
+	}
+	now := time.Unix(nowUnix, 0)
+	ctx, saveHosts := h.indexer(now, &tailLog{max: maxLog}).TrackHosts(context.Background(), "teams")
+	tokens, err := p.signIn.Exchange(ctx, code, p.verifier, TeamsRedirect)
+	saveHosts()
+	if err != nil {
+		return refused(err)
+	}
+	if tokens.Refresh == "" {
+		return unfinished("Microsoft sent no refresh token")
+	}
+	for _, c := range [][2]string{
+		{engine.TeamsTenantEnv, p.tenant}, {engine.TeamsClientIDEnv, p.clientID},
+		{engine.TeamsRefreshTokenEnv, tokens.Refresh},
+	} {
+		if err := h.saveSecret(c[0], c[1]); err != nil {
+			return fmt.Errorf("core: the Teams sign-in could not be stored under %s: %w", c[0], err)
+		}
+	}
+	return nil
 }

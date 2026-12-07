@@ -27,6 +27,7 @@ public enum SourceLabel {
         case "org-csv": "Org chart CSV"
         case "codeowners": "CODEOWNERS"
         case "slack": "Slack"
+        case "teams": "Microsoft Teams"
         case "github": "GitHub"
         case "jira": "Jira"
         case "confluence": "Confluence"
@@ -61,6 +62,7 @@ public struct FailedSourceLine: Equatable, Sendable {
         let label = SourceLabel.of(source)
         return switch source {
         case "slack": "People and channels from Slack"
+        case "teams": "People and channels from Microsoft Teams"
         case "org-csv": "People and teams from the org chart CSV"
         case "codeowners": "Declared owners from CODEOWNERS"
         case "git", "github", "jira", "confluence", "pagerduty": "Subjects and people from \(label)"
@@ -98,15 +100,16 @@ public struct Found: Codable, Equatable, Sendable {
 
     // units says how many channels or repositories of source the run read, "38 of 40 channels"
     // after a skip, or "12 repositories" for a GitHub run that read every one. It is nil when the
-    // core did not report the count, when the run tried nothing, for a Slack run that read every
-    // channel, which keeps the channels its source holds, and for every other source.
+    // core did not report the count, when the run tried nothing, for a Slack or Microsoft Teams run
+    // that read every channel, which keeps the channels its source holds, and for every other
+    // source.
     func units(_ source: String) -> String? {
         guard let read else { return nil }
         let skipped = skipped ?? 0
         let total = read + skipped
         guard total > 0 else { return nil }
         switch source {
-        case "slack":
+        case "slack", "teams":
             return skipped > 0 ? "\(read) of \(Count.words(total, "channel", "channels"))" : nil
         case "github":
             let repos = Count.words(total, "repository", "repositories")

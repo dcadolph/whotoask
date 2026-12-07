@@ -101,6 +101,9 @@ public struct IndexJob: Equatable, Sendable {
         if has(SecretName.slackToken) {
             jobs.append(IndexJob(source: "slack", flags: []))
         }
+        if SecretName.required(by: "teams").allSatisfy(has) {
+            jobs.append(IndexJob(source: "teams", flags: []))
+        }
         if has(SecretName.githubToken) {
             let repos = list(scopes.githubRepos)
             let org = scopes.githubOrg.trimmingCharacters(in: .whitespaces)
@@ -545,6 +548,55 @@ public final class SettingsModel: ObservableObject {
         }
     }
 
+    // teamsSignedIn reports whether a Microsoft Teams sign-in is stored.
+    public var teamsSignedIn: Bool {
+        has(SecretName.teamsRefreshToken)
+    }
+
+    // canSignInToTeams reports whether the Teams card holds a tenant and a client id, each typed
+    // in typed, by secret name, or stored.
+    public func canSignInToTeams(typed: [String: String]) -> Bool {
+        [SecretName.teamsTenant, SecretName.teamsClientID].allSatisfy { name in
+            !(typed[name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || has(name)
+        }
+    }
+
+    // signInToTeams signs in to Microsoft Teams with the tenant and client id typed on the card,
+    // or the ones stored when a field is left empty. authenticate shows Microsoft's sign-in page at
+    // the address it is given and returns the address the page sent the browser back to, or nil
+    // when the person canceled. The core checks the answer, trades its code for the sign-in under
+    // the host log, and stores the tenant, the client id, and the sign-in in the Keychain. A
+    // canceled sign-in says nothing, and a failed one says the core's sentence. Nothing runs while
+    // another action is going. It reports whether this sign-in was stored.
+    @discardableResult
+    public func signInToTeams(tenant: String, clientID: String,
+                              authenticate: @escaping @MainActor (URL) async throws -> URL?) async -> Bool {
+        let tenant = typedOrStored(tenant, SecretName.teamsTenant)
+        let clientID = typedOrStored(clientID, SecretName.teamsClientID)
+        var stored = false
+        await run("Signing in to Microsoft Teams", cancelable: false) { core in
+            let page = try await core.teamsSignInStart(tenant: tenant, clientID: clientID)
+            guard let back = try await authenticate(page) else { return [] }
+            defer { self.readSaved() }
+            try await core.teamsSignInFinish(back, now: self.clock())
+            stored = true
+            return ["Signed in to Microsoft Teams. Index Now reads it."]
+        }
+        return stored
+    }
+
+    // signOutOfTeams deletes the stored Microsoft Teams sign-in and stops refreshing Teams, as
+    // forgetting a token does. The tenant and client id stay, so Sign In works again at once.
+    public func signOutOfTeams() async {
+        await forgetSecret(SecretName.teamsRefreshToken)
+    }
+
+    // typedOrStored is value trimmed, or what the store holds under name when value is blank.
+    private func typedOrStored(_ value: String, _ name: String) -> String {
+        let typed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return typed.isEmpty ? secrets.get(name) ?? "" : typed
+    }
+
     // reset forgets every token, site address, scope, and picked place, then deletes the data
     // directory and its key and opens a fresh, empty one under a new key, so WhoToAsk is back to
     // the way it was when first installed. While the core is open it stops every refresh through
@@ -564,7 +616,7 @@ public final class SettingsModel: ObservableObject {
                 try await core?.forgetScopes(slot.source)
                 places.forget(slot)
             }
-            for name in SourceCard.entered {
+            for name in SourceCard.stored {
                 secrets.delete(name)
             }
             scopes = Scopes()
@@ -1106,7 +1158,7 @@ public final class SettingsModel: ObservableObject {
 
     // readSaved reads which secrets and places the stores hold.
     private func readSaved() {
-        saved = Set(SourceCard.entered.filter { secrets.get($0) != nil })
+        saved = Set(SourceCard.stored.filter { secrets.get($0) != nil })
         var named: [BookmarkSlot: String] = [:]
         for slot in BookmarkSlot.allCases where places.has(slot) {
             if let url = try? places.resolve(slot) {

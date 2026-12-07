@@ -24,6 +24,13 @@ public enum SecretName {
     public static let confluenceToken = "WHOTOASK_CONFLUENCE_TOKEN"
     // pagerdutyToken holds the PagerDuty API token.
     public static let pagerdutyToken = "WHOTOASK_PAGERDUTY_TOKEN"
+    // teamsTenant holds the Microsoft Entra tenant id or domain the Teams app registration is in.
+    public static let teamsTenant = "WHOTOASK_TEAMS_TENANT"
+    // teamsClientID holds the Teams app registration's application id.
+    public static let teamsClientID = "WHOTOASK_TEAMS_CLIENT_ID"
+    // teamsRefreshToken holds the Microsoft Teams sign-in. The core stores it after Sign In and
+    // renews it on every run. Nobody types it.
+    public static let teamsRefreshToken = "WHOTOASK_TEAMS_REFRESH_TOKEN"
     // scopes holds what each token source reads, as JSON. The core never asks for it.
     public static let scopes = "WHOTOASK_APP_SCOPES"
 
@@ -32,6 +39,8 @@ public enum SecretName {
         switch source {
         case "slack":
             return [slackToken]
+        case "teams":
+            return [teamsTenant, teamsClientID, teamsRefreshToken]
         case "github":
             return [githubToken]
         case "jira":
@@ -47,12 +56,20 @@ public enum SecretName {
 }
 
 // KeychainSecrets hands the core the app's Keychain items by name, so the core reads tokens
-// without learning where they live.
+// without learning where they live, and stores the ones it mints, such as the Microsoft Teams
+// sign-in.
 public final class KeychainSecrets: NSObject, CoreSecretsProtocol {
     // get returns the Keychain item stored under name, or empty when there is none.
     public func get(_ name: String?) -> String {
         guard let name else { return "" }
         return Keychain.get(name) ?? ""
+    }
+
+    // set stores value as the Keychain item name, and throws when the Keychain refuses, so the
+    // core never takes a sign-in for kept when it was not.
+    public func set(_ name: String?, value: String?) throws {
+        guard let name, !name.isEmpty else { throw KeychainError(status: errSecParam) }
+        try Keychain.set(name, value ?? "")
     }
 }
 

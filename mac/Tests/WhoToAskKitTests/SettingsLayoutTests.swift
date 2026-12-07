@@ -21,7 +21,8 @@ struct SettingsLayoutTests {
     // sits on the card of the source that needs it, and the cards show in the agreed order.
     @Test func sourceCards() {
         let cards = SourceCard.all
-        #expect(cards.map(\.title) == ["Folders and files", "Slack", "GitHub", "Jira", "Confluence", "PagerDuty"])
+        #expect(cards.map(\.title) == ["Folders and files", "Slack", "Microsoft Teams", "GitHub", "Jira", "Confluence",
+                                       "PagerDuty"])
         #expect(Set(cards.map(\.id)).count == cards.count)
         var everything = Scopes()
         everything.githubRepos = "o/a"
@@ -30,12 +31,13 @@ struct SettingsLayoutTests {
         let tokenSources = IndexJob.forTokens(everything) { _ in true }.map(\.source)
         #expect(cards.map(\.source).filter { !$0.isEmpty } == tokenSources)
         #expect(cards.flatMap(\.slots) == BookmarkSlot.allCases)
-        #expect(SourceCard.entered.count == Set(SourceCard.entered).count)
+        #expect(SourceCard.stored.count == Set(SourceCard.stored).count)
         for card in cards where !card.source.isEmpty {
-            #expect(Set(SecretName.required(by: card.source)).isSubset(of: card.secrets), "\(card.title)")
+            #expect(Set(SecretName.required(by: card.source)).isSubset(of: card.secrets + card.signedIn), "\(card.title)")
         }
-        #expect(!SourceCard.entered.contains(SecretName.indexKey))
-        #expect(!SourceCard.entered.contains(SecretName.scopes))
+        #expect(!SourceCard.stored.contains(SecretName.indexKey))
+        #expect(!SourceCard.stored.contains(SecretName.scopes))
+        #expect(!SourceCard.entered.contains(SecretName.teamsRefreshToken))
     }
 
     // Test 2: A token card is set up once every secret its source needs is saved and, for GitHub,
@@ -101,14 +103,34 @@ struct SettingsLayoutTests {
         everything.githubRepos = "o/a"
         everything.jiraProjects = "A"
         everything.confluenceSpaces = "B"
-        let saved = Set(SourceCard.entered)
         for (n, scopes) in [Scopes(), repos, org, blank, everything].enumerated() {
-            let runs = Set(IndexJob.forTokens(scopes) { saved.contains($0) }.map(\.source))
-            for card in SourceCard.all where !card.source.isEmpty {
-                let state = card.state(saved: saved, placed: [], scopes: scopes)
-                #expect((state == .setUp) == runs.contains(card.source), "scopes \(n), \(card.title)")
+            for saved in [Set(SourceCard.entered), Set(SourceCard.stored)] {
+                let runs = Set(IndexJob.forTokens(scopes) { saved.contains($0) }.map(\.source))
+                for card in SourceCard.all where !card.source.isEmpty {
+                    let state = card.state(saved: saved, placed: [], scopes: scopes)
+                    #expect((state == .setUp) == runs.contains(card.source), "scopes \(n), \(card.title)")
+                }
             }
         }
+    }
+
+    // Test 8: The Microsoft Teams card types the tenant and client ID in plain fields and is set up
+    // only once a sign-in is stored beside them: not with none, not with two of the three in any
+    // pairing, and set up with all three. Its scope never holds it back.
+    @Test func teamsCardState() throws {
+        let teams = try #require(SourceCard.all.first { $0.source == "teams" })
+        #expect(teams.title == "Microsoft Teams")
+        #expect(teams.symbol == "bubble.left.and.bubble.right")
+        #expect(teams.secrets == [SecretName.teamsTenant, SecretName.teamsClientID])
+        #expect(teams.signedIn == [SecretName.teamsRefreshToken])
+        #expect(teams.state(saved: [], placed: [], scopes: Scopes()) == .notSetUp)
+        let three: [String] = [SecretName.teamsTenant, SecretName.teamsClientID, SecretName.teamsRefreshToken]
+        for left in three {
+            let two = Set(three.filter { $0 != left })
+            #expect(teams.state(saved: two, placed: [.git], scopes: Scopes()) == .notSetUp, "without \(left)")
+        }
+        #expect(teams.state(saved: Set(three), placed: [], scopes: Scopes()) == .setUp)
+        #expect(SecretName.required(by: "teams") == three)
     }
 
     // Test 3: The Privacy line says when the index is not open, and says the index is not
@@ -153,12 +175,13 @@ struct SettingsLayoutTests {
         #expect(places.has(.git))
         await running
 
-        for name in SourceCard.entered {
+        for name in SourceCard.stored {
             model.saveSecret(name, "value")
         }
         model.scopes.jiraProjects = "KAFKA"
         secrets.values[SecretName.indexKey] = "old key"
-        #expect(model.saved == Set(SourceCard.entered))
+        #expect(model.saved == Set(SourceCard.stored))
+        #expect(model.teamsSignedIn)
         await model.reset()
         #expect(model.lines == ["Reset. Nothing is kept."])
         #expect(secrets.values[SecretName.indexKey] == nil)
@@ -166,7 +189,8 @@ struct SettingsLayoutTests {
         #expect(model.saved.isEmpty)
         #expect(model.placeNames.isEmpty)
         #expect(BookmarkSlot.allCases.allSatisfy { !places.has($0) })
-        #expect(SourceCard.entered.allSatisfy { secrets.values[$0] == nil })
+        #expect(SourceCard.stored.allSatisfy { secrets.values[$0] == nil })
+        #expect(!model.teamsSignedIn)
         #expect(model.scopes == Scopes())
         #expect(Scopes.load(secrets) == Scopes())
         #expect(model.status?.scopes.isEmpty == true)
@@ -202,7 +226,7 @@ struct SettingsLayoutTests {
         let labels = SourceCard.all.map {
             $0.segment($0.state(saved: saved, placed: [.csv], scopes: Scopes()))
         }
-        let want = ["Folders and files ✓", "Slack ✓", "GitHub", "Jira", "Confluence", "PagerDuty"]
+        let want = ["Folders and files ✓", "Slack ✓", "Microsoft Teams", "GitHub", "Jira", "Confluence", "PagerDuty"]
         #expect(labels == want)
     }
 }

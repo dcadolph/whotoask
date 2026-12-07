@@ -132,6 +132,7 @@ func TestSwiftFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open declared: %v", err)
 	}
+	signedIn := signedInToTeams(t, now)
 	facts, err := h.store.LoadFacts()
 	if err != nil {
 		t.Fatalf("LoadFacts: %v", err)
@@ -193,6 +194,7 @@ func TestSwiftFixtures(t *testing.T) {
 		{"wipe", func() (string, error) { return Wipe(fresh) }},
 		{"import_sample", func() (string, error) { return sampled.ImportSample(sample, now.Unix()) }},
 		{"status_sample", func() (string, error) { return sampled.Status(now.Unix() + 180) }},
+		{"status_teams_signin", func() (string, error) { return signedIn.Status(now.Unix() + 60) }},
 	}
 	// The calls run in order because index, refresh, and wipe share one directory.
 	for testNum, c := range calls {
@@ -227,6 +229,27 @@ func TestSwiftFixtures(t *testing.T) {
 				testNum, c.Name, diff)
 		}
 	}
+}
+
+// signedInToTeams opens an empty data directory and signs it in to Microsoft Teams at now
+// through TeamsSignInStart and TeamsSignInFinish against the fake, the calls the app's Sign In
+// makes, so its status lists the sign-in host under teams.
+func signedInToTeams(t *testing.T, now time.Time) *Handle {
+	t.Helper()
+	_, authority := testTeamsGraph(t)
+	h, err := Open(filepath.Join(t.TempDir(), "signed-in"), "")
+	if err != nil {
+		t.Fatalf("Open signed in: %v", err)
+	}
+	h.SetSecrets(newLockedSecrets(map[string]string{engine.TeamsAuthorityEnv: authority}))
+	authURL, err := h.TeamsSignInStart("tenant-1", "client-1")
+	if err != nil {
+		t.Fatalf("TeamsSignInStart: %v", err)
+	}
+	if err := h.TeamsSignInFinish(signInPage(t, authURL), now.Unix()); err != nil {
+		t.Fatalf("TeamsSignInFinish: %v", err)
+	}
+	return h
 }
 
 // savedFixture pins a subject and a channel, saves an ask, and builds a page holding a subject,

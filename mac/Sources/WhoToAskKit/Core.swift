@@ -203,6 +203,35 @@ public final class Core: @unchecked Sendable {
         }
     }
 
+    // teamsRedirect is where Microsoft's sign-in page sends the browser back to. The
+    // authentication session catches it by its scheme.
+    public static let teamsRedirect = URL(string: CoreTeamsRedirect)!
+
+    // teamsSignInStart begins a Microsoft Teams sign-in for the app registration clientID in
+    // tenant and returns the address of Microsoft's sign-in page. Nothing is sent anywhere.
+    public func teamsSignInStart(tenant: String, clientID: String) async throws -> URL {
+        let raw: String = try await withCheckedThrowingContinuation { cont in
+            reads.async {
+                var err: NSError?
+                let raw = self.handle.teamsSign(inStart: tenant, clientID: clientID, error: &err)
+                cont.resume(with: err.map { .failure($0) } ?? .success(raw))
+            }
+        }
+        guard let url = URL(string: raw) else { throw CoreError.noAddress }
+        return url
+    }
+
+    // teamsSignInFinish checks back, the address Microsoft's page sent the browser back to, trades
+    // its code for the sign-in, and stores the tenant, the client id, and the sign-in through the
+    // core's Secrets. It runs with Index and Refresh, so neither reads a sign-in half stored.
+    public func teamsSignInFinish(_ back: URL, now: Date = Date()) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            writes.async {
+                cont.resume(with: Result { try self.handle.teamsSign(inFinish: back.absoluteString, nowUnix: Self.unix(now)) })
+            }
+        }
+    }
+
     // importSample loads the sample company bundled at dir into the data directory.
     public func importSample(from dir: URL, now: Date = Date()) async throws -> SampleResult {
         try await run(on: writes) { self.handle.importSample(dir.path, nowUnix: Self.unix(now), error: $0) }
@@ -325,12 +354,16 @@ public final class Core: @unchecked Sendable {
 public enum CoreError: Error, CustomStringConvertible {
     // noHandle means Open returned neither a handle nor an error.
     case noHandle
+    // noAddress means a sign-in start returned no address a browser can open.
+    case noAddress
 
     // description says what went wrong.
     public var description: String {
         switch self {
         case .noHandle:
             return "core: open returned no handle"
+        case .noAddress:
+            return "core: the sign-in did not return a page to open"
         }
     }
 }

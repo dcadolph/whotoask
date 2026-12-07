@@ -473,8 +473,9 @@ struct ChannelPage: View {
     let channel: ListedChannel
     // headings maps a subject's name to its heading.
     let headings: [String: Heading]
-    // slackFailed says Slack failed its last run.
-    let slackFailed: Bool
+    // chatFailed names the chat sources a channel comes from that failed their last run, empty
+    // when none did.
+    let chatFailed: [String]
     // openSources opens Sources and data, where a failure is explained.
     let openSources: () -> Void
     // openSubject opens a subject's page.
@@ -492,8 +493,8 @@ struct ChannelPage: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .measured()
                 .padding(.top, 4)
-            if slackFailed {
-                FailedSourceNote(sources: ["slack"], open: openSources)
+            if !chatFailed.isEmpty {
+                FailedSourceNote(sources: chatFailed, open: openSources)
             }
             if !channel.url.isEmpty, SearchModel.openable(channel.url) != nil {
                 let app = ChatApp.name(for: channel.url)

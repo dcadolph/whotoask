@@ -140,7 +140,7 @@ extension ViewTests {
                             + "and nothing is fetched.",
                         button: "Choose Folder…", help: "Choose a folder of repositories to read (Return)"),
                 HomeWay(title: "Add a token",
-                        text: "Slack, GitHub, Jira, Confluence, or PagerDuty. Each uses your own token, kept in the "
+                        text: "Slack, Microsoft Teams, GitHub, Jira, Confluence, or PagerDuty. Each uses your own token, kept in the "
                             + "Keychain.",
                         button: "Add a Source…", help: "Open Settings to add a token for a source"),
                 HomeWay(title: "Load the sample company",

@@ -78,12 +78,13 @@ guarantees in one place.
   read, or anything a host sent back. Every index and refresh writes it, from the
   command line, a schedule, or the app, and so do the connect wizard's credential check
   and first index, and signing in to Microsoft Teams. The Microsoft sign-in page opens
-  in your browser. What the browser contacts is not in this log. A run that reads only local files contacts nothing and writes
-  nothing. It does not cover a model provider `ask` may reach under the redacted or open
-  policy, the Slack bot, `serve`'s check for a local model, or `assess`, which writes
-  nothing to the data directory. In the app every request goes through an index or a
-  refresh, so the log is complete there. `whotoask status` and the app's Sources and
-  data page show it.
+  in your browser. What the browser contacts is not in this log. A run that reads only
+  local files contacts nothing and writes nothing. It does not cover a model provider
+  `ask` may reach under the redacted or open policy, the Slack bot, `serve`'s check for
+  a local model, or `assess`, which writes nothing to the data directory. In the app
+  every request goes through an index, a refresh, or the Microsoft Teams sign-in, so
+  the log is complete there. `whotoask status` and the app's Sources and data page
+  show it.
 - Credentials are read from the OS keychain, when `whotoask connect` saved them
   there, or from the environment, never from a flag, and nothing is logged. The
   keychain keeps a token out of your shell profile and history; an environment

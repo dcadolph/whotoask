@@ -67,6 +67,8 @@ struct SettingsView: View {
     // unsaved holds what is typed and not yet saved in the fields that are not secure, such as a
     // site address, by secret name, so switching cards keeps it.
     @State private var unsaved: [String: String] = [:]
+    // teamsSignIn shows Microsoft's sign-in page for the Microsoft Teams card.
+    @State private var teamsSignIn = TeamsSignIn()
 
     // init shows model on tab, General unless another is given.
     init(model: SettingsModel, tab: SettingsTab = .general) {
@@ -154,6 +156,7 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .controlSize(.small)
             .padding([.horizontal, .top], 20)
             Form {
                 Section {
@@ -204,8 +207,43 @@ struct SettingsView: View {
         case "confluence":
             TextField("Spaces", text: $model.scopes.confluenceSpaces, prompt: Text("KEY, KEY"))
             Toggle("Server or Data Center", isOn: $model.scopes.confluenceServer)
+        case "teams":
+            teamsSignInRow
         default:
             EmptyView()
+        }
+    }
+
+    // teamsSignInRow holds Sign In, enabled once the tenant and client ID are typed or saved, Sign
+    // Out once a sign-in is stored, and under them whether one is.
+    private var teamsSignInRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Button("Sign In") { signInToTeams() }
+                    .disabled(!model.canSignInToTeams(typed: unsaved) || model.busy != nil)
+                    .help("Sign in to Microsoft Teams in a Microsoft page over this window")
+                if model.teamsSignedIn {
+                    Button("Sign Out") { Task { await model.signOutOfTeams() } }
+                        .disabled(model.busy != nil)
+                        .help("Delete the stored Microsoft Teams sign-in from this Mac")
+                }
+                Spacer()
+            }
+            Text(model.teamsSignedIn ? "Signed in." : "Not signed in.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    // signInToTeams signs in with what the Teams card holds and, once this sign-in is stored,
+    // clears the typed tenant and client ID, which are stored with it.
+    private func signInToTeams() {
+        let tenant = unsaved[SecretName.teamsTenant, default: ""]
+        let clientID = unsaved[SecretName.teamsClientID, default: ""]
+        Task {
+            if await model.signInToTeams(tenant: tenant, clientID: clientID, authenticate: teamsSignIn.authenticate) {
+                unsaved[SecretName.teamsTenant] = nil
+                unsaved[SecretName.teamsClientID] = nil
+            }
         }
     }
 
@@ -239,6 +277,8 @@ struct SettingsView: View {
         switch name {
         case SecretName.jiraURL, SecretName.confluenceURL: ("Site URL", false)
         case SecretName.jiraEmail, SecretName.confluenceEmail: ("Email", false)
+        case SecretName.teamsTenant: ("Tenant ID", false)
+        case SecretName.teamsClientID: ("Client ID", false)
         default: ("Token", true)
         }
     }

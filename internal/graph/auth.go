@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -163,6 +164,25 @@ func (s *SignIn) AuthorizeURL(redirect string) (authURL, state, verifier string,
 	q.Set("code_challenge", Challenge(verifier))
 	q.Set("code_challenge_method", "S256")
 	return s.endpoint("authorize") + "?" + q.Encode(), state, verifier, nil
+}
+
+// Callback reads the query the sign-in brought back to the redirect URI and
+// returns its code. The query must carry state, the value AuthorizeURL drew,
+// and then either a code or Microsoft's refusal. A refusal is named by its
+// OAuth error and AADSTS code and nothing else from the description.
+func Callback(q url.Values, state string) (string, error) {
+	got := q.Get("state")
+	switch {
+	case state == "" || subtle.ConstantTimeCompare([]byte(got), []byte(state)) != 1:
+		return "", fmt.Errorf("graph: %w: the answer did not carry this sign-in's state", ErrSignIn)
+	case q.Get("error") != "":
+		code := aadstsPattern.FindString(q.Get("error_description"))
+		return "", fmt.Errorf("graph: %w: %s", ErrSignIn, strings.TrimSpace(q.Get("error")+" "+code))
+	case q.Get("code") == "":
+		return "", fmt.Errorf("graph: %w: the answer carried no code", ErrSignIn)
+	default:
+		return q.Get("code"), nil
+	}
 }
 
 // Exchange trades the authorization code for tokens, proving the sign-in with

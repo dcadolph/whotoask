@@ -33,6 +33,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/fact"
 	"github.com/dcadolph/whotoask/internal/fakeapi"
+	"github.com/dcadolph/whotoask/internal/graph"
 	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/policy"
@@ -462,6 +463,12 @@ type mapSecrets map[string]string
 
 // Get returns the value stored under name.
 func (m mapSecrets) Get(name string) string { return m[name] }
+
+// Set stores value under name.
+func (m mapSecrets) Set(name, value string) error {
+	m[name] = value
+	return nil
+}
 
 // TestHandleSecrets verifies the handle reads credentials only from the
 // Secrets the host set, and reads every name as empty without one.
@@ -1577,6 +1584,9 @@ type panicSecrets struct{}
 // Get panics.
 func (panicSecrets) Get(string) string { panic("secret read blew up") }
 
+// Set panics.
+func (panicSecrets) Set(string, string) error { panic("secret write blew up") }
+
 // panicCodec is a Codec whose every use panics, standing in for a bug below a read or write.
 type panicCodec struct{}
 
@@ -1725,7 +1735,7 @@ func TestEveryExportedCallRescues(t *testing.T) {
 	want := []string{"Open", "Ask", "Search", "People", "Person", "Departure", "Subjects", "Subject", "MarkSubject", "UnmarkSubject",
 		"Channels", "Channel", "Teams", "Team", "Coverage", "AreaChoices", "MyRecord", "ClaimSelf",
 		"ForgetPerson", "Recall", "Status", "ChangesSince", "Index",
-		"Refresh", "ForgetScopes", "ImportSample", "Wipe",
+		"Refresh", "ForgetScopes", "ImportSample", "Wipe", "TeamsSignInStart", "TeamsSignInFinish",
 		"History", "RecordAsk", "RemoveFromHistory", "ClearHistory",
 		"Saved", "Pin", "Unpin", "MovePin", "RenameGroup", "SaveAsk", "UnsaveAsk",
 		"Page", "CreatePage", "EditPage", "DeletePage", "AddToPage", "RemoveFromPage"}
@@ -3349,5 +3359,398 @@ func TestPeopleOnRecord(t *testing.T) {
 	}
 	if strings.Contains(raw, `"onRecord":false`) {
 		t.Error("People writes the mark for someone not on record")
+	}
+}
+
+// lockedSecrets is a Secrets backed by a map behind a lock, standing in for the host Keychain
+// where a source may store a renewed sign-in while another read runs.
+type lockedSecrets struct {
+	// mu guards values and failSet.
+	mu sync.Mutex
+	// values are the stored secrets by name.
+	values map[string]string
+	// failSet is the error every Set returns, nil to store.
+	failSet error
+}
+
+// newLockedSecrets returns a lockedSecrets holding values.
+func newLockedSecrets(values map[string]string) *lockedSecrets {
+	return &lockedSecrets{values: maps.Clone(values)}
+}
+
+// Get returns the value stored under name.
+func (s *lockedSecrets) Get(name string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.values[name]
+}
+
+// Set stores value under name, or returns failSet.
+func (s *lockedSecrets) Set(name, value string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failSet != nil {
+		return s.failSet
+	}
+	s.values[name] = value
+	return nil
+}
+
+// snapshot returns a copy of the stored secrets.
+func (s *lockedSecrets) snapshot() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.values)
+}
+
+// testTeamsGraph returns a fake Microsoft sign-in and Graph host for tenant-1 and client-1 with
+// one team, one channel, and a thread between two people, and starts it.
+func testTeamsGraph(t *testing.T) (*fakeapi.Graph, string) {
+	t.Helper()
+	ago := func(d time.Duration) time.Time { return time.Now().UTC().Add(-d).Truncate(time.Second) }
+	fake := &fakeapi.Graph{
+		Tenant: "tenant-1", ClientID: "client-1",
+		Users: []fakeapi.GraphUser{
+			{ID: "u1", DisplayName: "Ada Lane", Mail: "ada@example.com", UserPrincipalName: "ada@example.com"},
+			{ID: "u2", DisplayName: "Bo Reyes", Mail: "bo@example.com", UserPrincipalName: "bo@example.com"},
+		},
+		Teams: []fakeapi.GraphTeam{{ID: "team-pay", DisplayName: "Payments", Channels: []fakeapi.GraphChannel{{
+			ID: "c-general", DisplayName: "General", Description: "Card settlement",
+			Messages: []fakeapi.GraphMessage{{
+				ID: "r1", Created: ago(48 * time.Hour), FromUserID: "u1", Subject: "Ledger cutover",
+				HTML: "<p>The <b>ledger</b> cutover is Friday</p>",
+				Replies: []fakeapi.GraphMessage{
+					{ID: "x1", Created: ago(47 * time.Hour), FromUserID: "u2", HTML: "Reconciliation job is ready"},
+				},
+			}},
+		}}}},
+	}
+	srv := fake.Server()
+	t.Cleanup(srv.Close)
+	return fake, srv.URL
+}
+
+// signInPage stands in for the browser on Microsoft's sign-in page: it loads authURL, which the
+// fake approves at once, and returns the address the page sends the browser back to.
+func signInPage(t *testing.T, authURL string) string {
+	t.Helper()
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, authURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("load the sign-in page: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("sign-in page status = %d, want %d", resp.StatusCode, http.StatusFound)
+	}
+	return resp.Header.Get("Location")
+}
+
+// TestTeamsSignInFinish verifies a sign-in the app starts and finishes stores the tenant, the
+// client id, and a working refresh token through the host's Secrets and nothing else, writes one
+// teams run to the host log at the host's clock, and cannot be finished a second time.
+func TestTeamsSignInFinish(t *testing.T) {
+	t.Parallel()
+	fake, authority := testTeamsGraph(t)
+	dir := filepath.Join(t.TempDir(), "data")
+	h, err := Open(dir, "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	secrets := newLockedSecrets(map[string]string{engine.TeamsAuthorityEnv: authority})
+	h.SetSecrets(secrets)
+	authURL, err := h.TeamsSignInStart(" tenant-1 ", "client-1")
+	if err != nil {
+		t.Fatalf("TeamsSignInStart: %v", err)
+	}
+	q := mustQuery(t, authURL)
+	if diff := cmp.Diff(TeamsRedirect, q.Get("redirect_uri")); diff != "" {
+		t.Errorf("redirect mismatch (-want +got):\n%s", diff)
+	}
+	if !strings.HasPrefix(authURL, authority+"/tenant-1/oauth2/v2.0/authorize?") {
+		t.Errorf("authorize URL = %s, want the tenant's authorize endpoint at the fake", authURL)
+	}
+	if got := fake.Calls("/token"); got != 0 {
+		t.Errorf("starting the sign-in reached the token endpoint %d times", got)
+	}
+	back := signInPage(t, authURL)
+	now := time.Date(2026, 12, 7, 18, 30, 0, 0, time.UTC)
+	if err := h.TeamsSignInFinish(back, now.Unix()); err != nil {
+		t.Fatalf("TeamsSignInFinish: %v", err)
+	}
+	got := secrets.snapshot()
+	refresh := got[engine.TeamsRefreshTokenEnv]
+	want := map[string]string{
+		engine.TeamsAuthorityEnv: authority, engine.TeamsTenantEnv: "tenant-1",
+		engine.TeamsClientIDEnv: "client-1", engine.TeamsRefreshTokenEnv: refresh,
+	}
+	if diff := cmp.Diff(want, got); diff != "" || !strings.HasPrefix(refresh, "refresh-") {
+		t.Errorf("stored secrets mismatch (-want +got):\n%s", diff)
+	}
+	s, err := graph.NewSignIn("tenant-1", "client-1", graph.WithAuthority(authority))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Refresh(context.Background(), refresh); err != nil {
+		t.Errorf("the stored sign-in does not work: %v", err)
+	}
+	log, err := h.store.LoadHosts()
+	if err != nil {
+		t.Fatalf("LoadHosts: %v", err)
+	}
+	wantRuns := []engine.HostRun{{Source: "teams", At: now, Hosts: []engine.HostContact{{Host: "127.0.0.1"}}}}
+	if diff := cmp.Diff(wantRuns, log.Runs); diff != "" {
+		t.Errorf("host log mismatch (-want +got):\n%s", diff)
+	}
+	if err := h.TeamsSignInFinish(back, now.Unix()); !errors.Is(err, graph.ErrSignIn) {
+		t.Errorf("a second finish = %v, want %v", err, graph.ErrSignIn)
+	}
+	if got := fake.Calls("/token"); got != 2 {
+		t.Errorf("token calls = %d, want the exchange and the check's refresh only", got)
+	}
+}
+
+// mustQuery returns the query of raw.
+func mustQuery(t *testing.T, raw string) url.Values {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse %s: %v", raw, err)
+	}
+	return u.Query()
+}
+
+// TestTeamsSignInFinishRejectsState verifies an answer the app did not ask for is refused before
+// any code exchange: another state, no state, an address that is not the app's, a finish with no
+// start, and an answer with no code. Microsoft's own refusal comes back with its code. Nothing is
+// stored and the host log stays empty.
+func TestTeamsSignInFinishRejectsState(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Start    bool
+		Answer   func(back url.Values) string
+		WantText string
+		Want     error
+	}{{ // Test 0: Another state.
+		Start: true, WantText: "The Teams sign-in did not finish: the answer did not carry this sign-in's state",
+		Answer: func(back url.Values) string {
+			back.Set("state", "forged")
+			return TeamsRedirect + "?" + back.Encode()
+		},
+		Want: graph.ErrSignIn,
+	}, { // Test 1: No state.
+		Start: true, WantText: "The Teams sign-in did not finish: the answer did not carry this sign-in's state",
+		Answer: func(back url.Values) string {
+			back.Del("state")
+			return TeamsRedirect + "?" + back.Encode()
+		},
+		Want: graph.ErrSignIn,
+	}, { // Test 2: Microsoft's refusal under the right state.
+		Start: true, WantText: "Microsoft refused the Teams sign-in (access_denied AADSTS65004)",
+		Answer: func(back url.Values) string {
+			back.Del("code")
+			back.Set("error", "access_denied")
+			back.Set("error_description", "AADSTS65004: User declined to consent. Trace ID: 1")
+			return TeamsRedirect + "?" + back.Encode()
+		},
+		Want: graph.ErrSignIn,
+	}, { // Test 3: A refusal under another state is a wrong state.
+		Start: true, WantText: "The Teams sign-in did not finish: the answer did not carry this sign-in's state",
+		Answer: func(back url.Values) string {
+			return TeamsRedirect + "?" + url.Values{"state": {"forged"}, "error": {"access_denied"}}.Encode()
+		},
+		Want: graph.ErrSignIn,
+	}, { // Test 4: The right answer at another address.
+		Start: true, WantText: "The Teams sign-in did not finish: the answer did not come back to WhoToAsk",
+		Answer: func(back url.Values) string { return "https://evil.example/auth?" + back.Encode() },
+		Want:   graph.ErrSignIn,
+	}, { // Test 5: The right state and no code.
+		Start: true, WantText: "The Teams sign-in did not finish: the answer carried no code",
+		Answer: func(back url.Values) string {
+			back.Del("code")
+			return TeamsRedirect + "?" + back.Encode()
+		},
+		Want: graph.ErrSignIn,
+	}, { // Test 6: No sign-in was started.
+		WantText: "The Teams sign-in did not finish: no sign-in was waiting, so sign in again",
+		Answer:   func(url.Values) string { return TeamsRedirect + "?code=c&state=s" },
+		Want:     graph.ErrSignIn,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			fake, authority := testTeamsGraph(t)
+			h, err := Open(filepath.Join(t.TempDir(), "data"), "")
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			secrets := newLockedSecrets(map[string]string{engine.TeamsAuthorityEnv: authority})
+			h.SetSecrets(secrets)
+			back := url.Values{}
+			if test.Start {
+				authURL, err := h.TeamsSignInStart("tenant-1", "client-1")
+				if err != nil {
+					t.Fatalf("TeamsSignInStart: %v", err)
+				}
+				back = mustQuery(t, signInPage(t, authURL))
+			}
+			err = h.TeamsSignInFinish(test.Answer(back), time.Now().Unix())
+			if !errors.Is(err, test.Want) {
+				t.Fatalf("TeamsSignInFinish = %v, want %v", err, test.Want)
+			}
+			if diff := cmp.Diff(test.WantText, sentence(err)); diff != "" {
+				t.Errorf("sentence mismatch (-want +got):\n%s", diff)
+			}
+			if got := fake.Calls("/token"); got != 0 {
+				t.Errorf("a refused answer reached the token endpoint %d times", got)
+			}
+			want := map[string]string{engine.TeamsAuthorityEnv: authority}
+			if diff := cmp.Diff(want, secrets.snapshot()); diff != "" {
+				t.Errorf("stored secrets mismatch (-want +got):\n%s", diff)
+			}
+			if _, err := os.Stat(h.store.Dir().Hosts()); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("a refused answer wrote a host log: %v", err)
+			}
+		})
+	}
+}
+
+// sentence returns err as the app shows it: without the core: lead, capitalized.
+func sentence(err error) string {
+	text := strings.TrimPrefix(err.Error(), "core: ")
+	if text == "" {
+		return ""
+	}
+	return strings.ToUpper(text[:1]) + text[1:]
+}
+
+// TestTeamsSignInExchangeRefused verifies a code Microsoft will not trade, here for want of an
+// admin's consent, names Microsoft's code, stores nothing, and still writes the teams run to the
+// host log, since the request was sent.
+func TestTeamsSignInExchangeRefused(t *testing.T) {
+	t.Parallel()
+	fake, authority := testTeamsGraph(t)
+	fake.NoAdminConsent = true
+	h, err := Open(filepath.Join(t.TempDir(), "data"), "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	secrets := newLockedSecrets(map[string]string{engine.TeamsAuthorityEnv: authority})
+	h.SetSecrets(secrets)
+	authURL, err := h.TeamsSignInStart("tenant-1", "client-1")
+	if err != nil {
+		t.Fatalf("TeamsSignInStart: %v", err)
+	}
+	now := time.Date(2026, 12, 7, 18, 30, 0, 0, time.UTC)
+	err = h.TeamsSignInFinish(signInPage(t, authURL), now.Unix())
+	if !errors.Is(err, graph.ErrSignIn) {
+		t.Fatalf("TeamsSignInFinish = %v, want %v", err, graph.ErrSignIn)
+	}
+	if diff := cmp.Diff("Microsoft refused the Teams sign-in (invalid_grant AADSTS65001)", sentence(err)); diff != "" {
+		t.Errorf("sentence mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]string{engine.TeamsAuthorityEnv: authority}, secrets.snapshot()); diff != "" {
+		t.Errorf("stored secrets mismatch (-want +got):\n%s", diff)
+	}
+	log, err := h.store.LoadHosts()
+	if err != nil {
+		t.Fatalf("LoadHosts: %v", err)
+	}
+	wantRuns := []engine.HostRun{{Source: "teams", At: now, Hosts: []engine.HostContact{{Host: "127.0.0.1", Failed: true}}}}
+	if diff := cmp.Diff(wantRuns, log.Runs); diff != "" {
+		t.Errorf("host log mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestTeamsSignInStartRefuses verifies a tenant or client id that could rewrite the sign-in
+// address, and a handle not opened, are refused with nothing waiting to finish.
+func TestTeamsSignInStartRefuses(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Open     bool
+		Tenant   string
+		ClientID string
+		Want     error
+	}{{ // Test 0: A tenant carrying a path.
+		Open: true, Tenant: "tenant-1/../evil", ClientID: "client-1", Want: graph.ErrSignIn,
+	}, { // Test 1: No client id.
+		Open: true, Tenant: "tenant-1", ClientID: " ", Want: graph.ErrSignIn,
+	}, { // Test 2: A handle Swift built directly.
+		Tenant: "tenant-1", ClientID: "client-1", Want: errNotOpen,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			h := &Handle{}
+			if test.Open {
+				var err error
+				if h, err = Open(filepath.Join(t.TempDir(), "data"), ""); err != nil {
+					t.Fatalf("Open: %v", err)
+				}
+			}
+			out, err := h.TeamsSignInStart(test.Tenant, test.ClientID)
+			if !errors.Is(err, test.Want) || out != "" {
+				t.Errorf("TeamsSignInStart = %q, %v; want no address and %v", out, err, test.Want)
+			}
+			if h.signIn != nil {
+				t.Error("a refused start left a sign-in waiting")
+			}
+		})
+	}
+}
+
+// TestTeamsIndexStoresRenewedSignIn verifies an app index of Microsoft Teams stores the refresh
+// token Microsoft renewed through the host's Secrets, so the next run starts from the new one,
+// and that a Secrets refusing the write does not fail the index.
+func TestTeamsIndexStoresRenewedSignIn(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		FailSet   error
+		WantSaved bool
+	}{{ // Test 0: The renewed token is stored.
+		WantSaved: true,
+	}, { // Test 1: A refused write leaves the old token and the index still runs.
+		FailSet: errors.New("keychain says no"),
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			_, authority := testTeamsGraph(t)
+			h, err := Open(filepath.Join(t.TempDir(), "data"), "")
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			secrets := newLockedSecrets(map[string]string{
+				engine.TeamsAuthorityEnv: authority, engine.GraphURLEnv: authority,
+			})
+			h.SetSecrets(secrets)
+			authURL, err := h.TeamsSignInStart("tenant-1", "client-1")
+			if err != nil {
+				t.Fatalf("TeamsSignInStart: %v", err)
+			}
+			now := time.Now()
+			if err := h.TeamsSignInFinish(signInPage(t, authURL), now.Unix()); err != nil {
+				t.Fatalf("TeamsSignInFinish: %v", err)
+			}
+			first := secrets.Get(engine.TeamsRefreshTokenEnv)
+			secrets.mu.Lock()
+			secrets.failSet = test.FailSet
+			secrets.mu.Unlock()
+			raw, err := h.Index("teams", "", now.Unix())
+			if err != nil {
+				t.Fatalf("Index: %v", err)
+			}
+			if !strings.Contains(raw, `"source":"teams"`) {
+				t.Errorf("Index = %s, want a teams answer", raw)
+			}
+			renewed := secrets.Get(engine.TeamsRefreshTokenEnv)
+			if (renewed != first) != test.WantSaved {
+				t.Errorf("refresh token went from %q to %q, want stored %t", first, renewed, test.WantSaved)
+			}
+		})
 	}
 }
