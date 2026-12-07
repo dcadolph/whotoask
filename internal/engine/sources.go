@@ -6,10 +6,13 @@ package engine
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/graph"
@@ -30,7 +33,19 @@ const (
 	ConfluenceURLEnv   = "WHOTOASK_CONFLUENCE_URL"
 	ConfluenceEmailEnv = "WHOTOASK_CONFLUENCE_EMAIL"
 	ConfluenceTokenEnv = "WHOTOASK_CONFLUENCE_TOKEN"
+	TeamsTenantEnv     = "WHOTOASK_TEAMS_TENANT"
+	TeamsClientIDEnv   = "WHOTOASK_TEAMS_CLIENT_ID"
+	// TeamsRefreshTokenEnv holds the Microsoft Teams sign-in. It is minted by a
+	// sign-in, never typed, and renewed on every run that reads it.
+	TeamsRefreshTokenEnv = "WHOTOASK_TEAMS_REFRESH_TOKEN"
+	// TeamsAuthorityEnv overrides the Microsoft sign-in root, for a national
+	// cloud or a test server.
+	TeamsAuthorityEnv = "WHOTOASK_TEAMS_AUTHORITY"
 )
+
+// teamsPollFloor is the least time between two refreshes of Microsoft Teams.
+// Microsoft allows a background check of a channel once a day.
+const teamsPollFloor = 24 * time.Hour
 
 // SourceOptions holds everything a source constructor reads. The per-source
 // connector options are filled by the caller from its flags; Log and Resume are
@@ -49,10 +64,16 @@ type SourceOptions struct {
 	// Creds holds the resolved value of each variable the source names in
 	// SourceSpec.Creds, keyed by variable name. A missing key reads as empty.
 	Creds map[string]string
-	// AllowPrivateChannels is the policy answer for private Slack channels.
+	// SaveCred stores a credential a source renewed during the read, by its
+	// environment variable name. Nil keeps the renewed value for this run only.
+	SaveCred func(name, value string) error
+	// AllowPrivateChannels is the policy answer for private Slack channels and
+	// private or shared Microsoft Teams channels.
 	AllowPrivateChannels bool
 	// Slack configures the slack source.
 	Slack connector.SlackOptions
+	// Teams configures the teams source.
+	Teams connector.TeamsOptions
 	// SlackExport configures the slack-export source.
 	SlackExport connector.SlackExportOptions
 	// GitHub configures the github source.
@@ -94,6 +115,9 @@ type SourceSpec struct {
 	// AuthEnv is the variable a rejected-credentials message tells the user to
 	// check.
 	AuthEnv string
+	// PollFloor is the least time between two refreshes of a scope that last
+	// ran without error. Zero refreshes on every call. An index run ignores it.
+	PollFloor time.Duration
 	// New validates the options this source needs and builds its connector.
 	New func(o SourceOptions) (connector.Source, error)
 }
@@ -109,6 +133,11 @@ var sourceSpecs = []SourceSpec{
 		New: newSlack,
 	},
 	{Name: "slack-export", FileKeyed: true, New: newSlackExport},
+	{
+		Name: "teams", Incremental: true, Connectable: true,
+		Creds:    []string{TeamsTenantEnv, TeamsClientIDEnv, TeamsRefreshTokenEnv, TeamsAuthorityEnv, GraphURLEnv},
+		AuthName: "Microsoft Teams", AuthEnv: TeamsRefreshTokenEnv, PollFloor: teamsPollFloor, New: newTeams,
+	},
 	{Name: "codeowners", FileKeyed: true, Connectable: true, New: newCodeOwners},
 	{
 		Name: "github", Incremental: true, Connectable: true, Creds: []string{GitHubTokenEnv},
@@ -231,14 +260,66 @@ func newSlackExport(o SourceOptions) (connector.Source, error) {
 	return connector.NewSlackExport(o.File, so), nil
 }
 
-// requirePrivateAllowed refuses a request for private Slack channels when the
-// policy denies them. Both Slack sources call it, so a live read and an export
-// answer to the same policy.
+// requirePrivateAllowed refuses a request for private channels when the policy
+// denies them. Both Slack sources and Microsoft Teams call it, so a live read
+// and an export answer to the same policy.
 func (o SourceOptions) requirePrivateAllowed(includePrivate bool) error {
 	if includePrivate && !o.AllowPrivateChannels {
 		return fmt.Errorf("%w: private-channel ingest is disabled by policy", ErrBadArgs)
 	}
 	return nil
+}
+
+// newTeams builds the Microsoft Teams source over the stored sign-in,
+// enforcing the private-channel policy. The access token is minted from the
+// refresh token, and each renewed refresh token goes to SaveCred.
+func newTeams(o SourceOptions) (connector.Source, error) {
+	tenant, clientID := o.Creds[TeamsTenantEnv], o.Creds[TeamsClientIDEnv]
+	refresh := o.Creds[TeamsRefreshTokenEnv]
+	if tenant == "" || clientID == "" || refresh == "" {
+		return nil, fmt.Errorf("%w: set %s, %s, and %s by signing in to Microsoft Teams",
+			ErrBadArgs, TeamsTenantEnv, TeamsClientIDEnv, TeamsRefreshTokenEnv)
+	}
+	if err := o.requirePrivateAllowed(o.Teams.IncludePrivate); err != nil {
+		return nil, err
+	}
+	signIn, err := graph.NewSignIn(tenant, clientID, graph.WithAuthority(o.Creds[TeamsAuthorityEnv]))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBadArgs, err)
+	}
+	tokens := graph.NewRefresher(signIn, refresh, teamsSaver(o))
+	client := graph.NewWithTokens(tokens, graph.WithBaseURL(o.Creds[GraphURLEnv]))
+	to := o.Teams
+	to.Resume, to.Log = o.Resume, o.Log
+	return connector.NewTeams(client, to), nil
+}
+
+// teamsSaver returns the function that stores a renewed Teams refresh token
+// through SaveCred, nil when there is none. A sign-in taken from the
+// environment is never written back, which the run says once. Any other
+// failure to save warns, and the run goes on with the renewed token in memory.
+func teamsSaver(o SourceOptions) func(string) error {
+	if o.SaveCred == nil {
+		return nil
+	}
+	log := o.Log
+	if log == nil {
+		log = io.Discard
+	}
+	var once sync.Once
+	return func(refresh string) error {
+		err := o.SaveCred(TeamsRefreshTokenEnv, refresh)
+		switch {
+		case errors.Is(err, ErrCredFromEnv):
+			once.Do(func() {
+				fmt.Fprintln(log, "teams: the sign-in comes from the environment and is not renewed. "+
+					"Sign in again within 90 days.")
+			})
+		case err != nil:
+			fmt.Fprintf(log, "warning: teams: could not save the renewed sign-in: %v\n", err)
+		}
+		return err
+	}
 }
 
 // newGitHub builds the GitHub source from the configured repositories or org.

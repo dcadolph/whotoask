@@ -49,3 +49,6 @@ var ErrFeedback = errors.New("cannot write feedback")
 
 // ErrPolicy indicates the organization policy forbids the requested action.
 var ErrPolicy = errors.New("forbidden by policy")
+
+// ErrSignInTimeout indicates a browser sign-in that did not come back in time.
+var ErrSignInTimeout = errors.New("sign-in timed out")

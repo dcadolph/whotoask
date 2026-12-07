@@ -358,11 +358,84 @@ In Slack, `--llm` or `--keyword` at the end of a message picks the mode for that
 answer. See [GETTING_STARTED.md](GETTING_STARTED.md#slack-bot) for the answer-mode and
 rate-limit details.
 
-## Microsoft Teams
+## Microsoft Teams  ·  10 minutes
 
-On the roadmap, not yet available. WhoToAsk has no Teams connector today. If you want it,
-open an issue so it gets prioritized. In the meantime, the Slack bot and the web UI
-cover the same ask-from-chat need.
+What you get: the channels of the teams you belong to, what they are about, and
+who is active on each topic, read the way Slack is read. Chats, files, and who
+belongs to a team are never read.
+
+Built from Microsoft's published reference and not yet run against a live tenant.
+
+WhoToAsk reads Teams as you, through an app registration your own organization
+makes. No client secret is created, and nothing goes through a WhoToAsk server.
+
+**1. Register the app.** An admin does steps 1 to 5 once per organization, as a
+Cloud Application Administrator or higher. In the Microsoft Entra admin center,
+open **App registrations**, then **New registration**. Name it `WhoToAsk`. Under
+**Supported account types** choose **Accounts in this organizational directory
+only**.
+
+**2. Add the redirect URIs.** Open **Authentication**, **Add a platform**,
+**Mobile and desktop applications**. Add two redirect URIs, spelled exactly:
+`http://localhost` for the command line, and `msauth.com.dcadolph.whotoask://auth`
+for the Mac app. Leave **Allow public client flows** off.
+
+**3. Add the permissions.** Open **API permissions**, **Add a permission**,
+**Microsoft Graph**, **Delegated permissions**. Add these six:
+
+    offline_access      User.Read      Team.ReadBasic.All
+    Channel.ReadBasic.All      ChannelMessage.Read.All      User.ReadBasic.All
+
+**4. Grant consent.** Select **Grant admin consent for** your organization.
+`ChannelMessage.Read.All` needs an admin, so no one can sign in until this is done.
+After it, any member signs in with no consent prompt.
+
+**5. Copy the ids.** From **Overview**, copy the **Application (client) ID** and
+the **Directory (tenant) ID**.
+
+**6. Connect:**
+
+    whotoask connect teams
+
+It asks for the two ids, opens your browser to sign in to Microsoft, and keeps the
+sign-in in your OS keychain. Run it on the machine that has your browser: the
+sign-in comes back to a listener on that machine, so it does not work over SSH.
+The sign-in is never printed and gets no `export` line. Decline the keychain and
+it lasts for that one run.
+
+Each run renews the sign-in, and one that is not used for 90 days runs out. After
+that, run `whotoask connect teams` again. To take the access away, remove the
+WhoToAsk app at https://myapps.microsoft.com or have an admin delete the
+registration.
+
+Tune the depth (defaults: standard channels, last 180 days, 5000 messages per channel):
+
+    whotoask index --source teams --merge --since-days 90 --max-messages 2000
+    whotoask index --source teams --merge --include-private
+
+A refresh reads Teams at most once a day, since Microsoft allows one check a day.
+`whotoask index --source teams --merge` always reads.
+
+Verify:
+
+    whotoask ask "who owns billing retries"
+    whotoask status
+
+`whotoask status` lists the Microsoft sign-in host and the Graph host under `teams`.
+
+Common fixes:
+
+| Error                                         | Fix                                                                                     |
+| --------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `AADSTS65001`, consent required               | An admin has not granted consent. Step 4.                                               |
+| `AADSTS50011`, redirect URI mismatch          | Add both redirect URIs of step 2, spelled exactly.                                      |
+| `AADSTS700016`, application not found         | The client id or the tenant id is wrong.                                                |
+| `AADSTS53003`, blocked by Conditional Access  | Your organization's policy blocks the sign-in. Ask your admin.                          |
+| A team you expected is missing                | The person who signed in is not a member of it.                                         |
+| Private or shared channels are missing        | Add `--include-private`. Denied if org policy pins `private_channels: deny`.             |
+| "read less than a day ago"                    | A refresh reads Teams once a day. `whotoask index --source teams --merge` reads it now. |
+
+There is no Teams bot. The Slack bot and the web UI cover the same ask-from-chat need.
 
 ## Connect everything
 
@@ -374,9 +447,11 @@ A full internal setup, org chart first, then every tool merged onto it:
     export WHOTOASK_JIRA_EMAIL=you@example.com
     export WHOTOASK_JIRA_TOKEN=...
     export WHOTOASK_PAGERDUTY_TOKEN=...
+    whotoask connect teams   # signs in to Microsoft Teams once, kept in the keychain
 
     whotoask index --source org-csv --file people.csv
     whotoask index --source slack      --merge
+    whotoask index --source teams      --merge
     whotoask index --source github     --github-org your-org --github-emails --merge
     whotoask index --source jira       --jira-project ENG --merge
     whotoask index --source confluence --confluence-space ENG --merge

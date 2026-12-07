@@ -8,6 +8,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/dcadolph/whotoask/internal/secret"
 )
 
 func TestDiagnose(t *testing.T) {
@@ -269,6 +273,36 @@ func TestDoctorHonorsTheOutputFlags(t *testing.T) {
 			if len(got.Findings) == 0 || got.Findings[0].Name != "index" ||
 				got.Findings[0].Level != "fail" || got.Findings[0].Fix == "" {
 				t.Errorf("findings = %+v, want the index failure with its fix first", got.Findings)
+			}
+		})
+	}
+}
+
+// TestConfiguredConnectorsTeams verifies doctor counts Microsoft Teams as set
+// only when the tenant, the client id, and the sign-in all resolve.
+func TestConfiguredConnectorsTeams(t *testing.T) {
+	for _, e := range []string{teamsTenantEnv, teamsClientIDEnv, teamsRefreshEnv} {
+		t.Setenv(e, "")
+	}
+	all := map[string]string{teamsTenantEnv: "tenant-1", teamsClientIDEnv: "client-1", teamsRefreshEnv: "r"}
+	tests := []struct {
+		Stored     map[string]string
+		WantTeams  bool
+		WantListed bool
+	}{{ // Test 0: Nothing stored.
+		Stored: map[string]string{}, WantListed: true,
+	}, { // Test 1: The ids with no sign-in.
+		Stored:     map[string]string{teamsTenantEnv: "tenant-1", teamsClientIDEnv: "client-1"},
+		WantListed: true,
+	}, { // Test 2: All three.
+		Stored: all, WantTeams: true, WantListed: true,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			store := secret.NewWith(&testKeychain{data: test.Stored})
+			got, listed := configuredConnectors(store.Resolve)["teams"]
+			if diff := cmp.Diff([]bool{test.WantTeams, test.WantListed}, []bool{got, listed}); diff != "" {
+				t.Errorf("teams mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

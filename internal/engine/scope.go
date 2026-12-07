@@ -16,8 +16,9 @@ type ScopeInputs struct {
 	// GitHubRepos and GitHubOrg scope a GitHub read.
 	GitHubRepos []string
 	GitHubOrg   string
-	// SlackPrivate reports whether private channels are in scope.
-	SlackPrivate bool
+	// IncludePrivate reports whether private channels are in scope, for Slack
+	// and for Microsoft Teams.
+	IncludePrivate bool
 }
 
 // IndexScope returns the watermark key for a source's current query, so changing
@@ -50,10 +51,15 @@ func IndexScope(source string, in ScopeInputs) string {
 		}
 		return "all"
 	case "slack":
-		if in.SlackPrivate {
+		if in.IncludePrivate {
 			return "all"
 		}
 		return "public"
+	case "teams":
+		if in.IncludePrivate {
+			return "all"
+		}
+		return "standard"
 	default:
 		return ""
 	}

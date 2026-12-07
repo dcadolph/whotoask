@@ -32,6 +32,7 @@ into one index with `--merge`. People join across sources by email, or by an
 | `codeowners` | CODEOWNERS paths per owner                   | none                         | no     |
 | `git`        | Commit authors per changed path              | none                         | yes    |
 | `slack`      | Users, channels, message history             | `WHOTOASK_SLACK_TOKEN`         | yes    |
+| `teams`      | Microsoft Teams channels, message history, and the people who posted | `WHOTOASK_TEAMS_*` (a sign-in) | yes    |
 | `github`     | Repos, contributors, PRs, issues, CODEOWNERS | `WHOTOASK_GITHUB_TOKEN`        | yes    |
 | `jira`       | Issue assignees and reporters                | `WHOTOASK_JIRA_*`              | yes    |
 | `confluence` | Page creators and editors                    | `WHOTOASK_CONFLUENCE_*`        | yes    |
@@ -47,9 +48,9 @@ A `--repo-path` that cannot be read is logged and skipped. When every path is
 skipped the git source fails, even under `--merge`, and the existing index is
 left as it was.
 
-With `--episodes`, four of them also record the past work behind the graph, which
+With `--episodes`, five of them also record the past work behind the graph, which
 is what [`whotoask recall`](#whotoask-recall) points back at: Slack threads and runs
-of channel conversation, merged GitHub pull requests, resolved Jira issues, and
+of channel conversation, Microsoft Teams threads, merged GitHub pull requests, resolved Jira issues, and
 resolved PagerDuty incidents.
 
 ## whotoask index
@@ -75,7 +76,7 @@ With `--merge`, what a run replaces depends on the source:
 | ------------------- | --------- | ---------- | ------------------------------------------------ |
 | `--source`          | `org-csv` | all        | Which source to ingest.                          |
 | `--merge`           | off       | all        | Add to the existing index instead of replacing. Re-indexing an incremental source this way fetches only what changed. |
-| `--full`            | off       | git, jira, confluence, github, slack | With `--merge`, re-read everything and recompact instead of only what changed. |
+| `--full`            | off       | git, jira, confluence, github, slack, teams | With `--merge`, re-read everything and recompact instead of only what changed. |
 | `--allow-shrink`    | off       | all        | Accept a source returning far less than last time, otherwise refused as a truncated read. |
 | `--aliases`         |           | all        | JSON alias file joining one person across sources. |
 | `--half-life-days`  | `180`     | all        | Days for a dated record's weight to halve; `0` disables decay. |
@@ -84,14 +85,14 @@ With `--merge`, what a run replaces depends on the source:
 | `--embed-model`     |           | all        | Ollama embed model (default `nomic-embed-text`). |
 | `--ollama-url`      | localhost | all        | Ollama base URL for `--embed`.                   |
 | `--file`            |           | org-csv, matters, codeowners, slack-export | Path to the CSV, time-entry export, CODEOWNERS file (or repo root), or Slack export zip (or its unzipped folder). |
-| `--episodes`        | off       | slack, slack-export, github, jira, pagerduty | Record past conversations so `recall` can point back at them. |
-| `--archive`         | off       | slack      | Keep the words of each conversation, not just a link. Needs an encryption key; implies `--episodes`. |
-| `--max-episodes-per-channel` | `200` | slack | Conversation cap per channel.                   |
-| `--max-archive-messages` | `50`  | slack      | Retained message cap per conversation.           |
-| `--include-private` | off       | slack, slack-export | Ingest private channels if policy allows.        |
+| `--episodes`        | off       | slack, slack-export, teams, github, jira, pagerduty | Record past conversations so `recall` can point back at them. |
+| `--archive`         | off       | slack, teams | Keep the words of each conversation, not just a link. Needs an encryption key; implies `--episodes`. |
+| `--max-episodes-per-channel` | `200` | slack, teams | Conversation cap per channel.                   |
+| `--max-archive-messages` | `50`  | slack, teams | Retained message cap per conversation.           |
+| `--include-private` | off       | slack, slack-export, teams | Ingest private channels, and shared Teams channels, if policy allows. |
 | `--slack-join`      | off       | slack      | Self-join public channels the bot is not in (needs `channels:join`; posts a join notice per channel). |
-| `--since-days`      | `180`     | slack      | History window in days.                          |
-| `--max-messages`    | `5000`    | slack      | Message cap per channel.                         |
+| `--since-days`      | `180`     | slack, teams | History window in days.                          |
+| `--max-messages`    | `5000`    | slack, teams | Message cap per channel.                         |
 | `--repo`            |           | github     | Repo as `owner/name`, repeatable.                |
 | `--github-org`      |           | github     | Index every repository of an org.                |
 | `--max-repos`       | `0` = all | github     | Cap repositories taken from `--github-org`.      |
@@ -114,7 +115,7 @@ With `--merge`, what a run replaces depends on the source:
 
 ### Incremental re-indexing
 
-Re-indexing git, Jira, Confluence, GitHub, or Slack with `--merge` is incremental: it
+Re-indexing git, Jira, Confluence, GitHub, Slack, or Microsoft Teams with `--merge` is incremental: it
 fetches only the items changed since the last run and folds them into the index,
 keeping everyone it did not re-read. Where each read stopped is kept in
 `index.state.json` beside the index. Other sources always read in full.
@@ -130,6 +131,8 @@ keeping everyone it did not re-read. Where each read stopped is kept in
 - Slack keeps a position for each channel and reads only the messages posted
   after the last one it read there. An edit to an older message is missed until
   a full run.
+- Microsoft Teams keeps a position for each channel, as Slack does: a time and the
+  ids of the messages near it, so the next read starts where this one stopped.
 - Git resumes from the last commit it read, per repository, rather than from a
   time. A pull request branched three weeks ago and merged today carries
   three-week-old dates, so a time would step straight over it. Reading two years
@@ -161,6 +164,12 @@ was last indexed with and merging the result. Each `index` run records its flags
 in refresh.json; a source read from stdin is not recorded, since a scheduled run
 could not supply the input.
 
+Microsoft Teams is read at most once a day by a refresh. Microsoft allows a
+background check of a channel once a day, so a refresh within a day of a Teams
+run that succeeded logs `teams: read less than a day ago, not read again` and
+skips it. A run that failed is retried on the next refresh. `whotoask index
+--source teams --merge` always reads, since a person started it.
+
 ## whotoask schedule
 
     whotoask schedule --install | --remove | --status
@@ -173,8 +182,14 @@ graph stays current without remembering to. macOS only; on other systems run
 
 Sets up a source interactively: it explains the source, shows how to create the
 credential, reads and validates it, runs the first index, and prints the `export`
-line to save. Credentials are validated in memory and never written to disk.
-connect needs a terminal; scripts use `whotoask index`.
+line to save. Credentials are validated in memory and never written to disk unless
+you save them to the OS keychain. connect needs a terminal; scripts use `whotoask index`.
+
+For Microsoft Teams it asks for the tenant id and the client id of your
+organization's app registration, then opens your browser to sign in. The sign-in
+comes back to a listener on this machine, so run it on the machine that has your
+browser. The sign-in is kept in the keychain only, and connect prints no `export`
+line for it.
 
     whotoask connect [source]
 
@@ -184,8 +199,8 @@ connect needs a terminal; scripts use `whotoask index`.
 | `--forget` | off     | Remove the named source's saved credentials from the OS keychain. |
 
 With no argument it shows a menu of every source, marked configured or not. With a
-source (`org-csv`, `codeowners`, `git`, `slack`, `github`, `jira`, `confluence`,
-`pagerduty`, or `graph`) it sets up just that one.
+source (`org-csv`, `matters`, `codeowners`, `git`, `slack`, `teams`, `github`, `jira`,
+`confluence`, `pagerduty`, or `graph`) it sets up just that one.
 
 ## whotoask vault
 
@@ -986,7 +1001,11 @@ override a stored value.
 | `WHOTOASK_CONFLUENCE_TOKEN`     | confluence source  | API token; falls back to Jira's.          |
 | `WHOTOASK_PAGERDUTY_TOKEN`      | pagerduty source   | Read-only API token.                      |
 | `WHOTOASK_GRAPH_TOKEN`          | graph source       | Microsoft Graph access token.             |
-| `WHOTOASK_GRAPH_URL`            | graph source       | Graph endpoint for a sovereign cloud.     |
+| `WHOTOASK_GRAPH_URL`            | graph, teams sources | Graph endpoint for a sovereign cloud.   |
+| `WHOTOASK_TEAMS_TENANT`         | teams source       | Directory (tenant) id of the app registration. |
+| `WHOTOASK_TEAMS_CLIENT_ID`      | teams source       | Application (client) id of the app registration. |
+| `WHOTOASK_TEAMS_REFRESH_TOKEN`  | teams source       | The sign-in. `connect teams` keeps it in the keychain and renews it on every run. Set in the environment, it is used and never written back, so sign in again within 90 days. |
+| `WHOTOASK_TEAMS_AUTHORITY`      | teams source       | Microsoft sign-in root for a national cloud. Defaults to `https://login.microsoftonline.com`. |
 | `WHOTOASK_ANTHROPIC_KEY`        | llm anthropic provider | Claude API key.                       |
 | `WHOTOASK_OPENAI_KEY`           | llm openai provider    | OpenAI-compatible API key.            |
 | `WHOTOASK_GEMINI_KEY`           | llm gemini provider    | Gemini API key.                       |

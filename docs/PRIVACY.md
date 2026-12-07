@@ -10,12 +10,21 @@ guarantees in one place.
 - The index lives at `~/.whotoask/index.json`, on your machine, created readable only
   by you (mode `0600`). It is never uploaded. Stated plainly, it holds: each person's
   name, email, title, team, and linked identities, a Slack direct message link
-  for anyone read from the Slack API, their topic weights, an alias
+  for anyone read from the Slack API and a Microsoft Teams chat link for anyone
+  read from Teams, which holds your tenant id and their sign-in name, their topic
+  weights, an alias
   table joining one person's identifiers across sources, channel names with member
   lists, and an inverted search index of stemmed word terms keyed to people and
   channels. A stemmed term index is not message text, but it still says who used
   which words where, and you should treat the file with the same care as the
   conversations it was built from. Message bodies themselves are not kept.
+- Microsoft Teams is read as the person who signed in, through an app
+  registration your own organization made. WhoToAsk reads the standard channels
+  of the teams that person belongs to, and private and shared channels only when
+  asked. It never reads one to one chats, group chats, meeting chats, files, or
+  who belongs to a team. The sign-in is a refresh token kept in the OS keychain
+  and nowhere else. To take the access away, remove the WhoToAsk app at
+  https://myapps.microsoft.com or have an admin delete the registration.
 - Past conversations live beside it at `~/.whotoask/episodes.json`, same permissions,
   written only when you index with `--episodes`. A conversation record holds who
   took part, where, when, a link back to it, and the words it matched on. Who spoke
@@ -35,7 +44,7 @@ guarantees in one place.
   token you already gave them: GitHub (`/user`), Jira (`/myself`), and Confluence
   (`/user/current`). Each is asked once per index run of that source, after the
   read, and the answer is matched against the index on your machine. Slack is
-  never asked who you are. PagerDuty is not asked either, because its current-user
+  never asked who you are. Microsoft Teams is never asked who you are. PagerDuty is not asked either, because its current-user
   call works only with a user-level key, and setup asks for an account-level one. A
   token whose holder is not in the index ties nothing, and two tokens naming two
   different people tie nothing and say so. When no token names you, the app or
@@ -68,7 +77,8 @@ guarantees in one place.
   It never holds a path, a query, a port, a token, which repositories or projects a run
   read, or anything a host sent back. Every index and refresh writes it, from the
   command line, a schedule, or the app, and so do the connect wizard's credential check
-  and first index. A run that reads only local files contacts nothing and writes
+  and first index, and signing in to Microsoft Teams. The Microsoft sign-in page opens
+  in your browser. What the browser contacts is not in this log. A run that reads only local files contacts nothing and writes
   nothing. It does not cover a model provider `ask` may reach under the redacted or open
   policy, the Slack bot, `serve`'s check for a local model, or `assess`, which writes
   nothing to the data directory. In the app every request goes through an index or a
@@ -90,9 +100,10 @@ guarantees in one place.
 
 ## The archive
 
-`whotoask index --source slack --archive` keeps the words of each Slack
-conversation it records, so `whotoask recall --how` can still show how something
-was solved after the messages are gone from Slack. That means the archive holds
+`whotoask index --source slack --archive` or `whotoask index --source teams --archive`
+keeps the words of each conversation it records, so `whotoask recall --how` can still
+show how something was solved after the messages are gone from Slack or Microsoft
+Teams. That means the archive holds
 your coworkers' messages on your disk: the text of every thread and run of
 channel conversation the token could read in the indexed window, with each
 message's author and time, up to `--max-archive-messages` (default 50) per
@@ -148,6 +159,8 @@ The list cannot be read off as names, but it can confirm a suspicion.
 every credential it saved in the OS keychain, after you type `wipe` to confirm.
 It leaves files it did not write, and it names any credential still set in your
 environment and any scheduled refresh, since those are out of its reach.
+Removing the app does not remove this folder. Run `whotoask wipe` or Clear Index
+first, or delete the folder by hand.
 
 ## Encrypt the index at rest
 

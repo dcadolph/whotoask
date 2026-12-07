@@ -59,6 +59,10 @@ type Indexer struct {
 	PolicyFor func(recorded string) (policy.Policy, error)
 	// Creds reads one credential by its environment variable name.
 	Creds func(env string) string
+	// SaveCred stores a credential a source renewed during a run, such as the
+	// Microsoft Teams sign-in, by its environment variable name. Nil keeps the
+	// renewed value for that run only.
+	SaveCred func(name, value string) error
 	// Record saves the flags a source was indexed with under its refresh
 	// scope. Nil records nothing, which is what a refresh replaying a record
 	// wants.
@@ -224,7 +228,7 @@ func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 	scope := IndexScope(req.Source, ScopeInputs{
 		JiraJQL: req.JiraJQL, JiraProjects: req.JiraProjects,
 		ConfluenceCQL: req.ConfluenceCQL, ConfluenceSpaces: req.ConfluenceSpaces,
-		GitHubRepos: req.Repos, GitHubOrg: req.GitHubOrg, SlackPrivate: req.IncludePrivate,
+		GitHubRepos: req.Repos, GitHubOrg: req.GitHubOrg, IncludePrivate: req.IncludePrivate,
 	})
 	// An explicit --jira-jql or --confluence-cql is authoritative, so the
 	// connector ignores the watermark and returns the full result. Folding
@@ -342,10 +346,16 @@ func (r *IndexRequest) sourceOptions(
 		Stdin:                x.Stdin,
 		Log:                  x.log(),
 		Resume:               resume,
+		SaveCred:             x.SaveCred,
 		AllowPrivateChannels: x.Policy.AllowPrivateChannels(),
 		Slack: connector.SlackOptions{
 			IncludePrivate: r.IncludePrivate, JoinPublic: r.SlackJoin,
 			SinceDays: r.SinceDays, MaxMessages: r.MaxMessages,
+			Episodes: episodes, MaxEpisodesPerChannel: r.MaxEpisodes,
+			Archive: r.Archive, MaxArchiveMessages: r.MaxArchive,
+		},
+		Teams: connector.TeamsOptions{
+			IncludePrivate: r.IncludePrivate, SinceDays: r.SinceDays, MaxMessages: r.MaxMessages,
 			Episodes: episodes, MaxEpisodesPerChannel: r.MaxEpisodes,
 			Archive: r.Archive, MaxArchiveMessages: r.MaxArchive,
 		},

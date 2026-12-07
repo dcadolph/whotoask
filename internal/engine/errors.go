@@ -69,3 +69,7 @@ var ErrGroupName = errors.New("a group needs a name of 1 to 40 characters")
 
 // ErrAskText indicates a question that is blank or too long to keep.
 var ErrAskText = errors.New("a saved ask needs a question of 1 to 300 characters")
+
+// ErrCredFromEnv indicates a renewed credential that was not saved because the
+// environment supplies it. A value set in the environment is never written back.
+var ErrCredFromEnv = errors.New("the credential comes from the environment")

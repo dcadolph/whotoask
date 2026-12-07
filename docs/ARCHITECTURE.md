@@ -15,9 +15,9 @@ calls a resolver and presents the answer.
 
 ## Layers
 
-Connectors implement one method, Fetch, returning normalized records. Ten
-exist today: org-CSV, Slack, GitHub, Jira, Confluence, PagerDuty, git history,
-CODEOWNERS, Microsoft Graph, and a JSON import. Each new source is one connector
+Connectors implement one method, Fetch, returning normalized records. Eleven
+exist today: org-CSV, Slack, Microsoft Teams, GitHub, Jira, Confluence, PagerDuty,
+git history, CODEOWNERS, Microsoft Graph, and a JSON import. Each new source is one connector
 and changes nothing else.
 
 The model is the normalized graph: people, teams, orgs, topics, and channels,
@@ -75,8 +75,8 @@ Save runs about six times the cold start at every size measured.
 
 That has a consequence worth stating plainly, because the incremental refresh
 section below is easy to over-read. Fetching is bounded by the delta: Jira,
-Confluence, GitHub, and Slack query for what changed since the stored
-position, kept per channel and per repository, and git resumes from the last
+Confluence, GitHub, Slack, and Microsoft Teams query for what changed since the
+stored position, kept per channel and per repository, and git resumes from the last
 commit read per repository. The write
 is not. A refresh that reads three new commits still re-encodes and rewrites
 the whole index, and pays the full save cost in the table above. Reading a

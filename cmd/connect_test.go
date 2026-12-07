@@ -7,18 +7,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/spf13/cobra"
 
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/fakeapi"
+	"github.com/dcadolph/whotoask/internal/graph"
 	"github.com/dcadolph/whotoask/internal/httputil"
 	"github.com/dcadolph/whotoask/internal/keyring"
+	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/prompt"
+	"github.com/dcadolph/whotoask/internal/secret"
 	"github.com/dcadolph/whotoask/internal/slack"
 )
 
@@ -182,13 +188,18 @@ func TestExplainAuthError(t *testing.T) {
 		Name         string
 		Err          error
 		WantContains string
-	}{ // Test 0-5: the status and error mappings.
+	}{ // Test 0-7: the status, sign-in, and error mappings.
 		{Name: "unauthorized", Err: &httputil.StatusError{Code: 401}, WantContains: "recreate the token"},
 		{Name: "forbidden", Err: &httputil.StatusError{Code: 403}, WantContains: "recreate the token"},
 		{Name: "notfound", Err: &httputil.StatusError{Code: 404}, WantContains: "404"},
 		{Name: "teapot", Err: &httputil.StatusError{Code: 418}, WantContains: "418"},
 		{Name: "slack", Err: slack.ErrAPI, WantContains: "recreate the token"},
 		{Name: "transport", Err: errors.New("dial tcp: no route to host"), WantContains: "Could not reach"},
+		{
+			Name: "signin", Err: fmt.Errorf("graph: %w: invalid_grant AADSTS65001", graph.ErrSignIn),
+			WantContains: "Microsoft refused the sign-in (invalid_grant AADSTS65001). recreate the token",
+		},
+		{Name: "timeout", Err: ErrSignInTimeout, WantContains: "within five minutes"},
 	}
 	for testNum, test := range tests {
 		got := explainAuthError(spec, test.Err)
@@ -208,9 +219,10 @@ func TestCollect(t *testing.T) {
 
 	t.Setenv("WHOTOASK_TEST_URL", "")
 	t.Setenv("WHOTOASK_TEST_TOKEN", "")
+	store := secret.NewWith(&testKeychain{data: map[string]string{}})
 	var out bytes.Buffer
 	ui := prompt.New(strings.NewReader("https://x\ns3cr3t\n"), &out, &out)
-	creds, err := collect(ui, spec)
+	creds, err := collect(ui, store, spec)
 	if err != nil {
 		t.Fatalf("collect: %v", err)
 	}
@@ -224,7 +236,7 @@ func TestCollect(t *testing.T) {
 	t.Setenv("WHOTOASK_TEST_URL", "https://preset")
 	var out2 bytes.Buffer
 	ui2 := prompt.New(strings.NewReader("y\nsecret2\n"), &out2, &out2)
-	creds2, err := collect(ui2, spec)
+	creds2, err := collect(ui2, store, spec)
 	if err != nil {
 		t.Fatalf("collect reuse: %v", err)
 	}
@@ -305,5 +317,111 @@ func TestCheckCredsRecordsHost(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"127.0.0.1"}, hosts); diff != "" {
 		t.Errorf("hosts mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// testTeamsCompany is a fake Microsoft Teams tenant with one team, one
+// channel, and a thread between two people.
+func testTeamsCompany() *fakeapi.Graph {
+	ago := func(d time.Duration) time.Time { return time.Now().UTC().Add(-d).Truncate(time.Second) }
+	return &fakeapi.Graph{
+		Tenant: "tenant-1", ClientID: "client-1",
+		Users: []fakeapi.GraphUser{
+			{ID: "u1", DisplayName: "Ada Lane", Mail: "ada@example.com", UserPrincipalName: "ada@example.com"},
+			{ID: "u2", DisplayName: "Bo Reyes", Mail: "bo@example.com", UserPrincipalName: "bo@example.com"},
+		},
+		Teams: []fakeapi.GraphTeam{{ID: "team-pay", DisplayName: "Payments", Channels: []fakeapi.GraphChannel{{
+			ID: "c-general", DisplayName: "General", Description: "Card settlement",
+			Messages: []fakeapi.GraphMessage{{
+				ID: "r1", Created: ago(48 * time.Hour), FromUserID: "u1", Subject: "Ledger cutover",
+				HTML: "<p>The <b>ledger</b> cutover is Friday</p>",
+				Replies: []fakeapi.GraphMessage{
+					{ID: "x1", Created: ago(47 * time.Hour), FromUserID: "u2", HTML: "Reconciliation job is ready"},
+				},
+			}},
+		}}}},
+	}
+}
+
+// testBrowser stands in for the system browser: it loads url and follows the
+// sign-in's redirect back to the loopback listener.
+func testBrowser(url string) error {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("browser landed on HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// TestConnectTeams drives the Microsoft Teams wizard against the fake: the two
+// typed ids, a browser sign-in back to the loopback listener, the check, the
+// keychain save, and the first index. The keychain ends up holding all three
+// values, and nothing the run prints holds a token.
+func TestConnectTeams(t *testing.T) {
+	fake := testTeamsCompany()
+	srv := fake.Server()
+	t.Cleanup(srv.Close)
+	for _, e := range []string{keyring.EnvKey, keyring.EnvPassphrase, teamsTenantEnv, teamsClientIDEnv, teamsRefreshEnv} {
+		t.Setenv(e, "")
+	}
+	t.Setenv(teamsAuthorityEnv, srv.URL)
+	t.Setenv(graphURLEnv, srv.URL)
+	dir := t.TempDir()
+	kc := &testKeychain{data: map[string]string{}}
+	opts := &options{dataDir: dir, keychain: secret.NewWith(kc), pol: policy.Default()}
+	var out, errOut bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	// Tenant, client id, keep in the keychain, index now, no private channels.
+	ui := prompt.New(strings.NewReader("tenant-1\nclient-1\ny\ny\nn\n"), &out, &out)
+	l := &teamsLoopback{open: testBrowser, after: time.After}
+	if err := runConnect(cmd, opts, ui, teamsSpecWith(l)); err != nil {
+		t.Fatalf("runConnect: %v\n%s\n%s", err, out.String(), errOut.String())
+	}
+	refresh := kc.data[teamsRefreshEnv]
+	want := map[string]string{teamsTenantEnv: "tenant-1", teamsClientIDEnv: "client-1", teamsRefreshEnv: refresh}
+	if diff := cmp.Diff(want, kc.data); diff != "" || refresh == "" {
+		t.Errorf("keychain mismatch (-want +got):\n%s", diff)
+	}
+	s, err := graph.NewSignIn("tenant-1", "client-1", graph.WithAuthority(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Refresh(context.Background(), refresh); err != nil {
+		t.Errorf("the stored sign-in does not work: %v", err)
+	}
+	printed := out.String() + errOut.String()
+	if regexp.MustCompile(`(refresh|access)-\d+`).MatchString(printed) {
+		t.Errorf("a token reached the output:\n%s", printed)
+	}
+	if strings.Contains(printed, "export "+teamsRefreshEnv) {
+		t.Errorf("an export line for the sign-in was printed:\n%s", printed)
+	}
+	if !strings.Contains(printed, "Microsoft Teams indexed.") {
+		t.Errorf("the first index did not finish:\n%s", printed)
+	}
+	if got := fake.Calls("/authorize"); got != 1 {
+		t.Errorf("authorize calls = %d, want 1", got)
+	}
+	hosts, err := engine.NewStore(engine.Dir(dir), nil).LoadHosts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sources []string
+	for _, run := range hosts.Runs {
+		sources = append(sources, run.Source)
+	}
+	if diff := cmp.Diff([]string{"teams", "teams"}, sources); diff != "" {
+		t.Errorf("host runs mismatch (-want +got):\n%s", diff)
 	}
 }

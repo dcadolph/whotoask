@@ -13,8 +13,6 @@ import (
 	"github.com/dcadolph/whotoask/internal/model"
 
 	"github.com/spf13/cobra"
-
-	"github.com/dcadolph/whotoask/internal/secret"
 )
 
 // staleAfter is how old an index may get before doctor flags it for a refresh.
@@ -342,9 +340,9 @@ func failedCount(findings []finding) int {
 }
 
 // configuredConnectors resolves which live connectors have their credentials
-// set, reading only presence and never the secret value.
-func configuredConnectors() map[string]bool {
-	set := func(name string) bool { return secret.Resolve(name) != "" }
+// set through resolve, reading only presence and never the secret value.
+func configuredConnectors(resolve func(name string) string) map[string]bool {
+	set := func(name string) bool { return resolve(name) != "" }
 	jiraCreds := set(jiraURLEnv) && set(jiraTokenEnv)
 	confluenceURL := set(confluenceURLEnv) || set(jiraURLEnv)
 	confluenceToken := set(confluenceTokenEnv) || set(jiraTokenEnv)
@@ -353,6 +351,7 @@ func configuredConnectors() map[string]bool {
 		"github":     set(githubTokenEnv),
 		"pagerduty":  set(pagerdutyTokenEnv),
 		"graph":      set(graphTokenEnv),
+		"teams":      set(teamsTenantEnv) && set(teamsClientIDEnv) && set(teamsRefreshEnv),
 		"jira":       jiraCreds,
 		"confluence": confluenceURL && confluenceToken,
 	}
@@ -374,7 +373,7 @@ whotoask from answering, so it works as a gate in a script.`,
 			facts := doctorFacts{
 				IndexPath:  opts.indexPath(),
 				Now:        opts.now(),
-				Configured: configuredConnectors(),
+				Configured: configuredConnectors(opts.secrets().Resolve),
 			}
 			if ix, err := opts.loadIndex(cmd); err != nil {
 				facts.IndexErr = err

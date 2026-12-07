@@ -132,6 +132,7 @@ copy-paste recipe in [docs/CONNECT.md](docs/CONNECT.md).
 | `git`          | Commit authors per changed path                | none                       |
 | `slack`        | Users, channels, and message history           | `WHOTOASK_SLACK_TOKEN`     |
 | `slack-export` | A Slack workspace export zip                   | none                       |
+| `teams`        | Microsoft Teams channels and message history   | a sign-in, `WHOTOASK_TEAMS_*` |
 | `github`       | Repos, contributors, PRs, issues, CODEOWNERS   | `WHOTOASK_GITHUB_TOKEN`    |
 | `jira`         | Issue assignees and reporters                  | `WHOTOASK_JIRA_*`          |
 | `confluence`   | Page creators and editors                      | `WHOTOASK_CONFLUENCE_*`    |

@@ -151,7 +151,9 @@ type RefreshResult struct {
 // Refresh replays every recorded scope of the named sources, all of them when
 // sources is nil, merging each into the index in source then scope order. Each
 // scope loads the index fresh and takes the index lock on its own, so one
-// failing scope leaves the others' results in place. A replay is never
+// failing scope leaves the others' results in place. A scope whose source has a
+// poll floor and whose last run succeeded less than the floor before now is held:
+// it is logged and adds no result and no try. A replay is never
 // recorded again: the record is what it replays, and only how each try went is
 // written back. now stamps each result and each try. Failing to write a try
 // warns and does not fail the refresh, since the index itself was saved. A
@@ -188,6 +190,11 @@ func (x *Indexer) Refresh(ctx context.Context, sources []string, now time.Time) 
 			if scope != "" {
 				what += " (" + scope + ")"
 			}
+			if spec, ok := SourceByName(src); ok && heldByFloor(spec, inv[src][scope], now) {
+				fmt.Fprintf(x.log(), "%s: read less than a day ago, not read again. "+
+					"Microsoft allows one check a day. Index reads it now.\n", src)
+				continue
+			}
 			fmt.Fprintf(x.log(), "refreshing %s...\n", what)
 			read, err := x.replay(ctx, src, inv[src][scope].Flags)
 			// A person stopping the run is not this scope failing, so its record stays as it was.
@@ -215,6 +222,16 @@ func (x *Indexer) Refresh(ctx context.Context, sources []string, now time.Time) 
 		return results, fmt.Errorf("refresh: %d of %d run(s) failed", failed, len(results))
 	}
 	return results, nil
+}
+
+// heldByFloor reports whether a refresh at now skips run because its source
+// has a poll floor and the run last succeeded less than the floor before now. A
+// run whose last try failed is never held, so a retry goes through.
+func heldByFloor(spec SourceSpec, run Run, now time.Time) bool {
+	if spec.PollFloor <= 0 || run.Error != "" || run.RanAt.IsZero() {
+		return false
+	}
+	return now.Before(run.RanAt.Add(spec.PollFloor))
 }
 
 // IndexRun is one index run parsed from a flag list, the form the refresh

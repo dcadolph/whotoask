@@ -12,19 +12,20 @@ import (
 type IndexArgs struct {
 	// File is the input path for a file source.
 	File string
-	// IncludePrivate requests private Slack channels.
+	// IncludePrivate requests private Slack channels, and private and shared
+	// Microsoft Teams channels.
 	IncludePrivate bool
 	// SlackJoin has the bot self-join public channels.
 	SlackJoin bool
-	// SinceDays is the Slack history window in days.
+	// SinceDays is the Slack and Microsoft Teams history window in days.
 	SinceDays int
-	// MaxMessages caps Slack messages per channel.
+	// MaxMessages caps Slack and Microsoft Teams messages per channel.
 	MaxMessages int
 	// Episodes records past conversations for recall.
 	Episodes bool
 	// MaxEpisodes caps episodes per channel.
 	MaxEpisodes int
-	// Archive keeps the words of each Slack conversation.
+	// Archive keeps the words of each Slack and Microsoft Teams conversation.
 	Archive bool
 	// MaxArchive caps retained messages per conversation.
 	MaxArchive int
@@ -92,16 +93,18 @@ func RegisterIndexFlags(fs *pflag.FlagSet, a *IndexArgs) {
 		"Path to the source file: the CSV for org-csv, the time-entry CSV for matters, "+
 			"the export zip or folder for slack-export, the CODEOWNERS file or repo root "+
 			"for codeowners, the JSON array for json (- for stdin).")
-	fs.BoolVar(&a.IncludePrivate, "include-private", false, "Ingest private Slack channels if policy allows.")
+	fs.BoolVar(&a.IncludePrivate, "include-private", false,
+		"Slack and Microsoft Teams: ingest private channels, and shared Teams channels, if policy allows.")
 	fs.BoolVar(&a.SlackJoin, "slack-join", false,
 		"Have the bot self-join public channels it is not in, so a workspace indexes without manual invites (needs channels:join; posts a join notice per channel).")
-	fs.IntVar(&a.SinceDays, "since-days", 180, "Slack history window in days.")
-	fs.IntVar(&a.MaxMessages, "max-messages", 5000, "Slack message cap per channel.")
+	fs.IntVar(&a.SinceDays, "since-days", 180, "Slack and Microsoft Teams history window in days.")
+	fs.IntVar(&a.MaxMessages, "max-messages", 5000, "Slack and Microsoft Teams message cap per channel.")
 	fs.BoolVar(&a.Episodes, "episodes", false,
 		"Record past conversations so whotoask recall can point back at them.")
 	fs.IntVar(&a.MaxEpisodes, "max-episodes-per-channel", 200, "Episode cap per channel.")
 	fs.BoolVar(&a.Archive, "archive", false,
-		"Slack only: keep the words of each conversation, not just a link. Needs an index key, implies --episodes.")
+		"Slack and Microsoft Teams: keep the words of each conversation, not just a link. "+
+			"Needs an index key, implies --episodes.")
 	fs.IntVar(&a.MaxArchive, "max-archive-messages", 50, "Retained message cap per conversation.")
 	fs.StringVar(&a.ChangesFile, "changes-file", "", "Write the index diff as JSON to this path.")
 	fs.BoolVar(&a.Merge, "merge", false, "Merge into the existing index instead of replacing it.")

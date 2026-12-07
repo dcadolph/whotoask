@@ -9,6 +9,7 @@ import (
 
 	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/episode"
+	"github.com/dcadolph/whotoask/internal/graph"
 	"github.com/dcadolph/whotoask/internal/httputil"
 	"github.com/dcadolph/whotoask/internal/slack"
 )
@@ -85,12 +86,38 @@ func explainSlackError(err error) error {
 	return err
 }
 
+// SignInCode returns what Microsoft said when it refused a sign-in: the OAuth
+// error and its AADSTS code, as the graph package keeps them. It returns
+// "no code" when err carries neither.
+func SignInCode(err error) string {
+	if err == nil || !errors.Is(err, graph.ErrSignIn) {
+		return "no code"
+	}
+	_, code, _ := strings.Cut(err.Error(), graph.ErrSignIn.Error()+": ")
+	if code = strings.TrimSpace(code); code == "" {
+		return "no code"
+	}
+	return code
+}
+
+// explainSignInError turns a refused Microsoft sign-in into the fix: sign in
+// again from the command line or the app.
+func explainSignInError(err error) error {
+	return fmt.Errorf(
+		"%w: Microsoft refused the Teams sign-in (%s). Sign in again with whotoask connect teams, "+
+			"or with Sign In on the Microsoft Teams card", ErrAuth, SignInCode(err))
+}
+
 // explainFetchError explains a fetch failure in the vocabulary of the source
-// that produced it: a Slack API code, or a rejected credential for a source
-// whose registry entry names one. Other errors pass through.
+// that produced it: a Slack API code, a refused Microsoft sign-in, or a
+// rejected credential for a source whose registry entry names one. Other
+// errors pass through.
 func explainFetchError(spec SourceSpec, err error) error {
 	if errors.Is(err, slack.ErrAPI) {
 		return explainSlackError(err)
+	}
+	if errors.Is(err, graph.ErrSignIn) {
+		return explainSignInError(err)
 	}
 	if spec.AuthEnv == "" {
 		return err

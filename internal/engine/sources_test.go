@@ -30,7 +30,7 @@ import (
 // error lists, so dropping or reordering an entry fails here.
 func TestSourceNames(t *testing.T) {
 	t.Parallel()
-	want := "org-csv, matters, slack, slack-export, codeowners, github, jira, confluence, " +
+	want := "org-csv, matters, slack, slack-export, teams, codeowners, github, jira, confluence, " +
 		"pagerduty, git, json, or graph"
 	if diff := cmp.Diff(want, SourceNames()); diff != "" {
 		t.Errorf("mismatch (-want +got):\n%s", diff)
@@ -62,16 +62,16 @@ func TestSourceAttributes(t *testing.T) {
 		WantResult []string
 	}{{ // Test 0: Incremental sources.
 		Name: "incremental", Got: incremental,
-		WantResult: []string{"slack", "github", "jira", "confluence", "git"},
+		WantResult: []string{"slack", "teams", "github", "jira", "confluence", "git"},
 	}, { // Test 1: File-keyed refresh scope.
 		Name: "file-keyed", Got: fileKeyed,
 		WantResult: []string{"org-csv", "matters", "slack-export", "codeowners", "json"},
 	}, { // Test 2: Stdin reader.
 		Name: "stdin", Got: stdin, WantResult: []string{"json"},
-	}, { // Test 3: Connect offers ten sources, not slack-export or json.
+	}, { // Test 3: Connect offers eleven sources, not slack-export or json.
 		Name: "connectable", Got: connectable,
 		WantResult: []string{
-			"org-csv", "matters", "slack", "codeowners", "github", "jira", "confluence",
+			"org-csv", "matters", "slack", "teams", "codeowners", "github", "jira", "confluence",
 			"pagerduty", "git", "graph",
 		},
 	}}
@@ -279,6 +279,8 @@ func TestNetworkSourcesRecordHosts(t *testing.T) {
 	tests := []struct {
 		Source string
 		Call   func(ctx context.Context, url string)
+		// WantRequests is how many requests the recorder must hear; zero means one.
+		WantRequests int
 	}{{ // Test 0: Slack.
 		Source: "slack",
 		Call: func(ctx context.Context, url string) {
@@ -307,13 +309,23 @@ func TestNetworkSourcesRecordHosts(t *testing.T) {
 		Call: func(ctx context.Context, url string) {
 			_ = graph.New("test", graph.WithBaseURL(url)).Ping(ctx)
 		},
+	}, { // Test 6: Microsoft Teams, through the sign-in host and then the Graph host.
+		Source: "teams", WantRequests: 2,
+		Call: func(ctx context.Context, url string) {
+			s, err := graph.NewSignIn("tenant-1", "client-1", graph.WithAuthority(url))
+			if err != nil {
+				return
+			}
+			tokens := graph.NewRefresher(s, "refresh-test", nil)
+			_, _ = graph.NewWithTokens(tokens, graph.WithBaseURL(url)).TenantID(ctx)
+		},
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d %s", testNum, test.Source), func(t *testing.T) {
 			t.Parallel()
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"ok":true}`))
+				_, _ = w.Write([]byte(`{"ok":true,"access_token":"test","expires_in":3600}`))
 			}))
 			t.Cleanup(srv.Close)
 			var (
@@ -330,6 +342,9 @@ func TestNetworkSourcesRecordHosts(t *testing.T) {
 			defer mu.Unlock()
 			if !slices.Contains(hosts, "127.0.0.1") {
 				t.Errorf("%s: recorder heard %v, want 127.0.0.1", test.Source, hosts)
+			}
+			if len(hosts) < max(1, test.WantRequests) {
+				t.Errorf("%s: recorder heard %d requests, want %d", test.Source, len(hosts), test.WantRequests)
 			}
 		})
 	}

@@ -11,7 +11,6 @@ import (
 	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/episode"
-	"github.com/dcadolph/whotoask/internal/secret"
 	"github.com/dcadolph/whotoask/internal/vault"
 )
 
@@ -28,6 +27,10 @@ const (
 	confluenceURLEnv   = engine.ConfluenceURLEnv
 	confluenceEmailEnv = engine.ConfluenceEmailEnv
 	confluenceTokenEnv = engine.ConfluenceTokenEnv
+	teamsTenantEnv     = engine.TeamsTenantEnv
+	teamsClientIDEnv   = engine.TeamsClientIDEnv
+	teamsRefreshEnv    = engine.TeamsRefreshTokenEnv
+	teamsAuthorityEnv  = engine.TeamsAuthorityEnv
 )
 
 // newIndexCmd builds the index command, which ingests a source into the index.
@@ -40,11 +43,12 @@ func newIndexCmd(opts *options) *cobra.Command {
 people join across sources by email, or by an alias file (--aliases) when a
 source only knows a handle. Dated activity decays per --half-life-days.
 
-Re-indexing Jira, Confluence, GitHub, or Slack with --merge is incremental: it
-fetches only what changed since the last run and folds it in, keeping everyone it
-did not re-read. GitHub skips its whole-repo contributor and CODEOWNERS snapshots
-on an incremental run, and Slack misses edits to messages older than the window,
-so pass --full periodically to re-read everything and recompact.
+Re-indexing Jira, Confluence, GitHub, Slack, or Microsoft Teams with --merge is
+incremental: it fetches only what changed since the last run and folds it in,
+keeping everyone it did not re-read. GitHub skips its whole-repo contributor and
+CODEOWNERS snapshots on an incremental run, and Slack misses edits to messages
+older than the window, so pass --full periodically to re-read everything and
+recompact.
 
 Sources and their credentials:
   org-csv     --file people.csv                          none
@@ -54,6 +58,9 @@ Sources and their credentials:
   json        --file FILE or - for stdin                 none
   slack       [--include-private] [--slack-join]         WHOTOASK_SLACK_TOKEN
   slack-export --file export.zip|DIR [--include-private]  none
+  teams       [--include-private]                        WHOTOASK_TEAMS_TENANT/CLIENT_ID
+              (sign in with whotoask connect teams)       WHOTOASK_TEAMS_REFRESH_TOKEN
+              (a refresh reads it at most once a day)
   github      --repo o/r | --github-org ORG              WHOTOASK_GITHUB_TOKEN
   jira        --jira-project KEY | --jira-jql JQL        WHOTOASK_JIRA_URL/EMAIL/TOKEN
               (--jira-server for self-hosted Server/DC)   WHOTOASK_JIRA_URL[/TOKEN]
@@ -105,14 +112,15 @@ func runIndex(cmd *cobra.Command, opts *options, req *engine.IndexRequest) error
 // environment's codec and credentials and to a terminal passphrase prompt.
 func (o *options) indexer(cmd *cobra.Command) *engine.Indexer {
 	return &engine.Indexer{
-		Dir:    o.dir(),
-		Codec:  o.codec,
-		Unlock: o.unlocker(cmd),
-		Policy: o.pol,
-		Creds:  secret.Resolve,
-		Log:    cmd.ErrOrStderr(),
-		Stdin:  cmd.InOrStdin(),
-		Now:    o.clock,
+		Dir:      o.dir(),
+		Codec:    o.codec,
+		Unlock:   o.unlocker(cmd),
+		Policy:   o.pol,
+		Creds:    o.secrets().Resolve,
+		SaveCred: o.saveCred,
+		Log:      cmd.ErrOrStderr(),
+		Stdin:    cmd.InOrStdin(),
+		Now:      o.clock,
 	}
 }
 
@@ -145,12 +153,22 @@ func (o *options) unlocker(cmd *cobra.Command) engine.UnlockFunc {
 	}
 }
 
+// saveCred stores a credential a source renewed during a run in the keychain.
+// A credential the environment supplies is never written back: it returns
+// ErrCredFromEnv, which the source logs.
+func (o *options) saveCred(name, value string) error {
+	if os.Getenv(name) != "" {
+		return engine.ErrCredFromEnv
+	}
+	return o.secrets().Save(name, value)
+}
+
 // resolveCreds reads the credentials the source names, and only those, so
 // indexing one source never touches another's keychain entry.
-func resolveCreds(spec engine.SourceSpec) map[string]string {
+func (o *options) resolveCreds(spec engine.SourceSpec) map[string]string {
 	creds := make(map[string]string, len(spec.Creds))
 	for _, env := range spec.Creds {
-		creds[env] = secret.Resolve(env)
+		creds[env] = o.secrets().Resolve(env)
 	}
 	return creds
 }

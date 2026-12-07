@@ -4,14 +4,14 @@ This guide takes you from nothing to a working setup: install the tool, index a
 source, and ask "who do I talk to about X" from the terminal or a browser.
 
 In a hurry to wire in one tool? [CONNECT.md](CONNECT.md) has a short copy-paste
-recipe for each source (Slack, GitHub, Jira, Confluence, PagerDuty, git), with
-the exact credential to create and how to verify it worked. This guide is the
+recipe for each source (Slack, Microsoft Teams, GitHub, Jira, Confluence,
+PagerDuty, git), with the exact credential to create and how to verify it worked. This guide is the
 fuller walkthrough with the concepts behind it.
 
 ## What WhoToAsk does
 
 You give WhoToAsk your work data (a git repository, an org chart, a Slack
-workspace) and it builds a local, searchable record of who has worked on what and
+workspace or Microsoft Teams) and it builds a local, searchable record of who has worked on what and
 which channel to ask in. You then ask a plain-language question and get the
 people and channels whose record matches, best match first, with the reasons it
 found. It works without any model. With a local model through Ollama, LLM mode
@@ -24,6 +24,8 @@ explicitly change the policy.
 
 - Go 1.26 or newer to build from source.
 - Optional: a Slack bot token if you want to index Slack.
+- Optional: an app registration in your Microsoft 365 organization if you want to
+  index Microsoft Teams. [CONNECT.md](CONNECT.md) has the steps.
 - Optional: Ollama if you want the LLM answer mode.
 
 ## Install
@@ -534,8 +536,8 @@ their own copy stays free to opt in.
 By default a new run replaces the index, so people who left the org or channels
 that went away drop out and new ones appear. To combine sources instead, add
 `--merge` and the run adds onto the existing index. People merge by email, so one
-human stays one entry across the org chart, Slack, GitHub, Jira, Confluence,
-PagerDuty, and code ownership.
+human stays one entry across the org chart, Slack, Microsoft Teams, GitHub, Jira,
+Confluence, PagerDuty, and code ownership.
 
 Start with the org chart, then merge every other source onto it:
 
@@ -551,12 +553,12 @@ Each run prints what joined and left since the last index, for example
 "+3 people, -1 people, +1 channels". Add `--changes-file changes.json` to write
 the full diff as JSON for a script or a report.
 
-Re-indexing Jira, Confluence, GitHub, or Slack with `--merge` is incremental: it
-fetches only what changed since the last run and folds it in, so a scheduled
-refresh stays fast on a large tracker or workspace. Where each read stopped is
-kept beside the index, for each Slack channel and each GitHub repository on its
-own, so one that could not be read is picked up where it stopped on the next
-run. Add `--full` to re-read everything and recompact, which also picks up the
+Re-indexing Jira, Confluence, GitHub, Slack, or Microsoft Teams with `--merge` is
+incremental: it fetches only what changed since the last run and folds it in, so
+a scheduled refresh stays fast on a large tracker or workspace. Where each read
+stopped is kept beside the index, for each Slack or Teams channel and each GitHub
+repository on its own, so one that could not be read is picked up where it
+stopped on the next run. Add `--full` to re-read everything and recompact, which also picks up the
 few things an incremental run skips, such as a Slack message edited after the
 window. A `--merge` run does this by itself once a week. Other sources always
 read in full.
@@ -601,8 +603,8 @@ person to ask today, so dated work decays: it loses half its weight per
 half-life, 180 days by default. Each subject is dated by the latest activity on
 that subject, so a fresh commit to one area does not freshen old work in
 another. An index built before 3.0.0 picks this up once each source is read
-again with `--full`. Slack messages, GitHub pull requests and issues, Jira
-issues, and Confluence pages all carry their activity date. The org chart,
+again with `--full`. Slack and Microsoft Teams messages, GitHub pull requests and
+issues, Jira issues, and Confluence pages all carry their activity date. The org chart,
 CODEOWNERS, and PagerDuty on-call describe the present and never decay.
 
 Tune it at index time:
@@ -647,6 +649,8 @@ non-zero. To prove the seal came from your install, publish the output of
 - `whotoask index --source org-csv --file FILE` builds the index from a CSV.
 - `whotoask index --source slack [--include-private] [--since-days N] [--max-messages N]`
   builds the index from Slack.
+- `whotoask index --source teams [--include-private] [--since-days N] [--max-messages N]`
+  builds the index from Microsoft Teams, after `whotoask connect teams` signs you in.
 - `whotoask index --source github (--repo owner/name | --github-org ORG)` indexes GitHub.
 - `whotoask index --source jira (--jira-project KEY | --jira-jql JQL)` indexes Jira.
 - `whotoask index --source confluence (--confluence-space KEY | --confluence-cql CQL)`

@@ -30,6 +30,9 @@ type credField struct {
 	secret bool
 	// hint is a short format reminder shown with the prompt, e.g. "starts with xoxb-".
 	hint string
+	// minted marks a value the source's sign-in mints rather than one the user
+	// types. It is never prompted for and never printed as an export line.
+	minted bool
 }
 
 // sourceSpec is the static description of one connectable source: what it gives,
@@ -48,6 +51,10 @@ type sourceSpec struct {
 	creds []credField
 	// authFix is the guidance shown when a credential is rejected.
 	authFix string
+	// signIn mints the values the typed ones lead to, such as a Microsoft sign-in,
+	// writing them into c. It runs after the typed fields and before validate,
+	// and is nil for a source whose credentials are all typed.
+	signIn func(ctx context.Context, c map[string]string, out io.Writer) error
 	// validate makes a cheap read-only auth check from collected creds; nil for
 	// sources that need no credentials.
 	validate func(ctx context.Context, c map[string]string) error
@@ -57,7 +64,7 @@ type sourceSpec struct {
 // sources first, then everything that needs a token, matching the cookbook.
 func connectSpecs() []sourceSpec {
 	return append(fileSourceSpecs(),
-		slackSpec(), githubSpec(), jiraSpec(), confluenceSpec(), pagerdutySpec(), graphSpec())
+		slackSpec(), teamsSpec(), githubSpec(), jiraSpec(), confluenceSpec(), pagerdutySpec(), graphSpec())
 }
 
 // fileSourceSpecs returns the sources read from local files and clones, which
@@ -117,6 +124,77 @@ func slackSpec() sourceSpec {
 			return connector.NewSlack(c[slackTokenEnv], connector.SlackOptions{}).Ping(ctx)
 		},
 	}
+}
+
+// teamsSpec describes the Microsoft Teams source with the system browser.
+func teamsSpec() sourceSpec { return teamsSpecWith(newTeamsLoopback()) }
+
+// teamsSpecWith describes the Microsoft Teams source: the app registration an
+// admin makes once, the two ids it gives, and the browser sign-in that mints
+// the refresh token through l.
+func teamsSpecWith(l *teamsLoopback) sourceSpec {
+	return sourceSpec{
+		id:    "teams",
+		title: "Microsoft Teams",
+		summary: "The channels of the teams you belong to, what they are about, and who is active on each " +
+			"topic. Chats are never read.",
+		steps: []string{
+			"An admin of your Microsoft 365 organization does steps 1 to 5 once.",
+			"1. In the Microsoft Entra admin center, open App registrations, then New registration.",
+			"   Name it WhoToAsk and choose Accounts in this organizational directory only.",
+			"2. Open Authentication, Add a platform, Mobile and desktop applications, and add",
+			"   http://localhost and msauth.com.dcadolph.whotoask://auth as redirect URIs.",
+			"3. Open API permissions, Add a permission, Microsoft Graph, Delegated permissions, and add:",
+			"     offline_access  User.Read  Team.ReadBasic.All  Channel.ReadBasic.All",
+			"     ChannelMessage.Read.All  User.ReadBasic.All",
+			"4. Select Grant admin consent for your organization.",
+			"5. Copy the Application (client) ID and the Directory (tenant) ID from Overview.",
+			"Then sign in here, on the machine that has your browser.",
+		},
+		creds: []credField{
+			{env: teamsTenantEnv, label: "Directory (tenant) ID", hint: "from the app's Overview"},
+			{env: teamsClientIDEnv, label: "Application (client) ID", hint: "from the app's Overview"},
+			{env: teamsRefreshEnv, label: "Microsoft Teams sign-in", secret: true, minted: true},
+		},
+		authFix: "Check the two ids, both redirect URIs of step 2, and that an admin granted consent " +
+			"in step 4, then sign in again.",
+		signIn: func(ctx context.Context, c map[string]string, out io.Writer) error {
+			s, err := teamsSignInFor(c)
+			if err != nil {
+				return err
+			}
+			tokens, err := l.signIn(ctx, s, out)
+			if err != nil {
+				return err
+			}
+			c[teamsRefreshEnv] = tokens.Refresh
+			return nil
+		},
+		validate: func(ctx context.Context, c map[string]string) error {
+			s, err := teamsSignInFor(c)
+			if err != nil {
+				return err
+			}
+			if c[teamsRefreshEnv] == "" {
+				return fmt.Errorf("%w: no sign-in", graph.ErrSignIn)
+			}
+			// Microsoft renews the refresh token on every use, so the check keeps the
+			// newest one for the save and the first index.
+			tokens := graph.NewRefresher(s, c[teamsRefreshEnv], func(renewed string) error {
+				c[teamsRefreshEnv] = renewed
+				return nil
+			})
+			client := graph.NewWithTokens(tokens, graph.WithBaseURL(secret.Resolve(graphURLEnv)))
+			return connector.NewTeams(client, connector.TeamsOptions{}).Ping(ctx)
+		},
+	}
+}
+
+// teamsSignInFor returns the sign-in for the tenant and client id in c, at the
+// authority WHOTOASK_TEAMS_AUTHORITY names when it is set.
+func teamsSignInFor(c map[string]string) (*graph.SignIn, error) {
+	return graph.NewSignIn(c[teamsTenantEnv], c[teamsClientIDEnv],
+		graph.WithAuthority(secret.Resolve(teamsAuthorityEnv)))
 }
 
 // githubSpec describes the GitHub source and its token.
@@ -248,7 +326,11 @@ whotoask file. Connect then offers to save them to your OS keychain so future
 runs stay connected; decline and it prints export lines to save yourself.
 --forget removes a source's saved credentials from the keychain again.
 
-Sources: org-csv, matters, codeowners, git, slack, github, jira, confluence, pagerduty, graph.`,
+Microsoft Teams is a sign-in, not a typed token: connect asks for the tenant
+and client ids of your organization's app registration, opens your browser to
+sign in, and keeps the sign-in in the keychain only. It never prints it.
+
+Sources: org-csv, matters, codeowners, git, slack, teams, github, jira, confluence, pagerduty, graph.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if status {
@@ -329,6 +411,7 @@ func runConnect(cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpe
 	}
 
 	creds := map[string]string{}
+	saved := false
 	if len(spec.creds) > 0 {
 		ui.Blank()
 		ui.Step("Enter your credentials")
@@ -336,7 +419,7 @@ func runConnect(cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpe
 		if creds, err = collectAndValidate(cmd, opts, ui, spec); err != nil {
 			return err
 		}
-		if err := persistCreds(ui, spec, creds); err != nil {
+		if saved, err = persistCreds(ui, opts.secrets(), spec, creds); err != nil {
 			return err
 		}
 	}
@@ -351,7 +434,7 @@ func runConnect(cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpe
 	} else {
 		ui.Blank()
 		ui.Step("Indexing %s", spec.title)
-		if ierr := runFirstIndex(cmd, opts, ui, spec, creds); ierr != nil {
+		if ierr := runFirstIndex(cmd, opts, ui, spec, creds, saved); ierr != nil {
 			ui.Blank()
 			ui.Fail("Indexing failed: %v", ierr)
 			return ierr
@@ -373,12 +456,16 @@ func runConnect(cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpe
 // source, re-prompting until it is accepted or the user backs out.
 func collectAndValidate(cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpec) (map[string]string, error) {
 	for {
-		creds, err := collect(ui, spec)
+		creds, err := collect(ui, opts.secrets(), spec)
 		if err != nil {
 			return nil, err
 		}
 		ui.Blank()
-		ui.Step("Validating")
+		if spec.signIn != nil {
+			ui.Step("Signing in to %s", spec.title)
+		} else {
+			ui.Step("Validating")
+		}
 		verr := checkCreds(cmd, opts, spec, creds)
 		if verr == nil {
 			ui.Success("Credentials accepted.")
@@ -396,21 +483,30 @@ func collectAndValidate(cmd *cobra.Command, opts *options, ui *prompt.IO, spec s
 	}
 }
 
-// checkCreds runs the source's credential check and saves the hosts it contacted to
-// the host log right after, whether the check passed or not.
+// checkCreds runs the source's sign-in, when it has one, and its credential
+// check, and saves the hosts both contacted to the host log right after as one
+// run, whether they passed or not.
 func checkCreds(cmd *cobra.Command, opts *options, spec sourceSpec, creds map[string]string) error {
 	ctx, saveHosts := opts.indexer(cmd).TrackHosts(cmd.Context(), spec.id)
-	err := spec.validate(ctx, creds)
-	saveHosts()
-	return err
+	defer saveHosts()
+	if spec.signIn != nil {
+		if err := spec.signIn(ctx, creds, cmd.ErrOrStderr()); err != nil {
+			return err
+		}
+	}
+	return spec.validate(ctx, creds)
 }
 
-// collect prompts for each credential, reusing a value already in the
-// environment when the user allows it, and reading secrets without echo.
-func collect(ui *prompt.IO, spec sourceSpec) (map[string]string, error) {
+// collect prompts for each typed credential, reusing a value store already
+// resolves when the user allows it, and reading secrets without echo. A minted
+// value is left to the source's sign-in.
+func collect(ui *prompt.IO, store *secret.Store, spec sourceSpec) (map[string]string, error) {
 	creds := make(map[string]string, len(spec.creds))
 	for _, cf := range spec.creds {
-		if existing := secret.Resolve(cf.env); existing != "" {
+		if cf.minted {
+			continue
+		}
+		if existing := store.Resolve(cf.env); existing != "" {
 			use, err := ui.Confirm(fmt.Sprintf("%s is already set. Use it?", cf.env), true)
 			if err != nil {
 				return nil, err
@@ -444,20 +540,21 @@ func collect(ui *prompt.IO, spec sourceSpec) (map[string]string, error) {
 	return creds, nil
 }
 
-// persistCreds offers to store the collected credentials in the OS keychain so
+// persistCreds offers to store the collected credentials in the keychain so
 // future runs read them without environment variables, falling back to printing
-// export lines when the keychain is declined or unavailable. connect never edits
-// dotfiles.
-func persistCreds(ui *prompt.IO, spec sourceSpec, creds map[string]string) error {
+// export lines when the keychain is declined or unavailable. A minted value gets
+// no export line, so a sign-in declined for the keychain lasts this run only. It
+// reports whether the keychain took them. connect never edits dotfiles.
+func persistCreds(ui *prompt.IO, store *secret.Store, spec sourceSpec, creds map[string]string) (bool, error) {
 	ui.Blank()
 	ui.Step("Make it permanent")
 	save, err := ui.Confirm("Save these to your OS keychain?", true)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if save {
-		if kerr := saveToKeychain(ui, spec, creds); kerr == nil {
-			return nil
+		if kerr := saveToKeychain(ui, store, spec, creds); kerr == nil {
+			return true, nil
 		}
 		// A headless or locked keychain must never leave the user stuck, so fall
 		// through to export lines they can persist by hand.
@@ -468,18 +565,18 @@ func persistCreds(ui *prompt.IO, spec sourceSpec, creds map[string]string) error
 	ui.Detail("They hold your credentials, so treat that file as a secret.")
 	ui.Blank()
 	printExports(ui, spec, creds)
-	return nil
+	return false, nil
 }
 
-// saveToKeychain writes each collected credential to the OS keychain. An error
+// saveToKeychain writes each collected credential to the keychain. An error
 // from the store aborts so the caller can fall back to export lines.
-func saveToKeychain(ui *prompt.IO, spec sourceSpec, creds map[string]string) error {
+func saveToKeychain(ui *prompt.IO, store *secret.Store, spec sourceSpec, creds map[string]string) error {
 	for _, cf := range spec.creds {
 		v := creds[cf.env]
 		if v == "" {
 			continue
 		}
-		if err := secret.Save(cf.env, v); err != nil {
+		if err := store.Save(cf.env, v); err != nil {
 			return err
 		}
 	}
@@ -488,11 +585,17 @@ func saveToKeychain(ui *prompt.IO, spec sourceSpec, creds map[string]string) err
 }
 
 // printExports prints the export lines the user adds to their shell profile,
-// naming a secret variable without echoing its value.
+// naming a secret variable without echoing its value. A minted value gets no
+// line: it was never typed, and a pasted copy would go stale as it renews.
 func printExports(ui *prompt.IO, spec sourceSpec, creds map[string]string) {
 	for _, cf := range spec.creds {
 		v := creds[cf.env]
 		if v == "" {
+			continue
+		}
+		if cf.minted {
+			ui.Detail("The %s is kept for this run only. Run whotoask connect %s again to keep it.",
+				cf.label, spec.id)
 			continue
 		}
 		if cf.secret {
@@ -506,14 +609,23 @@ func printExports(ui *prompt.IO, spec sourceSpec, creds map[string]string) {
 	}
 }
 
-// runFirstIndex loads the freshly collected credentials into the environment for
-// this run, prompts for any source-specific scope, then reuses the same fetch and
-// index path as the index command. Credentials stay in memory; nothing is written
-// to disk beyond the local index the index command already writes and the hosts
-// the fetch contacted.
-func runFirstIndex(cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpec, creds map[string]string) error {
+// runFirstIndex loads the freshly collected typed credentials into the
+// environment for this run, prompts for any source-specific scope, then reuses
+// the same fetch and index path as the index command. A minted value stays out
+// of the environment, so a renewal can be saved: to the keychain when saved
+// reports the user kept the credentials there, and nowhere otherwise.
+// Credentials stay in memory; nothing is written to disk beyond the local index
+// the index command already writes, the hosts the fetch contacted, and a
+// renewed sign-in the user chose to keep.
+func runFirstIndex(
+	cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpec, creds map[string]string, saved bool,
+) error {
+	minted := map[string]bool{}
+	for _, cf := range spec.creds {
+		minted[cf.env] = cf.minted
+	}
 	for k, v := range creds {
-		if v == "" {
+		if v == "" || minted[k] {
 			continue
 		}
 		if err := os.Setenv(k, v); err != nil {
@@ -532,7 +644,15 @@ func runFirstIndex(cmd *cobra.Command, opts *options, ui *prompt.IO, spec source
 	}
 	o.Log = cmd.ErrOrStderr()
 	o.AllowPrivateChannels = opts.pol.AllowPrivateChannels()
-	o.Creds = resolveCreds(src)
+	o.Creds = opts.resolveCreds(src)
+	for k, v := range creds {
+		if v != "" {
+			o.Creds[k] = v
+		}
+	}
+	if saved {
+		o.SaveCred = opts.saveCred
+	}
 	ctx, saveHosts := opts.indexer(cmd).TrackHosts(cmd.Context(), spec.id)
 	defer saveHosts()
 	recs, eps, _, err := fetchSource(ctx, src, o)
@@ -567,6 +687,16 @@ func firstIndexOptions(opts *options, ui *prompt.IO, id string) (engine.SourceOp
 			IncludePrivate: includePrivate, SinceDays: 180, MaxMessages: 5000,
 			Episodes: remember, MaxEpisodesPerChannel: 200,
 		}
+	case "teams":
+		includePrivate := false
+		if opts.pol.AllowPrivateChannels() {
+			var err error
+			if includePrivate, err = ui.Confirm(
+				"Include private and shared channels you belong to?", false); err != nil {
+				return o, err
+			}
+		}
+		o.Teams = connector.TeamsOptions{IncludePrivate: includePrivate, SinceDays: 180, MaxMessages: 5000}
 	case "github":
 		gho, err := promptGitHubScope(ui)
 		if err != nil {
@@ -780,10 +910,18 @@ func allCredsSet(fields []credField) bool {
 	return len(fields) > 0
 }
 
-// explainAuthError turns a validation error into a specific fix. A 401 or 403,
-// or Slack's logical auth error, points at the source's credential guidance; a
-// transport error points at the URL and network.
+// explainAuthError turns a validation error into a specific fix. A refused
+// Microsoft sign-in names Microsoft's code. A 401 or 403, or Slack's logical
+// auth error, points at the source's credential guidance; a transport error
+// points at the URL and network.
 func explainAuthError(spec sourceSpec, err error) string {
+	if errors.Is(err, graph.ErrSignIn) {
+		return fmt.Sprintf("Microsoft refused the sign-in (%s). %s", engine.SignInCode(err), spec.authFix)
+	}
+	if errors.Is(err, ErrSignInTimeout) {
+		return "No answer came back from the browser within five minutes. Run connect on the machine " +
+			"that has your browser, then try again."
+	}
 	var se *httputil.StatusError
 	if errors.As(err, &se) {
 		switch se.Code {

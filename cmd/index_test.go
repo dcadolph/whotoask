@@ -14,6 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/dcadolph/whotoask/internal/engine"
+	"github.com/dcadolph/whotoask/internal/secret"
 )
 
 // TestIndexSlackExportHonorsPrivatePolicy verifies the private-channel policy
@@ -103,5 +104,33 @@ func TestIndexSourceHelpListsEverySource(t *testing.T) {
 		if !listed[spec.Name] {
 			t.Errorf("--source help does not list %s: %q", spec.Name, usage)
 		}
+	}
+}
+
+// TestSaveCredKeepsEnvironmentSignIn verifies a renewed credential is saved to
+// the keychain only when the environment does not supply it.
+func TestSaveCredKeepsEnvironmentSignIn(t *testing.T) {
+	const name = "WHOTOASK_TEST_SAVE_CRED"
+	tests := []struct {
+		Env        string
+		WantStored map[string]string
+		Want       error
+	}{{ // Test 0: A credential from the environment is never written back.
+		Env: "from-env", WantStored: map[string]string{}, Want: engine.ErrCredFromEnv,
+	}, { // Test 1: A credential from the keychain is saved over the old one.
+		Env: "", WantStored: map[string]string{name: "renewed"}, Want: nil,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Setenv(name, test.Env)
+			kc := &testKeychain{data: map[string]string{}}
+			opts := &options{keychain: secret.NewWith(kc)}
+			if err := opts.saveCred(name, "renewed"); !errors.Is(err, test.Want) {
+				t.Fatalf("saveCred error = %v, want %v", err, test.Want)
+			}
+			if diff := cmp.Diff(test.WantStored, kc.data, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("keychain mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
