@@ -18,9 +18,13 @@ import (
 	"github.com/dcadolph/whotoask/internal/model"
 )
 
-// teamsMaxConsecFailed stops a run only when many channels in a row could not
-// be read, which means the tenant is throttling or out of reach, not one channel.
-const teamsMaxConsecFailed = 5
+const (
+	// SourceTeams is the source name on every record the Teams connector writes.
+	SourceTeams = "teams"
+	// teamsMaxConsecFailed stops a run only when many channels in a row could not
+	// be read, which means the tenant is throttling or out of reach, not one channel.
+	teamsMaxConsecFailed = 5
+)
 
 // TeamsOptions configures the Microsoft Teams connector.
 type TeamsOptions struct {
@@ -425,7 +429,7 @@ func teamsChannelRecord(ch teamsChannel, posts []teamsPost) (Record, map[string]
 	}
 	rec := Record{
 		Kind:    KindChannel,
-		Source:  "teams",
+		Source:  SourceTeams,
 		Weight:  1,
 		Name:    ch.name,
 		Link:    ch.channel.WebURL,
@@ -447,7 +451,7 @@ func teamsAuthorRecords(authorText map[string]string, authorLatest map[string]ti
 	out := make([]Record, 0, len(ids))
 	for _, id := range ids {
 		out = append(out, Record{
-			Kind: KindPerson, Source: "teams", Weight: 1, PersonID: id,
+			Kind: KindPerson, Source: SourceTeams, Weight: 1, PersonID: id,
 			Text: authorText[id], Time: authorLatest[id],
 		})
 	}
@@ -466,7 +470,7 @@ func (t *Teams) people(ctx context.Context, tenant string, authors map[string]st
 	out := make([]Record, 0, len(ids))
 	failed := 0
 	for _, id := range ids {
-		rec := Record{Kind: KindPerson, Source: "teams", Weight: 1, PersonID: id, Name: authors[id]}
+		rec := Record{Kind: KindPerson, Source: SourceTeams, Weight: 1, PersonID: id, Name: authors[id]}
 		p, err := t.client.Person(ctx, id)
 		switch {
 		case errors.Is(err, graph.ErrNotFound):

@@ -140,7 +140,7 @@ func RenderAsk(w io.Writer, query string, view resolve.JSONAnswer, s Style) {
 	if len(view.Channels) > 0 {
 		section("CHANNELS")
 		for _, ch := range view.Channels {
-			fmt.Fprintf(w, "  %s\n", s.Bold("#"+EscapeControls(ch.Name)))
+			fmt.Fprintf(w, "  %s\n", s.Bold(channelLabel(EscapeControls(ch.Name))))
 			askReasons(w, ch.Reasons, s)
 			if ch.URL != "" {
 				fmt.Fprintf(w, "    %s %s\n", s.Accent("\u2192"), s.Dim(EscapeControls(ch.URL)))
@@ -349,7 +349,7 @@ func RenderRecall(w io.Writer, ans recall.Answer, s Style) {
 		fmt.Fprintf(w, "  %s   %s\n", s.Color256(code, "● "+strings.ToUpper(label)), s.Dim(date))
 		place := EscapeControls(ep.Place)
 		if place != "" && (ep.Kind == "thread" || ep.Kind == "window") {
-			place = "#" + place
+			place = channelLabel(place)
 		}
 		if place != "" {
 			fmt.Fprintf(w, "  %s\n", s.Bold(place))
@@ -486,7 +486,7 @@ func RenderDirectory(w io.Writer, dir resolve.Directory, section string, s Style
 			if ch.Topic != "" {
 				meta = EscapeControls(ch.Topic) + " · " + meta
 			}
-			fmt.Fprintf(w, "  %s  %s\n", s.Bold("#"+EscapeControls(ch.Name)), s.Dim(meta))
+			fmt.Fprintf(w, "  %s  %s\n", s.Bold(channelLabel(EscapeControls(ch.Name))), s.Dim(meta))
 		}
 	}
 	if show("teams") && len(dir.Teams) > 0 {
@@ -563,7 +563,7 @@ func RenderFeedback(w io.Writer, entries []feedback.Entry, s Style) {
 		}
 		target := EscapeControls(e.Person)
 		if e.Channel != "" {
-			target = "#" + EscapeControls(e.Channel)
+			target = channelLabel(EscapeControls(e.Channel))
 		}
 		fmt.Fprintf(w, "  %s  %s  %s\n", mark, s.Bold(target), s.Dim("on "+strconv.Quote(e.Query)))
 		if e.Comment != "" {
@@ -641,7 +641,7 @@ func RenderSearch(w io.Writer, query string, results []resolve.SearchResult, s S
 		name := EscapeControls(r.Name)
 		raw, label := name, s.Bold(name)
 		if r.Kind == "channel" {
-			raw = "#" + name
+			raw = channelLabel(name)
 			label = s.Color256(197, raw)
 		}
 		fmt.Fprintf(w, "  %s  %s", pad(label, raw, width), s.Dim(EscapeControls(searchContext(r))))
@@ -1216,4 +1216,14 @@ func evalSample(areas []string) string {
 		return strings.Join(areas, ", ")
 	}
 	return fmt.Sprintf("%s and %d more", strings.Join(areas[:show], ", "), len(areas)-show)
+}
+
+// channelLabel returns how a channel name is shown: a Slack channel, whose name
+// holds no space, gets a leading #, and a Teams channel, named "Team / Channel",
+// is shown as it is.
+func channelLabel(name string) string {
+	if name == "" || strings.Contains(name, " ") {
+		return name
+	}
+	return "#" + name
 }

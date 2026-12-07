@@ -59,12 +59,26 @@ func (ix *Index) SetFeedback(entries []feedback.Entry) {
 		if e.Person != "" {
 			r.id = ix.identityResolver().Canonical(model.ID(strings.ToLower(e.Person)))
 		} else {
-			r.id = model.ID(slug(e.Channel))
+			r.id = ix.votedChannel(e.Channel)
 			r.channel = true
 		}
 		rules = append(rules, r)
 	}
 	ix.fbRules.Store(&rules)
+}
+
+// votedChannel returns the id of the channel a vote names. A vote carries the
+// channel's name, so a name whose slug files no channel is tried as a Teams
+// channel before it is kept as the bare slug.
+func (ix *Index) votedChannel(name string) model.ID {
+	id := model.ID(slug(name))
+	if ix.Graph == nil || id == "" || ix.Graph.Channels[id] != nil {
+		return id
+	}
+	if teams := teamsChannelPrefix + id; ix.Graph.Channels[teams] != nil {
+		return teams
+	}
+	return id
 }
 
 // feedbackNets sums the votes that apply to the current query, per entity,

@@ -307,7 +307,7 @@ func foldKey(rec connector.Record) string {
 func identityFoldKey(rec connector.Record) string {
 	switch rec.Kind {
 	case connector.KindChannel:
-		return "c\x00" + slug(rec.Name)
+		return "c\x00" + string(channelID(rec))
 	case connector.KindTopic:
 		// A subject is keyed as a subject. Folded as a person it would key on
 		// the same name slug people do, so a subject called billing and a
@@ -608,10 +608,27 @@ func addLinks(p *model.Person, links ...string) {
 	slices.Sort(p.Links)
 }
 
+// teamsChannelPrefix starts the id of every Teams channel.
+const teamsChannelPrefix = "teams:"
+
+// channelID returns the id a channel record is filed under: the slug of its
+// name, with a teams: prefix for a Teams channel, so a Teams channel never
+// merges with a Slack channel whose name slugs the same.
+func channelID(rec connector.Record) model.ID {
+	s := slug(rec.Name)
+	if s == "" {
+		return ""
+	}
+	if rec.Source == connector.SourceTeams {
+		return model.ID(teamsChannelPrefix + s)
+	}
+	return model.ID(s)
+}
+
 // buildChannel merges one channel record into the graph and channel postings.
 func (ix *Index) buildChannel(rec connector.Record) {
 	g, postings, texts, r := ix.Graph, ix.channelPostings, ix.channelTexts, ix.identityResolver()
-	cid := model.ID(slug(rec.Name))
+	cid := channelID(rec)
 	if cid == "" {
 		return
 	}
