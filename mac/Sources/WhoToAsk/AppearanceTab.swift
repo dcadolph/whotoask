@@ -228,7 +228,7 @@ struct AppearanceTab: View {
         guard let text = pasteboard.string(forType: .string) else {
             return "The pasteboard holds no text to read as a theme."
         }
-        return importing(Data(text.utf8), into: store)
+        return importing(Data(text.utf8), into: store, pasted: true)
     }
 
     // importFile imports the theme file at url and returns the outcome line. It reads one byte past
@@ -243,12 +243,14 @@ struct AppearanceTab: View {
         }
     }
 
-    // importing hands data to the store and returns the import line, or the reason it was refused.
-    // A refused theme changes nothing.
-    static func importing(_ data: Data, into store: ThemeStore) -> String {
+    // importing hands data to the store and returns the import line, or the reason it was refused,
+    // in the words for pasted text when pasted is true. A refused theme changes nothing.
+    static func importing(_ data: Data, into store: ThemeStore, pasted: Bool = false) -> String {
         do {
             let (theme, ignored) = try store.importFile(data)
             return ThemeFile.importLine(name: theme.name, ignored: ignored)
+        } catch ThemeStore.Refusal.file(let refusal) {
+            return pasted ? refusal.pastedMessage : refusal.message
         } catch let refusal as ThemeStore.Refusal {
             return refusal.message
         } catch {

@@ -53,10 +53,12 @@ near the top of each page, with a link to Sources and data, and the Sources and 
 sidebar carries the same symbol until the source works again. A read that fails shows why with
 Retry.
 
-The window's colors are WhoToAsk's warm browns and oranges, in light and dark and with Increase
-Contrast. They are code in the kit's `Palette`, held to their values and contrast floors by a
-test. The accent is the one color the system reads itself, so it also ships as the `AccentColor`
-set in `mac/Assets.xcassets`, which `make -C mac app` compiles with `actool`.
+The window's colors come from the theme in use, Socrates unless a person picks another on the
+Appearance tab in Settings, as Themes below describes. Socrates is WhoToAsk's warm browns and
+oranges, in light and dark and with Increase Contrast. It is built from the kit's `Palette`, held
+to its values and contrast floors by a test. The accent is the one color the system reads itself,
+so it also ships as the `AccentColor` set in `mac/Assets.xcassets`, which `make -C mac app`
+compiles with `actool`.
 
 Clicking the owl opens its panel, 400 points wide: a brown band holding the color owl, rendered
 from `site/logo.svg` when the app is built, and the question, then the answer on the page color,
@@ -227,6 +229,114 @@ The index lives in
 `~/Library/Containers/com.dcadolph.whotoask/Data/Library/Application Support/whotoask`, sealed
 with a key the app makes on first launch and keeps in its Keychain. It is the app's own
 index, and the sandbox keeps it from reading the command line's `~/.whotoask`.
+
+Reset WhoToAsk on the Privacy tab deletes the index, every token and site address, every picked
+folder and file, and the app's settings, custom themes and the theme in use among them. It asks
+first, and when custom themes exist its dialog says how many go with it, such as "Your 2 custom
+themes are deleted too." Clear Index keeps themes.
+
+### Themes
+
+A theme sets 21 colors, each with a light and a dark value: the page, the list pane, the backdrop
+behind the glass sidebar, fields, buttons, the muted row, text, second text, the row rule, the
+control edge, the link, the selection and the text on it, the main button and the text on it,
+failure, the owl band with its text and its prompt, and the Set up and Needs marks in Settings. A
+color may also carry an Increase Contrast value for each appearance, which is used in place of
+the plain one when Increase Contrast is on. A theme also says whose accent it uses: the system's,
+or its own selection color. Theming covers the main window, the owl panel, and the marks and
+picked row in Settings. The menu bar owl, the glass sidebar and toolbar, the
+Settings window's ground, cards, and labels, field prompts, focus rings, and the windows AppKit
+draws, such as dialogs and the open panel, keep the system's look.
+
+Five themes ship with the app. Socrates, the default, is the browns and oranges above and follows
+the system accent. Moss is green, Tide is teal, Dusk is blue, and Heather is plum, and each of the
+four uses its own selection color as its accent. Every built-in holds the same red for failure and
+the same green and orange for the marks, so a failed source and a set-up source read the same in
+every theme.
+
+The Appearance tab, second after General, lists the themes down the left, the built-ins first and
+then My Themes, in a box drawn like the source list. Picking a row, or moving through the list with
+Up and Down, puts that theme in use in the whole app at once. Beside the list a preview draws one of
+everything a theme colors, in light and in dark side by side, and under it are the theme's colors,
+light then dark. A built-in is read-only and offers Duplicate to Edit. Under the list, Add holds
+Duplicate, Import…, and Paste JSON, and Delete removes a custom theme after asking, which puts
+Socrates back in use. A line under the list says how the last action went.
+
+A custom theme's rows are its editor: a name field that renames on Return or when it is left, a
+Follow the system accent switch, Reset Colors, which puts every color and the accent back to the
+built-in the theme came from, and for each color a well and a hex field for light and for dark. The
+well opens the system color panel with opacity off, and a picked color is stored as sRGB with 8 bits
+a channel. A hex field takes `#RRGGBB` or `RRGGBB` in either case, stores a color as soon as it is
+typed in full, and shows a short hint for anything else, which stores nothing. Changing a color's
+light or dark value drops its Increase Contrast values, so the change shows with Increase Contrast
+on too. Changes save and apply as they are made, with no Save button. A name is 1 to 40 characters
+and no two themes share one, case ignored. WhoToAsk holds at most 50 custom themes.
+
+Every theme passes a contrast check in light and in dark, with Increase Contrast wherever it sets a
+value: text on its grounds at 4.5 to 1, marks and large shapes at 3 to 1, and 7 to 1 for the
+system's own labels on every ground they are drawn on, black in light and white in dark. The owl
+band draws its words in the dark appearance, so they are also checked on the band's light value. A
+theme with its own accent has its selection color checked on the Settings card too. A change that
+fails is not saved. The preview and the rows show it while the app keeps drawing the last version
+that passed, and the line under the list names each pair that fails with its ratio, such as "Link
+on Page in light: 4.49 to 1, needs 4.5.", beside Revert. A ratio is never rounded up to its limit.
+Picking another theme drops the change.
+
+Copy as JSON, on every theme, puts the theme on the pasteboard as a theme file. Paste JSON reads
+one back, and Import… reads one from a `.json` file picked in the open panel, read once with no
+bookmark kept. No document type is registered, so a theme file never opens the app on its own and
+nothing imports unless a person picks Import… or Paste JSON. An imported theme is put in use, and a
+name already taken gets the lowest free number, so a copy of Moss is Moss 2 and a copy of Moss 2 is
+Moss 3. A file that is refused changes nothing, and the line says why, naming failing pairs the way
+the editor does, up to five and then a count. There is no export to a file, which keeps the
+sandbox's access to picked files read-only.
+
+A theme file is one JSON object in UTF-8 of at most 65,536 bytes. It is data only: no value is a
+URL, a path, or code, and import makes no network call. `format` is `whotoask-theme`, `version` is
+1, and a later version is refused with "This theme needs a newer WhoToAsk." `name` follows the name
+rule, and `accent` is `system` or `theme`. `base`, which may be left out, names the built-in that
+Reset Colors returns to, and an absent or unknown base means Socrates. `colors` holds all 21 colors
+by key, each with `light` and `dark` as `#` and six hex digits, and optionally `lightHigh` and
+`darkHigh`, the Increase Contrast values. An unknown key is ignored and named in the line, a wrong
+type is refused by name, and nothing is coerced. Copy as JSON writes the keys in this order, the
+colors in the order below, and hex in capitals. Socrates as a theme file:
+
+```json
+{
+  "format": "whotoask-theme",
+  "version": 1,
+  "name": "Socrates",
+  "accent": "system",
+  "colors": {
+    "page":         { "light": "#FFFDF9", "dark": "#17100B", "lightHigh": "#FFFFFF", "darkHigh": "#120C08" },
+    "pane":         { "light": "#F6ECDC", "dark": "#2A1D14", "lightHigh": "#F6ECDC", "darkHigh": "#2A1D14" },
+    "backdrop":     { "light": "#EBDDC8", "dark": "#3A2A1D", "lightHigh": "#EBDDC8", "darkHigh": "#3A2A1D" },
+    "field":        { "light": "#FFFFFF", "dark": "#120C08", "lightHigh": "#FFFFFF", "darkHigh": "#120C08" },
+    "button":       { "light": "#FFFFFF", "dark": "#2E1C12", "lightHigh": "#FFFFFF", "darkHigh": "#2E1C12" },
+    "muted":        { "light": "#D9C3A8", "dark": "#5C4330", "lightHigh": "#D9C3A8", "darkHigh": "#5C4330" },
+    "text":         { "light": "#2B1A10", "dark": "#F3E9DC", "lightHigh": "#1A0F08", "darkHigh": "#FFFFFF" },
+    "secondText":   { "light": "#574333", "dark": "#C2B09C", "lightHigh": "#3A2316", "darkHigh": "#EBDDC8" },
+    "rule":         { "light": "#D9C3A8", "dark": "#5C4330", "lightHigh": "#8F745A", "darkHigh": "#8A7662" },
+    "edge":         { "light": "#8F745A", "dark": "#8A7662", "lightHigh": "#574333", "darkHigh": "#C2B09C" },
+    "link":         { "light": "#B04E18", "dark": "#F08A3C", "lightHigh": "#7A3F1D", "darkHigh": "#FFD2A6" },
+    "selection":    { "light": "#B04E18", "dark": "#B04E18", "lightHigh": "#7A3F1D", "darkHigh": "#7A3F1D" },
+    "onSelection":  { "light": "#FFFDF9", "dark": "#FFFDF9", "lightHigh": "#FFFFFF", "darkHigh": "#FFFFFF" },
+    "main":         { "light": "#E8742A", "dark": "#E8742A", "lightHigh": "#F08A3C", "darkHigh": "#F08A3C" },
+    "onMain":       { "light": "#24150C", "dark": "#24150C", "lightHigh": "#120C08", "darkHigh": "#120C08" },
+    "failure":      { "light": "#9C1027", "dark": "#FF8E8E", "lightHigh": "#7A0A1C", "darkHigh": "#FFB3B3" },
+    "band":         { "light": "#3A2316", "dark": "#2E1C12", "lightHigh": "#24150C", "darkHigh": "#120C08" },
+    "bandText":     { "light": "#F6ECDC", "dark": "#F6ECDC", "lightHigh": "#FFFFFF", "darkHigh": "#FFFFFF" },
+    "bandPrompt":   { "light": "#D9C3A8", "dark": "#D9C3A8", "lightHigh": "#EBDDC8", "darkHigh": "#EBDDC8" },
+    "setUp":        { "light": "#248A3D", "dark": "#30D158" },
+    "needs":        { "light": "#C25A00", "dark": "#FF9230" }
+  }
+}
+```
+
+The custom themes and the id of the theme in use live in the app's preferences under
+`WhoToAskCustomThemes` and `WhoToAskTheme`. Every stored theme passes the same checks as an
+imported file each time the app reads it, a theme that fails is skipped, and an unknown id means
+Socrates.
 
 ## Release the app
 

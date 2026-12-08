@@ -48,7 +48,7 @@ public final class ThemeStore: ObservableObject {
             case .nameTaken(let name): "Another theme is already named \(name)."
             case .file(let refusal): refusal.message
             case .failing(let results):
-                (["Not saved."] + ThemeFile.sentences(results)).joined(separator: " ")
+                (["Not saved."] + ThemeGuard.advice(results)).joined(separator: " ")
             }
         }
     }

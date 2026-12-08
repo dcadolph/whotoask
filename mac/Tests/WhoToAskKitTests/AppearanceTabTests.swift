@@ -391,8 +391,9 @@ extension ViewTests {
             #expect(store.custom.count == 1)
         }
 
-        // Test 13: A refused file, a refused paste, and an empty pasteboard leave the list as it was,
-        // with nothing stored and Moss still in use, and the line says why.
+        // Test 13: A refused file, two refused pastes, and an empty pasteboard leave the list as it
+        // was, with nothing stored and Moss still in use, and the line says why. A refused paste
+        // speaks of pasted text, not a file.
         @Test func refusedLeavesList() async throws {
             let board = NSPasteboard(name: NSPasteboard.Name("whotoask-test-\(UUID().uuidString)"))
             defer { board.releaseGlobally() }
@@ -409,7 +410,11 @@ extension ViewTests {
             board.clearContents()
             board.setString("not a theme", forType: .string)
             #expect(AppearanceTab.paste(from: board, into: window.store)
-                == "This file is not a theme. A theme file is one JSON object in UTF-8.")
+                == "The pasted text is not a theme. A theme is one JSON object.")
+            board.clearContents()
+            board.setString(String(repeating: " ", count: 70_000), forType: .string)
+            #expect(AppearanceTab.paste(from: board, into: window.store)
+                == "The pasted text is too large to be a theme. A theme holds at most 65,536 bytes.")
             board.clearContents()
             #expect(AppearanceTab.paste(from: board, into: window.store) == "The pasteboard holds no text to read as a theme.")
             #expect(window.store.all.map(\.id) == ["socrates", "moss", "tide", "dusk", "heather"])

@@ -65,7 +65,17 @@ public enum ThemeFile {
             case .newer:
                 "This theme needs a newer WhoToAsk."
             case .failing(let results):
-                (["This theme fails the contrast check."] + ThemeFile.sentences(results)).joined(separator: " ")
+                (["This theme fails the contrast check."] + ThemeGuard.advice(results)).joined(separator: " ")
+            }
+        }
+
+        // pastedMessage is the refusal as the line after Paste JSON, which speaks of pasted text
+        // where message speaks of a file.
+        public var pastedMessage: String {
+            switch self {
+            case .tooLarge: "The pasted text is too large to be a theme. A theme holds at most 65,536 bytes."
+            case .notObject: "The pasted text is not a theme. A theme is one JSON object."
+            default: message
             }
         }
     }
@@ -162,17 +172,6 @@ public enum ThemeFile {
         guard !ignored.isEmpty else { return "Imported \(name)." }
         let noun = ignored.count == 1 ? "key" : "keys"
         return "Imported \(name). Ignored \(ignored.count) unknown \(noun): \(ignored.joined(separator: ", "))."
-    }
-
-    // sentences names up to shown failing pairs, e.g. "Link on page, light: 2.97 to 1. Needs
-    // 4.5.", then counts the rest.
-    static func sentences(_ results: [ThemeGuard.Result]) -> [String] {
-        var lines = results.prefix(shown).map { result in
-            let name = result.name.prefix(1).uppercased() + result.name.dropFirst()
-            return "\(name): \(ratioText(result.ratio, limit: result.limit)) to 1. Needs \(String(format: "%.1f", result.limit))."
-        }
-        if results.count > shown { lines.append("And \(results.count - shown) more.") }
-        return lines
     }
 
     // ratioText prints a ratio to two decimals. A ratio under its limit is never printed at or

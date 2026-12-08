@@ -202,7 +202,8 @@ struct ThemeFileTests {
         #expect(Self.refusal(limit) == nil)
     }
 
-    // Test 11: A file that fails a pair is refused by naming the pair, its ratio, and its floor.
+    // Test 11: A file that fails a pair is refused by naming the pair, its ratio, and its floor, in
+    // the editor's plain words, pasted or imported alike.
     @Test func failingPair() throws {
         let refusal = try #require(Self.refusal(try Self.fixture { Self.color(&$0, "link", "light", "#E8742A") }))
         guard case .failing(let results) = refusal else {
@@ -210,20 +211,21 @@ struct ThemeFileTests {
             return
         }
         #expect(results.map(\.name) == ["link on page, light", "link on field, light"])
-        #expect(refusal.message == "This theme fails the contrast check. Link on page, light: 2.97 to 1. Needs 4.5. "
-            + "Link on field, light: 3.02 to 1. Needs 4.5.")
+        #expect(refusal.message == "This theme fails the contrast check. Link on Page in light: 2.97 to 1, needs 4.5. "
+            + "Link on Field in light: 3.02 to 1, needs 4.5.")
+        #expect(refusal.pastedMessage == refusal.message)
     }
 
-    // Test 12: A refusal names five failing pairs and counts the rest, and a failing ratio is
-    // never printed at its floor.
-    @Test func sentences() {
+    // Test 12: A refusal names five failing pairs in the editor's words and counts the rest, and a
+    // failing ratio is never printed at its floor.
+    @Test func refusalCount() {
         var theme = Theme.socrates
         theme[.text] = theme[.page]
         let failures = ThemeGuard.failures(theme)
-        let lines = ThemeFile.sentences(failures)
-        #expect(failures.count > 5)
-        #expect(lines.count == 6)
-        #expect(lines.last == "And \(failures.count - 5) more.")
+        let message = ThemeFile.Refusal.failing(failures).message
+        #expect(failures.count == 24)
+        #expect(message.hasPrefix("This theme fails the contrast check. Text on Page in light: 1.00 to 1, needs 4.5. "))
+        #expect(message.hasSuffix(" And 19 more."))
         #expect(ThemeFile.ratioText(4.497, limit: 4.5) == "4.49")
         #expect(ThemeFile.ratioText(2.996, limit: 3.0) == "2.99")
         #expect(ThemeFile.ratioText(4.497, limit: 3.0) == "4.50")
@@ -241,5 +243,22 @@ struct ThemeFileTests {
                     "#１A7A96"] {
             #expect(ThemeFile.typedHex(bad) == nil, "\(bad)")
         }
+    }
+
+    // Test 14: The Socrates example under Themes in docs/APPS.md decodes to Socrates as it ships,
+    // all 21 colors and every Increase Contrast value, with no unknown key.
+    @Test func docExample() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("docs/APPS.md")
+        let doc = try String(contentsOf: file, encoding: .utf8)
+        let section = try #require(doc.range(of: "### Themes"))
+        let open = try #require(doc.range(of: "```json\n", range: section.upperBound..<doc.endIndex))
+        let close = try #require(doc.range(of: "```", range: open.upperBound..<doc.endIndex))
+        let example = String(doc[open.upperBound..<close.lowerBound])
+        #expect(example.contains("\"bandPrompt\""))
+        let decoded = try ThemeFile.decode(Data(example.utf8), id: "socrates")
+        #expect(decoded.theme == Theme.socrates)
+        #expect(decoded.base == "socrates")
+        #expect(decoded.ignored == [])
     }
 }
