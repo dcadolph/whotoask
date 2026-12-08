@@ -9,10 +9,11 @@ import Testing
 // Privacy tab's line and Reset action through the real core.
 @MainActor
 struct SettingsLayoutTests {
-    // Test 0: The window shows General, Sources, Index, and Privacy in that order, each with a
-    // name and a symbol.
+    // Test 0: The window shows General, Appearance, Sources, Index, and Privacy in that order,
+    // each with a name and a symbol, so Appearance is second.
     @Test func tabs() {
-        #expect(SettingsTab.allCases.map(\.title) == ["General", "Sources", "Index", "Privacy"])
+        #expect(SettingsTab.allCases.map(\.title) == ["General", "Appearance", "Sources", "Index", "Privacy"])
+        #expect(SettingsTab.allCases[1] == .appearance)
         #expect(Set(SettingsTab.allCases.map(\.symbol)).count == SettingsTab.allCases.count)
         #expect(!SettingsTab.allCases.contains { $0.symbol.isEmpty })
     }
@@ -240,5 +241,16 @@ struct SettingsLayoutTests {
             #expect(line.first?.isUppercase == true, "\(card.title): \(line)")
         }
         #expect(SourceCard.pick("Microsoft Teams").reads.hasSuffix("Chats and files are never read."))
+    }
+
+    // Test 8: The Appearance tab shows every theme color once, in five groups of 6, 4, 6, 3, and 2,
+    // in the token order, each color with a plain name of its own.
+    @Test func themeGroups() {
+        #expect(ThemeGroup.allCases.map(\.title) == ["Surfaces", "Text and lines", "Color", "Owl band", "State marks"])
+        #expect(ThemeGroup.allCases.map(\.tokens.count) == [6, 4, 6, 3, 2])
+        #expect(ThemeGroup.allCases.flatMap(\.tokens) == ThemeToken.allCases)
+        #expect(Set(ThemeToken.allCases.map(\.title)).count == 21)
+        #expect(ThemeToken.secondText.title == "Second text")
+        #expect(ThemeToken.bandPrompt.title == "Band prompt")
     }
 }

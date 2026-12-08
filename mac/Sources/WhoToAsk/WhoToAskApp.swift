@@ -37,7 +37,7 @@ struct WhoToAskApp: App {
             CopyLinkCommands()
         }
         Settings {
-            SettingsView(model: app.settings)
+            SettingsView(model: app.settings, themes: app.themes)
                 .themed(app.themes)
         }
     }

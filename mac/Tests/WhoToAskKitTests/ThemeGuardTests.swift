@@ -113,7 +113,7 @@ struct ThemeGuardTests {
             plain[token].lightHigh = nil
             plain[token].darkHigh = nil
         }
-        #expect(ThemeGuard.results(plain).count == 64)
+        #expect(ThemeGuard.results(plain).count == 66)
         #expect(!ThemeGuard.results(plain).contains { $0.appearance.hasSuffix("Increase Contrast") })
     }
 
@@ -185,5 +185,37 @@ struct ThemeGuardTests {
             #expect(Self.close(whites.map(\.ratio).min(), polarity[2 * i + 1]), "\(theme.id) polarity, dark")
             #expect(!results.contains { $0.appearance.hasSuffix("Increase Contrast") }, "\(theme.id)")
         }
+    }
+
+    // Test 7: The band draws its words in the dark scheme over the band's light value too, so
+    // bandText and bandPrompt at their dark values are checked on band in light, and every
+    // built-in passes them at these ratios. The pair is not checked in dark, where it is the
+    // plain pair.
+    @Test func bandWordsInDark() {
+        let want: [(Theme, Double, Double)] = [
+            (Theme.socrates, 12.54, 8.61), (Theme.moss, 11.63, 7.95), (Theme.tide, 11.93, 8.06),
+            (Theme.dusk, 12.72, 8.50), (Theme.heather, 12.69, 8.46),
+        ]
+        for (theme, words, prompt) in want {
+            let results = ThemeGuard.results(theme)
+            let gotWords = Self.ratio(results, "bandText in dark on band, light")
+            let gotPrompt = Self.ratio(results, "bandPrompt in dark on band, light")
+            #expect(Self.close(gotWords, words), "\(theme.id): \(String(describing: gotWords))")
+            #expect(Self.close(gotPrompt, prompt), "\(theme.id): \(String(describing: gotPrompt))")
+            #expect(!results.contains { $0.pair.hasSuffix("in dark on band") && $0.appearance.hasPrefix("dark") })
+        }
+        #expect(Self.close(Self.ratio(ThemeGuard.results(Theme.socrates),
+                                      "bandPrompt in dark on band, light, Increase Contrast"), 13.23))
+    }
+
+    // Test 8: A band prompt that passes on the band in light and in dark but is too dark at its
+    // dark value for the band's light value fails that pair alone, at 4.21 under 4.5.
+    @Test func bandPromptInDarkFails() throws {
+        var theme = Theme.socrates
+        theme[.bandPrompt].dark = 0x9A8672
+        theme[.band].dark = 0x120C08
+        let failures = ThemeGuard.failures(theme)
+        #expect(failures.map(\.name) == ["bandPrompt in dark on band, light"])
+        #expect(Self.close(try #require(failures.first).ratio, 4.21))
     }
 }

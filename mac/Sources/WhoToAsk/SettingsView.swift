@@ -47,11 +47,14 @@ struct WindowReader: NSViewRepresentable {
     }
 }
 
-// SettingsView is the settings window: one tab each for general choices, the sources WhoToAsk
-// reads, the index, and privacy, above a strip showing the action running and its outcome.
+// SettingsView is the settings window: one tab each for general choices, the app's themes, the
+// sources WhoToAsk reads, the index, and privacy, above a strip showing the action running and
+// its outcome.
 struct SettingsView: View {
     // model holds the settings and runs the actions.
     @ObservedObject var model: SettingsModel
+    // themes holds the theme in use and the custom themes the Appearance tab shows.
+    let themes: ThemeStore
     // tab is the tab showing.
     @State private var tab: SettingsTab
     // clearSentence says what Clear Index deletes and what it keeps, in its dialog and on the
@@ -84,10 +87,17 @@ struct SettingsView: View {
     // copied names the copy button pressed in the last two seconds, which reads Copied.
     @State private var copied: String?
 
-    // init shows model on tab, General unless another is given.
-    init(model: SettingsModel, tab: SettingsTab = .general) {
+    // init shows model and themes on tab, General unless another is given.
+    init(model: SettingsModel, themes: ThemeStore, tab: SettingsTab = .general) {
         _model = ObservedObject(wrappedValue: model)
+        self.themes = themes
         _tab = State(initialValue: tab)
+    }
+
+    // resetMessage is the Reset WhoToAsk dialog's message as the window builds it, with the count
+    // of custom themes Reset would delete.
+    var resetMessage: String {
+        Self.resetSentence(customThemes: model.customThemeCount)
     }
 
     // body lays the tabs out above the activity strip every tab shares.
@@ -112,7 +122,7 @@ struct SettingsView: View {
         .confirmationDialog("Reset WhoToAsk?", isPresented: $confirmingReset) {
             Button("Reset", role: .destructive) { Task { await model.reset() } }
         } message: {
-            Text(Self.resetSentence(customThemes: model.customThemeCount))
+            Text(resetMessage)
         }
     }
 
@@ -121,6 +131,7 @@ struct SettingsView: View {
     private func content(_ tab: SettingsTab) -> some View {
         switch tab {
         case .general: general
+        case .appearance: AppearanceTab(store: themes)
         case .sources: sources
         case .index: index
         case .privacy: privacy

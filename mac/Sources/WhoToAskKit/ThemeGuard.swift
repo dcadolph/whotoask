@@ -59,14 +59,20 @@ public enum ThemeGuard {
         public let themeAccent: Bool
         // darkHighFront is the color checked in front instead, in dark with Increase Contrast.
         public let darkHighFront: Side?
+        // frontDark draws the front at its dark value in both appearances, as the band draws its
+        // words in the dark scheme, so the pair is measured in light only, where it differs from
+        // the pair of plain values.
+        public let frontDark: Bool
 
-        // init takes a pair, its floor, and its two exceptions.
-        init(_ front: Side, _ back: Side, _ limit: Double, themeAccent: Bool = false, darkHighFront: Side? = nil) {
+        // init takes a pair, its floor, and its three exceptions.
+        init(_ front: Side, _ back: Side, _ limit: Double, themeAccent: Bool = false, darkHighFront: Side? = nil,
+             frontDark: Bool = false) {
             self.front = front
             self.back = back
             self.limit = limit
             self.themeAccent = themeAccent
             self.darkHighFront = darkHighFront
+            self.frontDark = frontDark
         }
     }
 
@@ -94,8 +100,9 @@ public enum ThemeGuard {
     // polarity is the floor of the system's labels on a theme's grounds.
     public static let polarity = 7.0
 
-    // pairs lists every pair the guard checks: the rows of the table in section 3.3, and the
-    // band's placeholder on the band.
+    // pairs lists every pair the guard checks: the rows of the table in section 3.3, the band's
+    // placeholder on the band, and the band's two word colors at their dark values on the band
+    // in light, as the band draws them.
     public static let pairs: [Pair] = [
         Pair(.token(.text), .token(.page), text),
         Pair(.token(.text), .token(.pane), text),
@@ -114,6 +121,8 @@ public enum ThemeGuard {
         Pair(.token(.failure), .token(.page), text),
         Pair(.token(.bandText), .token(.band), text),
         Pair(.token(.bandPrompt), .token(.band), text),
+        Pair(.token(.bandText), .token(.band), text, frontDark: true),
+        Pair(.token(.bandPrompt), .token(.band), text, frontDark: true),
         Pair(.token(.edge), .token(.page), mark),
         Pair(.token(.edge), .token(.pane), mark),
         Pair(.token(.edge), .token(.button), mark),
@@ -135,14 +144,16 @@ public enum ThemeGuard {
     // results measures every pair that applies to a theme in light and in dark, and again with
     // Increase Contrast wherever a token of the pair has a value for it. In dark with Increase
     // Contrast the list pane's picked row wears a link-colored edge, so that pair checks link on
-    // pane there in place of selection.
+    // pane there in place of selection. A pair whose front is drawn dark is measured in light
+    // only.
     public static func results(_ theme: Theme) -> [Result] {
         var found: [Result] = []
         for pair in pairs where !pair.themeAccent || theme.accent == .theme {
-            for dark in [false, true] {
+            for dark in pair.frontDark ? [false] : [false, true] {
                 found.append(measure(pair, pair.front, theme, dark: dark, more: false))
                 let front = dark ? pair.darkHighFront ?? pair.front : pair.front
-                if front.setsHigh(in: theme, dark: dark) || pair.back.setsHigh(in: theme, dark: dark) {
+                let frontHigh = front.setsHigh(in: theme, dark: dark || pair.frontDark)
+                if frontHigh || pair.back.setsHigh(in: theme, dark: dark) {
                     found.append(measure(pair, front, theme, dark: dark, more: true))
                 }
             }
@@ -156,13 +167,16 @@ public enum ThemeGuard {
         results(theme).filter { !$0.passes }
     }
 
-    // measure is one pair in one appearance, with front standing in for the pair's own front.
+    // measure is one pair in one appearance, with front standing in for the pair's own front. A
+    // front drawn dark is named as such, e.g. "bandText in dark on band".
     private static func measure(_ pair: Pair, _ front: Side, _ theme: Theme, dark: Bool, more: Bool) -> Result {
         let ratio = Palette.contrast(
-            front.value(in: theme, dark: dark, more: more), pair.back.value(in: theme, dark: dark, more: more)
+            front.value(in: theme, dark: dark || pair.frontDark, more: more),
+            pair.back.value(in: theme, dark: dark, more: more)
         )
+        let name = front.name(dark: dark || pair.frontDark) + (pair.frontDark ? " in dark" : "")
         return Result(
-            pair: "\(front.name(dark: dark)) on \(pair.back.name(dark: dark))",
+            pair: "\(name) on \(pair.back.name(dark: dark))",
             appearance: (dark ? "dark" : "light") + (more ? ", Increase Contrast" : ""),
             ratio: ratio,
             limit: pair.limit

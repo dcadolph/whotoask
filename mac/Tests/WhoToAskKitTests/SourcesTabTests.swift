@@ -93,7 +93,7 @@ struct SourcesTab {
             dir: dir, open: { try Core.open(dir: dir, key: "", secrets: core) },
             secrets: secrets, places: places, defaults: defaults
         )
-        let view = SettingsView(model: model, tab: .sources)
+        let view = SettingsView(model: model, themes: ThemeStore(defaults: defaults), tab: .sources)
         let hosted = host(view, size: NSSize(width: 640, height: 600))
         return SourcesTab(hosted: hosted, model: model, dir: dir)
     }

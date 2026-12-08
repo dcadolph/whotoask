@@ -4,6 +4,8 @@ import Foundation
 public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     // general holds opening at login, the version, and About.
     case general
+    // appearance holds the themes: the list, a preview of the picked one, and its colors.
+    case appearance
     // sources holds one card per place WhoToAsk reads.
     case sources
     // index holds what the index holds and the actions that build it.
@@ -18,6 +20,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .general: "General"
+        case .appearance: "Appearance"
         case .sources: "Sources"
         case .index: "Index"
         case .privacy: "Privacy"
@@ -28,9 +31,78 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     public var symbol: String {
         switch self {
         case .general: "gearshape"
+        case .appearance: "paintpalette"
         case .sources: "tray.full"
         case .index: "magnifyingglass"
         case .privacy: "lock.shield"
+        }
+    }
+}
+
+// ThemeGroup is one group of colors on the Appearance tab, in the order the tab shows them.
+public enum ThemeGroup: String, CaseIterable, Identifiable, Sendable {
+    // surfaces are the grounds things are drawn on.
+    case surfaces
+    // textAndLines are the colors of words and the lines between things.
+    case textAndLines
+    // color is the theme's own hue: links, the picked row, the main button, and failure.
+    case color
+    // owlBand is the band at the top of the owl panel.
+    case owlBand
+    // stateMarks are the marks beside each source in Settings.
+    case stateMarks
+
+    // id names the group.
+    public var id: String { rawValue }
+
+    // title is the group's heading on the tab.
+    public var title: String {
+        switch self {
+        case .surfaces: "Surfaces"
+        case .textAndLines: "Text and lines"
+        case .color: "Color"
+        case .owlBand: "Owl band"
+        case .stateMarks: "State marks"
+        }
+    }
+
+    // tokens are the group's colors, in the order of ThemeToken.allCases.
+    public var tokens: [ThemeToken] {
+        switch self {
+        case .surfaces: [.page, .pane, .backdrop, .field, .button, .muted]
+        case .textAndLines: [.text, .secondText, .rule, .edge]
+        case .color: [.link, .selection, .onSelection, .main, .onMain, .failure]
+        case .owlBand: [.band, .bandText, .bandPrompt]
+        case .stateMarks: [.setUp, .needs]
+        }
+    }
+}
+
+extension ThemeToken {
+    // title is the token's plain name on the Appearance tab.
+    public var title: String {
+        switch self {
+        case .page: "Page"
+        case .pane: "List pane"
+        case .backdrop: "Backdrop"
+        case .field: "Field"
+        case .button: "Button"
+        case .muted: "Muted row"
+        case .text: "Text"
+        case .secondText: "Second text"
+        case .rule: "Row rule"
+        case .edge: "Control edge"
+        case .link: "Link"
+        case .selection: "Selection"
+        case .onSelection: "Text on selection"
+        case .main: "Main"
+        case .onMain: "Text on main"
+        case .failure: "Failure"
+        case .band: "Band"
+        case .bandText: "Band text"
+        case .bandPrompt: "Band prompt"
+        case .setUp: "Set up"
+        case .needs: "Needs"
         }
     }
 }
