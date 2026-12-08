@@ -264,7 +264,8 @@ struct SourcesTab {
         return bottom - top
     }
 
-    // ink counts the orange and green ink inside rect, in window points.
+    // ink counts the orange and green ink inside rect, in window points. The bounds take both the
+    // light marks, #C25A00 and #248A3D, and the brighter dark ones.
     func ink(in rect: NSRect) throws -> Ink {
         let rep = try hosted.render()
         let scale = CGFloat(rep.pixelsWide) / rep.size.width
@@ -276,8 +277,8 @@ struct SourcesTab {
                 guard let color = rep.colorAt(x: Int(x * scale), y: Int(y * scale))?
                     .usingColorSpace(.sRGB), color.alphaComponent > 0.5 else { continue }
                 let (r, g, b) = (color.redComponent, color.greenComponent, color.blueComponent)
-                if r > 0.85, g > 0.35, g < 0.75, b < 0.3 { orange += 1 }
-                if g > 0.6, r < 0.45, b < 0.5 { green += 1 }
+                if r > 0.7, g > 0.28, g < 0.75, b < 0.3, r - g > 0.25 { orange += 1 }
+                if g > 0.45, r < 0.45, b < 0.5, g - r > 0.25 { green += 1 }
             }
         }
         return Ink(orange: orange, green: green)

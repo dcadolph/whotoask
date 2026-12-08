@@ -6,7 +6,8 @@ import Testing
 // ThemeFileTests hold the theme file to section 6 of the themes design note: what survives a
 // trip through the format, what is ignored, and one refused file for each rule.
 struct ThemeFileTests {
-    // example is Socrates in the format, as section 6 prints it.
+    // example is Socrates in the format, as section 6 prints it with bandPrompt added after
+    // bandText.
     static let example = #"""
         {
           "format": "whotoask-theme",
@@ -32,6 +33,7 @@ struct ThemeFileTests {
             "failure":      { "light": "#9C1027", "dark": "#FF8E8E", "lightHigh": "#7A0A1C", "darkHigh": "#FFB3B3" },
             "band":         { "light": "#3A2316", "dark": "#2E1C12", "lightHigh": "#24150C", "darkHigh": "#120C08" },
             "bandText":     { "light": "#F6ECDC", "dark": "#F6ECDC", "lightHigh": "#FFFFFF", "darkHigh": "#FFFFFF" },
+            "bandPrompt":   { "light": "#D9C3A8", "dark": "#D9C3A8", "lightHigh": "#EBDDC8", "darkHigh": "#EBDDC8" },
             "setUp":        { "light": "#248A3D", "dark": "#30D158" },
             "needs":        { "light": "#C25A00", "dark": "#FF9230" }
           }

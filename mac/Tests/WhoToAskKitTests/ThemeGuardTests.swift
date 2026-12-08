@@ -50,6 +50,7 @@ struct ThemeGuardTests {
             ("onMain on main", 5.86, 5.86),
             ("failure on page", 8.21, 8.53),
             ("bandText on band", 12.54, 13.90),
+            ("bandPrompt on band", 8.61, 9.54),
             ("edge on page", 4.29, 4.35),
             ("edge on pane", 3.73, 3.78),
             ("edge on button", 4.36, 3.76),
@@ -112,8 +113,7 @@ struct ThemeGuardTests {
             plain[token].lightHigh = nil
             plain[token].darkHigh = nil
         }
-        let checked = ThemeGuard.pairs.filter { !$0.themeAccent }.count
-        #expect(ThemeGuard.results(plain).count == checked * 2)
+        #expect(ThemeGuard.results(plain).count == 64)
         #expect(!ThemeGuard.results(plain).contains { $0.appearance.hasSuffix("Increase Contrast") })
     }
 
@@ -156,6 +156,7 @@ struct ThemeGuardTests {
             ("onMain on main", [10.44, 10.44, 10.16, 10.16, 9.32, 9.32, 9.87, 9.87]),
             ("failure on page", [7.97, 8.39, 7.90, 8.44, 7.87, 8.58, 7.84, 8.63]),
             ("bandText on band", [11.63, 12.72, 11.93, 13.47, 12.72, 13.75, 12.69, 13.82]),
+            ("bandPrompt on band", [8.03, 8.70, 8.21, 9.10, 8.60, 9.19, 8.58, 9.21]),
             ("edge on page", [3.66, 5.34, 3.71, 5.38, 3.97, 5.00, 3.86, 5.29]),
             ("edge on pane", [3.30, 4.58, 3.35, 4.66, 3.48, 4.45, 3.41, 4.75]),
             ("edge on button", [3.83, 4.27, 3.91, 4.34, 4.21, 4.19, 4.11, 4.51]),

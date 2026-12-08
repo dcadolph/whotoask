@@ -94,7 +94,8 @@ public enum ThemeGuard {
     // polarity is the floor of the system's labels on a theme's grounds.
     public static let polarity = 7.0
 
-    // pairs lists every pair the guard checks: the rows of the table in section 3.3.
+    // pairs lists every pair the guard checks: the rows of the table in section 3.3, and the
+    // band's placeholder on the band.
     public static let pairs: [Pair] = [
         Pair(.token(.text), .token(.page), text),
         Pair(.token(.text), .token(.pane), text),
@@ -112,6 +113,7 @@ public enum ThemeGuard {
         Pair(.token(.onMain), .token(.main), text),
         Pair(.token(.failure), .token(.page), text),
         Pair(.token(.bandText), .token(.band), text),
+        Pair(.token(.bandPrompt), .token(.band), text),
         Pair(.token(.edge), .token(.page), mark),
         Pair(.token(.edge), .token(.pane), mark),
         Pair(.token(.edge), .token(.button), mark),

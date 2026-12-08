@@ -40,6 +40,8 @@ public enum ThemeToken: String, CaseIterable, Identifiable, Sendable {
     case band
     // bandText is the text on the band.
     case bandText
+    // bandPrompt is the empty question's placeholder on the band.
+    case bandPrompt
     // setUp is the mark of a set-up source in Settings.
     case setUp
     // needs is the mark of a source that needs something, and the note glyph.
@@ -52,7 +54,7 @@ public enum ThemeToken: String, CaseIterable, Identifiable, Sendable {
 extension ThemeToken {
     // init names the token a Palette color reads under a theme. The three colors Palette keeps
     // twice read the token they fold into: chipFill as pane, accent as link, and main as main.
-    // bandPlaceholder has no token and gives nil.
+    // bandPlaceholder reads bandPrompt. A name Palette does not hold gives nil.
     public init?(palette token: Token) {
         switch token.name {
         case "page": self = .page
@@ -73,6 +75,7 @@ extension ThemeToken {
         case "failure": self = .failure
         case "owlBand": self = .band
         case "bandText": self = .bandText
+        case "bandPlaceholder": self = .bandPrompt
         case "setUp": self = .setUp
         case "needs": self = .needs
         default: return nil
@@ -185,6 +188,7 @@ public struct Theme: Sendable, Equatable, Identifiable {
         case .failure: Swatch(Palette.failure)
         case .band: Swatch(Palette.owlBand)
         case .bandText: Swatch(Palette.bandText)
+        case .bandPrompt: Swatch(Palette.bandPlaceholder)
         case .setUp: Swatch(light: Palette.setUp.light, dark: Palette.setUp.dark)
         case .needs: Swatch(light: Palette.needs.light, dark: Palette.needs.dark)
         }
@@ -213,6 +217,7 @@ public struct Theme: Sendable, Equatable, Identifiable {
         case .onMain: Swatch(light: 0x15240F, dark: 0x15240F)
         case .band: Swatch(light: 0x1F3322, dark: 0x1A2C1D)
         case .bandText: Swatch(light: 0xE8F1E0, dark: 0xE8F1E0)
+        case .bandPrompt: Swatch(light: 0xC0CBBA, dark: 0xBFCAB9)
         case .failure, .setUp, .needs: shared(token)
         }
     }
@@ -237,6 +242,7 @@ public struct Theme: Sendable, Equatable, Identifiable {
         case .onMain: Swatch(light: 0x0B2028, dark: 0x0B2028)
         case .band: Swatch(light: 0x12303A, dark: 0x0F262E)
         case .bandText: Swatch(light: 0xE2F0F4, dark: 0xE2F0F4)
+        case .bandPrompt: Swatch(light: 0xB8CACF, dark: 0xB8C8CC)
         case .failure, .setUp, .needs: shared(token)
         }
     }
@@ -261,6 +267,7 @@ public struct Theme: Sendable, Equatable, Identifiable {
         case .onMain: Swatch(light: 0x121834, dark: 0x121834)
         case .band: Swatch(light: 0x1B2247, dark: 0x161C3B)
         case .bandText: Swatch(light: 0xE6E9F8, dark: 0xE6E9F8)
+        case .bandPrompt: Swatch(light: 0xBDC1D5, dark: 0xBCC0D2)
         case .failure, .setUp, .needs: shared(token)
         }
     }
@@ -285,6 +292,7 @@ public struct Theme: Sendable, Equatable, Identifiable {
         case .onMain: Swatch(light: 0x26112C, dark: 0x26112C)
         case .band: Swatch(light: 0x351B3D, dark: 0x2B1632)
         case .bandText: Swatch(light: 0xF3E6F6, dark: 0xF3E6F6)
+        case .bandPrompt: Swatch(light: 0xCDBDD1, dark: 0xCBBCCF)
         case .failure, .setUp, .needs: shared(token)
         }
     }

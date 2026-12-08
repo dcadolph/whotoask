@@ -29,6 +29,7 @@ struct ThemeTests {
         (.failure, [Palette.failure]),
         (.band, [Palette.owlBand]),
         (.bandText, [Palette.bandText]),
+        (.bandPrompt, [Palette.bandPlaceholder]),
         (.setUp, [Palette.setUp]),
         (.needs, [Palette.needs]),
     ]
@@ -46,12 +47,13 @@ struct ThemeTests {
         return found
     }
 
-    // Test 0: The token list has the 20 names of section 1 in its order, and the Palette pairs
+    // Test 0: The token list has the 21 names of section 1, with bandPrompt after bandText, in its
+    // order, and the Palette pairs
     // above cover each of them once.
     @Test func tokens() {
         #expect(ThemeToken.allCases.map(\.rawValue) == [
             "page", "pane", "backdrop", "field", "button", "muted", "text", "secondText", "rule", "edge",
-            "link", "selection", "onSelection", "main", "onMain", "failure", "band", "bandText", "setUp", "needs",
+            "link", "selection", "onSelection", "main", "onMain", "failure", "band", "bandText", "bandPrompt", "setUp", "needs",
         ])
         #expect(Self.palette.map(\.0) == ThemeToken.allCases)
     }
@@ -193,16 +195,17 @@ struct ThemeTests {
     }
 
     // Test 11: Under Moss each Palette color draws the Moss token it reads, the doubles included,
-    // and the band placeholder keeps its own value.
+    // and the band placeholder reads Moss's bandPrompt.
     @Test func paletteUnderMoss() {
         let cases: [(Token, UInt32)] = [
             (Palette.listPane, 0xE8F1E0), (Palette.chipFill, 0xE8F1E0), (Palette.behindSidebar, 0xD8E6CD),
             (Palette.accent, 0x38803C), (Palette.main, 0xB5DC7A), (Palette.mainLabel, 0x15240F),
-            (Palette.owlBand, 0x1F3322), (Palette.rowRule, 0xC0D3B1), (Palette.bandPlaceholder, 0xD9C3A8),
+            (Palette.owlBand, 0x1F3322), (Palette.rowRule, 0xC0D3B1), (Palette.bandPlaceholder, 0xC0CBBA),
         ]
         for (token, want) in cases {
             #expect(Theme.moss.value(token, dark: false, more: false) == want, "\(token.name)")
         }
-        #expect(ThemeToken(palette: Palette.bandPlaceholder) == nil)
+        #expect(ThemeToken(palette: Palette.bandPlaceholder) == .bandPrompt)
+        #expect(ThemeToken.allCases.count == 21)
     }
 }

@@ -98,15 +98,16 @@ extension ViewTests {
             #expect(Self.hex(try search.hosted.render(), x: 396, y: 70) == 0xFFFDF9)
         }
 
-        // Test 3: The empty question's placeholder on the band draws in the band placeholder
-        // color, #D9C3A8, so that color is live and stays. A theme leaves it as it is.
-        @Test func bandPlaceholder() async throws {
-            for theme in [Theme.socrates, Theme.moss] {
+        // Test 3: The empty question's placeholder on the band draws in the theme's bandPrompt:
+        // #D9C3A8 under Socrates, and Moss's own under Moss. The band's words are drawn dark, so
+        // the dark value shows.
+        @Test func bandPrompt() async throws {
+            for (theme, want) in [(Theme.socrates, UInt32(0xD9C3A8)), (Theme.moss, 0xBFCAB9)] {
                 let search = try SearchWindow.open(theme: theme)
                 defer { search.close() }
                 try await Task.sleep(for: .milliseconds(300))
                 let rep = try search.hosted.render()
-                #expect(Self.brightest(rep, x: 50...330, y: 6...50) == 0xD9C3A8, "\(theme.id)")
+                #expect(Self.brightest(rep, x: 50...330, y: 6...50) == want, "\(theme.id)")
             }
         }
 

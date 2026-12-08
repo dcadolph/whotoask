@@ -305,7 +305,8 @@ struct SettingsView: View {
     }
 
     // teamsNote says why the last Teams sign-in did not go through and what to do. Its title starts
-    // on the rows' text edge with an orange glyph after it, and the color is in the glyph only. A
+    // on the rows' text edge with a glyph in the theme's needs color after it, and the color is in
+    // the glyph only. A
     // closed sign-in gets no glyph, since closing it may have been the person's own choice. Copy
     // Details sits on the title line when the admin can help, and the detail runs the card's width
     // under it.
@@ -314,7 +315,7 @@ struct SettingsView: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(trouble.title)
                 if trouble.warns {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.needs.swiftUI)
                 }
                 if trouble.forAdmin {
                     Spacer(minLength: 16)
@@ -720,10 +721,22 @@ struct SourceRow: View {
     // active is whether the window is the key window, since a list in a window behind others
     // shows its pick in gray, as every Mac list does.
     @Environment(\.controlActiveState) private var active
+    // theme gives the marks their colors, and the picked row its fill and ink when the theme sets
+    // its own accent.
+    @Environment(\.theme) private var theme
 
-    // lit is true for the picked row while the list holds the focus in the key window, drawn
-    // white on the accent.
+    // lit is true for the picked row while the list holds the focus in the key window, drawn on
+    // the accent: white on the system accent, or onSelection on selection for a theme with its
+    // own accent.
     private var lit: Bool { picked && focused && active == .key }
+
+    // own is true when the theme sets its own accent.
+    private var own: Bool { theme.accent == .theme }
+
+    // ink is the color of the lit row's symbol, title, and mark, at strength amount.
+    private func ink(_ amount: Double = 1) -> AnyShapeStyle {
+        own ? AnyShapeStyle(Palette.onSelection.swiftUI.opacity(amount)) : AnyShapeStyle(.white.opacity(amount))
+    }
 
     // body shows the symbol beside the title and the state, with the state's mark always taking
     // its slot so every state's words start on one edge.
@@ -731,15 +744,15 @@ struct SourceRow: View {
         Button(action: pick) {
             HStack(spacing: 8) {
                 Image(systemName: card.symbol)
-                    .foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(lit ? ink() : AnyShapeStyle(.secondary))
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(card.title)
-                        .foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                        .foregroundStyle(lit ? ink() : AnyShapeStyle(.primary))
                     HStack(spacing: 3) {
-                        Image(systemName: mark).foregroundStyle(lit ? AnyShapeStyle(.white) : tint)
+                        Image(systemName: mark).foregroundStyle(lit ? ink() : tint)
                         Text(state.words)
-                            .foregroundStyle(lit ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                            .foregroundStyle(lit ? ink(0.85) : AnyShapeStyle(.secondary))
                     }
                     .font(.caption)
                 }
@@ -757,9 +770,10 @@ struct SourceRow: View {
     }
 
     // fill is the accent for the picked row while the list has the focus, gray for the picked row
-    // otherwise, and nothing for the rest.
+    // otherwise, and nothing for the rest. The accent is the theme's selection when the theme sets
+    // its own, and the system's otherwise.
     private var fill: AnyShapeStyle {
-        if lit { return AnyShapeStyle(Color.accentColor) }
+        if lit { return own ? AnyShapeStyle(Palette.selection.swiftUI) : AnyShapeStyle(Color.accentColor) }
         return picked ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear)
     }
 
@@ -773,11 +787,12 @@ struct SourceRow: View {
         }
     }
 
-    // tint is green for a set-up source, orange for one that needs something, and gray otherwise.
+    // tint is the theme's setUp mark for a set-up source, its needs mark for one that needs
+    // something, and the system's gray otherwise.
     private var tint: AnyShapeStyle {
         switch state {
-        case .setUp: AnyShapeStyle(.green)
-        case .needs: AnyShapeStyle(.orange)
+        case .setUp: AnyShapeStyle(Palette.setUp.swiftUI)
+        case .needs: AnyShapeStyle(Palette.needs.swiftUI)
         case .notSetUp: AnyShapeStyle(.secondary)
         }
     }
