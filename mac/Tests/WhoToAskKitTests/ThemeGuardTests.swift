@@ -117,7 +117,7 @@ struct ThemeGuardTests {
         #expect(!ThemeGuard.results(plain).contains { $0.appearance.hasSuffix("Increase Contrast") })
     }
 
-    // Test 5: Every alternate passes, with its worst text pair link on page in light and its
+    // Test 5: Every alternate passes, with its worst text pair onSelection on selection in light and its
     // worst mark selection on the Settings card in dark, at the ratios section 3.3 pins.
     @Test func alternatesPass() throws {
         let worst: [(Theme, Double, Double)] = [
@@ -127,7 +127,7 @@ struct ThemeGuardTests {
             let results = ThemeGuard.results(theme)
             #expect(ThemeGuard.failures(theme) == [], "\(theme.id)")
             let text = try #require(results.filter { $0.limit == ThemeGuard.text }.min { $0.ratio < $1.ratio })
-            #expect(text.name == "link on page, light", "\(theme.id)")
+            #expect(text.name == "onSelection on selection, light", "\(theme.id)")
             #expect(Self.close(text.ratio, textRatio), "\(theme.id): \(text.ratio)")
             let mark = try #require(results.filter { $0.limit == ThemeGuard.mark }.min { $0.ratio < $1.ratio })
             #expect(mark.name == "selection on the Settings card, dark", "\(theme.id)")
@@ -150,10 +150,10 @@ struct ThemeGuardTests {
             ("secondText on pane", [7.30, 8.40, 7.34, 8.28, 7.56, 8.15, 7.79, 8.43]),
             ("secondText on field", [8.47, 10.22, 8.56, 9.98, 9.13, 9.54, 9.37, 9.75]),
             ("secondText on button", [8.47, 7.83, 8.56, 7.72, 9.13, 7.68, 9.37, 7.99]),
-            ("link on page", [4.64, 10.12, 4.66, 9.65, 4.69, 9.25, 4.70, 9.26]),
-            ("link on field", [4.86, 10.58, 4.92, 10.08, 4.97, 9.63, 5.00, 9.63]),
+            ("link on page", [6.08, 8.66, 5.66, 9.27, 5.90, 13.87, 6.39, 11.20]),
+            ("link on field", [6.37, 9.05, 5.98, 9.68, 6.25, 14.45, 6.80, 11.64]),
             ("onSelection on selection", [4.64, 4.64, 4.66, 4.66, 4.69, 4.69, 4.70, 4.70]),
-            ("onMain on main", [10.44, 10.44, 10.16, 10.16, 9.32, 9.32, 9.87, 9.87]),
+            ("onMain on main", [7.00, 7.00, 7.80, 7.80, 12.06, 12.06, 8.91, 8.91]),
             ("failure on page", [7.97, 8.39, 7.90, 8.44, 7.87, 8.58, 7.84, 8.63]),
             ("bandText on band", [11.63, 12.72, 11.93, 13.47, 12.72, 13.75, 12.69, 13.82]),
             ("bandPrompt on band", [8.03, 8.70, 8.21, 9.10, 8.60, 9.19, 8.58, 9.21]),
@@ -161,7 +161,7 @@ struct ThemeGuardTests {
             ("edge on pane", [3.30, 4.58, 3.35, 4.66, 3.48, 4.45, 3.41, 4.75]),
             ("edge on button", [3.83, 4.27, 3.91, 4.34, 4.21, 4.19, 4.11, 4.51]),
             ("selection on pane", [4.19, 3.27, 4.22, 3.28, 4.11, 3.39, 4.16, 3.42]),
-            ("main on band", [8.67, 9.48, 8.42, 9.51, 8.23, 8.90, 8.61, 9.37]),
+            ("main on band", [5.10, 5.58, 6.01, 6.79, 10.64, 11.51, 7.81, 8.50]),
             ("selection on the Settings card", [4.54, 3.15, 4.59, 3.12, 4.64, 3.08, 4.67, 3.07]),
             ("setUp on the Settings card", [4.10, 7.58, 4.10, 7.58, 4.10, 7.58, 4.10, 7.58]),
             ("needs on the Settings card", [4.12, 6.87, 4.12, 6.87, 4.12, 6.87, 4.12, 6.87]),
@@ -220,11 +220,11 @@ struct ThemeGuardTests {
     }
 
     // Test 9: The editor names a failing pair in the tab's plain words with its appearance, its
-    // ratio to two decimals never rounded up to the floor, and the floor. Moss with a light page
-    // of #E0FCF6 fails link on page alone, at 4.4953.
+    // ratio to two decimals never rounded up to the floor, and the floor. Moss with a light link
+    // of #B3585A fails link on page alone, at 4.4948.
     @Test func advice() {
         var theme = Theme.moss
-        theme[.page].light = 0xE0FCF6
+        theme[.link].light = 0xB3585A
         #expect(ThemeGuard.advice(ThemeGuard.failures(theme)) == ["Link on Page in light: 4.49 to 1, needs 4.5."])
         #expect(ThemeGuard.editorHeading
             == "Not saved. These colors are too close to read. Make each pair differ more, or click Revert.")

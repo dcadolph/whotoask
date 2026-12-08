@@ -212,7 +212,7 @@ public struct Theme: Sendable, Equatable, Identifiable {
     // builtIns lists the themes that ship with the app, Socrates first.
     public static let builtIns: [Theme] = [socrates, moss, tide, dusk, heather]
 
-    // moss is the green built-in, a forest floor. It sets its own accent.
+    // moss is the green built-in, a forest floor with raspberry links and buttons. It sets its own accent.
     public static let moss = Theme(id: "moss", name: "Moss", accent: .theme) { token in
         switch token {
         case .page: Swatch(light: 0xF7FBF3, dark: 0x0E1510)
@@ -225,11 +225,11 @@ public struct Theme: Sendable, Equatable, Identifiable {
         case .secondText: Swatch(light: 0x3D5240, dark: 0xAEC2A8)
         case .rule: Swatch(light: 0xC0D3B1, dark: 0x3C533D)
         case .edge: Swatch(light: 0x6C8A69, dark: 0x789076)
-        case .link: Swatch(light: 0x38803C, dark: 0x8FD07A)
+        case .link: Swatch(light: 0xB0285A, dark: 0xFF8FB1)
         case .selection: Swatch(light: 0x38803C, dark: 0x38803C)
         case .onSelection: Swatch(light: 0xF7FBF3, dark: 0xF7FBF3)
-        case .main: Swatch(light: 0xB5DC7A, dark: 0xB5DC7A)
-        case .onMain: Swatch(light: 0x15240F, dark: 0x15240F)
+        case .main: Swatch(light: 0xF2789A, dark: 0xF2789A)
+        case .onMain: Swatch(light: 0x2A0612, dark: 0x2A0612)
         case .band: Swatch(light: 0x1F3322, dark: 0x1A2C1D)
         case .bandText: Swatch(light: 0xE8F1E0, dark: 0xE8F1E0)
         case .bandPrompt: Swatch(light: 0xC0CBBA, dark: 0xBFCAB9)
@@ -237,7 +237,7 @@ public struct Theme: Sendable, Equatable, Identifiable {
         }
     }
 
-    // tide is the teal built-in, cool water. It sets its own accent.
+    // tide is the teal built-in, cool water with coral links and buttons. It sets its own accent.
     public static let tide = Theme(id: "tide", name: "Tide", accent: .theme) { token in
         switch token {
         case .page: Swatch(light: 0xF3FAFC, dark: 0x0B1418)
@@ -250,11 +250,11 @@ public struct Theme: Sendable, Equatable, Identifiable {
         case .secondText: Swatch(light: 0x36505A, dark: 0xA5BEC6)
         case .rule: Swatch(light: 0xB3D1DA, dark: 0x37525B)
         case .edge: Swatch(light: 0x5F8792, dark: 0x6F8F99)
-        case .link: Swatch(light: 0x1A7A96, dark: 0x6CC7E0)
+        case .link: Swatch(light: 0xB23A1A, dark: 0xFF9E80)
         case .selection: Swatch(light: 0x1A7A96, dark: 0x1A7A96)
         case .onSelection: Swatch(light: 0xF3FAFC, dark: 0xF3FAFC)
-        case .main: Swatch(light: 0x7FD6EA, dark: 0x7FD6EA)
-        case .onMain: Swatch(light: 0x0B2028, dark: 0x0B2028)
+        case .main: Swatch(light: 0xFF8A65, dark: 0xFF8A65)
+        case .onMain: Swatch(light: 0x2A0E05, dark: 0x2A0E05)
         case .band: Swatch(light: 0x12303A, dark: 0x0F262E)
         case .bandText: Swatch(light: 0xE2F0F4, dark: 0xE2F0F4)
         case .bandPrompt: Swatch(light: 0xB8CACF, dark: 0xB8C8CC)
@@ -262,7 +262,7 @@ public struct Theme: Sendable, Equatable, Identifiable {
         }
     }
 
-    // dusk is the blue built-in, an evening sky. It sets its own accent.
+    // dusk is the blue built-in, an evening sky with yellow links and buttons. It sets its own accent.
     public static let dusk = Theme(id: "dusk", name: "Dusk", accent: .theme) { token in
         switch token {
         case .page: Swatch(light: 0xF7F8FE, dark: 0x0D101C)
@@ -275,11 +275,11 @@ public struct Theme: Sendable, Equatable, Identifiable {
         case .secondText: Swatch(light: 0x3D466E, dark: 0xABB3D6)
         case .rule: Swatch(light: 0xBCC4E6, dark: 0x384066)
         case .edge: Swatch(light: 0x6E79AB, dark: 0x7781AE)
-        case .link: Swatch(light: 0x4B6ACB, dark: 0x9DB2FF)
+        case .link: Swatch(light: 0x7A5C00, dark: 0xFFD966)
         case .selection: Swatch(light: 0x4B6ACB, dark: 0x4B6ACB)
         case .onSelection: Swatch(light: 0xF7F8FE, dark: 0xF7F8FE)
-        case .main: Swatch(light: 0xA9BBFF, dark: 0xA9BBFF)
-        case .onMain: Swatch(light: 0x121834, dark: 0x121834)
+        case .main: Swatch(light: 0xFFD23F, dark: 0xFFD23F)
+        case .onMain: Swatch(light: 0x1F1A00, dark: 0x1F1A00)
         case .band: Swatch(light: 0x1B2247, dark: 0x161C3B)
         case .bandText: Swatch(light: 0xE6E9F8, dark: 0xE6E9F8)
         case .bandPrompt: Swatch(light: 0xBDC1D5, dark: 0xBCC0D2)
@@ -287,7 +287,7 @@ public struct Theme: Sendable, Equatable, Identifiable {
         }
     }
 
-    // heather is the plum built-in, moorland in bloom. It sets its own accent.
+    // heather is the plum built-in, moorland in bloom with marigold links and buttons. It sets its own accent.
     public static let heather = Theme(id: "heather", name: "Heather", accent: .theme) { token in
         switch token {
         case .page: Swatch(light: 0xFCF6FD, dark: 0x150D18)
@@ -300,11 +300,11 @@ public struct Theme: Sendable, Equatable, Identifiable {
         case .secondText: Swatch(light: 0x573D60, dark: 0xC4AFCB)
         case .rule: Swatch(light: 0xD7BCE0, dark: 0x523A5C)
         case .edge: Swatch(light: 0x96709F, dark: 0x9A7DA3)
-        case .link: Swatch(light: 0x9A4FBA, dark: 0xD9A0EE)
+        case .link: Swatch(light: 0x8A4B00, dark: 0xFFB95C)
         case .selection: Swatch(light: 0x9A4FBA, dark: 0x9A4FBA)
         case .onSelection: Swatch(light: 0xFCF6FD, dark: 0xFCF6FD)
-        case .main: Swatch(light: 0xE3B1F2, dark: 0xE3B1F2)
-        case .onMain: Swatch(light: 0x26112C, dark: 0x26112C)
+        case .main: Swatch(light: 0xFFA62B, dark: 0xFFA62B)
+        case .onMain: Swatch(light: 0x2A1500, dark: 0x2A1500)
         case .band: Swatch(light: 0x351B3D, dark: 0x2B1632)
         case .bandText: Swatch(light: 0xF3E6F6, dark: 0xF3E6F6)
         case .bandPrompt: Swatch(light: 0xCDBDD1, dark: 0xCBBCCF)

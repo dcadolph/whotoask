@@ -57,7 +57,7 @@ extension ViewTests {
             await search.hosted.steady()
             let rep = try search.hosted.render()
             #expect(Self.hex(rep, x: 390, y: 4) == 0x1F3322)
-            #expect(Self.hex(rep, x: 390, y: 57) == 0xB5DC7A)
+            #expect(Self.hex(rep, x: 390, y: 57) == 0xF2789A)
             #expect(Self.hex(rep, x: 396, y: 70) == 0xF7FBF3)
             search.hosted.expectUntouched()
         }

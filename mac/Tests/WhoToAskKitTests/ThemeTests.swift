@@ -199,7 +199,7 @@ struct ThemeTests {
     @Test func paletteUnderMoss() {
         let cases: [(Token, UInt32)] = [
             (Palette.listPane, 0xE8F1E0), (Palette.chipFill, 0xE8F1E0), (Palette.behindSidebar, 0xD8E6CD),
-            (Palette.accent, 0x38803C), (Palette.main, 0xB5DC7A), (Palette.mainLabel, 0x15240F),
+            (Palette.accent, 0xB0285A), (Palette.main, 0xF2789A), (Palette.mainLabel, 0x2A0612),
             (Palette.owlBand, 0x1F3322), (Palette.rowRule, 0xC0D3B1), (Palette.bandPlaceholder, 0xC0CBBA),
         ]
         for (token, want) in cases {

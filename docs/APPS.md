@@ -249,8 +249,10 @@ Settings window's ground, cards, and labels, field prompts, focus rings, and the
 draws, such as dialogs and the open panel, keep the system's look.
 
 Five themes ship with the app. Socrates, the default, is the browns and oranges above and follows
-the system accent. Moss is green, Tide is teal, Dusk is blue, and Heather is plum, and each of the
-four uses its own selection color as its accent. Every built-in holds the same red for failure and
+the system accent. Moss is green with raspberry, Tide is teal with coral, Dusk is blue with yellow,
+and Heather is plum with marigold. Each of the four draws its first color on the window and the
+picked row and uses it as its accent, and draws its second color on links, the main button, and
+the question line. Every built-in holds the same red for failure and
 the same green and orange for the marks, so a failed source and a set-up source read the same in
 every theme.
 

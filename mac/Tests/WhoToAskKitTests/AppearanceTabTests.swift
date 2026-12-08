@@ -149,7 +149,7 @@ extension ViewTests {
             let rep = try window.tab.hosted.render()
             let points: [(String, CGFloat, CGFloat, String)] = [
                 ("band, light", 410, 40, "12303A"), ("band, dark", 596, 40, "0F262E"),
-                ("question line, light", 300, 63, "7FD6EA"), ("question line, dark", 486, 63, "7FD6EA"),
+                ("question line, light", 300, 63, "FF8A65"), ("question line, dark", 486, 63, "FF8A65"),
                 ("backdrop, light", 238, 150, "CFE4EA"), ("backdrop, dark", 424, 150, "1F3138"),
                 ("pane, light", 260, 185, "E2F0F4"), ("pane, dark", 446, 185, "142329"),
                 ("selection, light", 290, 76, "1A7A96"), ("selection, dark", 476, 76, "1A7A96"),
@@ -259,25 +259,25 @@ extension ViewTests {
         }
 
         // Test 7: A typed change that fails a pair saves nothing: the store and defaults keep
-        // Moss's light page, #F7FBF3, while the preview shows the draft's #E0FCF6, and the line
-        // under the list says Not saved and names link on page in light at 4.49, never rounded up
-        // to 4.50. Revert puts the preview back.
+        // Moss's light page, #F7FBF3, while the preview shows the draft's #D7E7DF, and the line
+        // under the list says Not saved and names control edge on page in light at 2.99, never
+        // rounded up to 3.00. Revert puts the preview back.
         @Test func failingChangeHolds() async throws {
             let window = try AppearanceWindow.open { try $0.duplicate("moss") }
             defer { window.close() }
-            try window.type("#E0FCF6", into: try window.field("#F7FBF3"))
+            try window.type("#D7E7DF", into: try window.field("#F7FBF3"))
             try await Task.sleep(for: .milliseconds(300))
             #expect(window.store.current[.page].light == 0xF7FBF3)
             #expect(window.saved()[.page].light == 0xF7FBF3)
-            #expect(window.store.draft?[.page].light == 0xE0FCF6)
+            #expect(window.store.draft?[.page].light == 0xD7E7DF)
             #expect(AppearanceTab.failureText(window.store.draftFailures) == "Not saved. These colors are too close to "
-                + "read. Make each pair differ more, or click Revert.\nLink on Page in light: 4.49 to 1, needs 4.5.")
-            #expect(Self.hex(try window.tab.hosted.render(), 410, 185) == "E0FCF6")
+                + "read. Make each pair differ more, or click Revert.\nControl edge on Page in light: 2.99 to 1, needs 3.0.")
+            #expect(Self.hex(try window.tab.hosted.render(), 410, 185) == "D7E7DF")
             let shown = try window.text()
-            for words in ["Not saved", "Link on Page in light", "4.49 to 1", "Revert"] {
+            for words in ["Not saved", "Control edge on Page in light", "2.99 to 1", "Revert"] {
                 #expect(shown.contains(words), "\(words) in \(shown)")
             }
-            #expect(!shown.contains("4.50"))
+            #expect(!shown.contains("3.00"))
             window.store.revert()
             try await Task.sleep(for: .milliseconds(300))
             #expect(Self.hex(try window.tab.hosted.render(), 410, 185) == "F7FBF3")

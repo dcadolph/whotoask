@@ -330,23 +330,23 @@ struct ThemeStoreTests {
         let defaults = try Self.suite()
         let store = ThemeStore(defaults: defaults)
         var copy = try store.duplicate("moss")
-        copy[.page].light = 0xFFFFFF
+        copy[.text].light = 0x000000
         #expect(try store.edit(copy) == [])
         #expect(store.draft == nil)
-        #expect(ThemeStore(defaults: defaults).current[.page].light == 0xFFFFFF)
+        #expect(ThemeStore(defaults: defaults).current[.text].light == 0x000000)
 
         var failing = copy
-        failing[.page].light = 0xE0FCF6
+        failing[.link].light = 0xB3585A
         let failures = try store.edit(failing)
         #expect(failures.map(\.name) == ["link on page, light"])
         #expect(store.draft == failing)
-        #expect(store.shown[.page].light == 0xE0FCF6)
-        #expect(store.current[.page].light == 0xFFFFFF)
+        #expect(store.shown[.link].light == 0xB3585A)
+        #expect(store.current[.link].light == 0xB0285A)
         #expect(store.draftFailures.map(\.name) == ["link on page, light"])
-        #expect(ThemeStore(defaults: defaults).current[.page].light == 0xFFFFFF)
+        #expect(ThemeStore(defaults: defaults).current[.link].light == 0xB0285A)
         store.revert()
         #expect(store.draft == nil)
-        #expect(store.shown[.page].light == 0xFFFFFF)
+        #expect(store.shown[.link].light == 0xB0285A)
     }
 
     // Test 17: The draft goes when another theme is put in use or the theme's colors are reset,
@@ -354,7 +354,7 @@ struct ThemeStoreTests {
     @Test func draftLifetime() throws {
         let store = ThemeStore(defaults: try Self.suite())
         var copy = try store.duplicate("moss")
-        copy[.page].light = 0xE0FCF6
+        copy[.link].light = 0xB3585A
         try store.edit(copy)
         try store.rename(copy.id, to: "Lichen")
         #expect(store.draft?.name == "Lichen")
