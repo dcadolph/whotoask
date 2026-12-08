@@ -88,21 +88,34 @@ public struct SourceCard: Identifiable, Equatable, Sendable {
         if !slots.isEmpty {
             return slots.contains(where: placed.contains) ? .setUp : .notSetUp
         }
-        guard SecretName.required(by: source).allSatisfy(saved.contains) else { return .notSetUp }
+        guard SecretName.required(by: source).allSatisfy(saved.contains) else {
+            // A card that signs in and holds everything a person types needs only the sign-in.
+            if !signedIn.isEmpty, secrets.allSatisfy(saved.contains) {
+                return .needs("Needs sign-in")
+            }
+            return .notSetUp
+        }
         if let need = scopes.need(source) {
             return .needs(need.badge)
         }
         return .setUp
     }
 
-    // segment is the card's label in the row of source buttons, its title with a check mark when
-    // state is set up, so which sources are set up shows without opening each one.
-    public func segment(_ state: CardState) -> String {
-        state == .setUp ? "\(title) ✓" : title
+    // reads says in one line what the card's source gives WhoToAsk, under the card's rows.
+    public var reads: String {
+        switch source {
+        case "slack": "Channels, what they are about, and who is active on each topic."
+        case "teams": "Your teams' channels and who is active on each topic. Chats and files are never read."
+        case "github": "Who writes, reviews, and is assigned work in each repository."
+        case "jira": "Who is assigned and who reports issues in each project."
+        case "confluence": "Who writes and edits pages in each space."
+        case "pagerduty": "Every service and who is on call for it now."
+        default: "The org chart, commit history, and code owners on this Mac."
+        }
     }
 }
 
-// CardState is what a source card says beside its title.
+// CardState is what the source list says under a card's title.
 public enum CardState: Equatable, Sendable {
     // notSetUp is a token card missing a secret its source needs, or the places card with nothing
     // picked.
@@ -112,4 +125,13 @@ public enum CardState: Equatable, Sendable {
     case needs(String)
     // setUp is a card Index Now reads.
     case setUp
+
+    // words is the state as the source list says it under the card's title.
+    public var words: String {
+        switch self {
+        case .notSetUp: "Not set up"
+        case .needs(let what): what
+        case .setUp: "Set up"
+        }
+    }
 }

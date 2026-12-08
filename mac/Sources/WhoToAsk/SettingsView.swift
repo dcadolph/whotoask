@@ -62,13 +62,16 @@ struct SettingsView: View {
     @State private var confirmingClear = false
     // confirmingReset shows the Reset WhoToAsk confirmation.
     @State private var confirmingReset = false
-    // sourceTitle is the title of the card the Sources tab shows, the first card until one is picked.
-    @State private var sourceTitle = SourceCard.all[0].title
     // unsaved holds what is typed and not yet saved in the fields that are not secure, such as a
     // site address, by secret name, so switching cards keeps it.
     @State private var unsaved: [String: String] = [:]
     // teamsSignIn shows Microsoft's sign-in page for the Microsoft Teams card.
     @State private var teamsSignIn = TeamsSignIn()
+    // teamsTyped holds exactly what is typed in the Teams card's two ID fields, by secret name,
+    // while the model stores each one trimmed as it is typed.
+    @State private var teamsTyped: [String: String] = [:]
+    // copied names the copy button pressed in the last two seconds, which reads Copied.
+    @State private var copied: String?
 
     // init shows model on tab, General unless another is given.
     init(model: SettingsModel, tab: SettingsTab = .general) {
@@ -146,27 +149,27 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
-    // sources shows a button per source across the top and, under it, the picked card with its
-    // fields and whether it is set up.
+    // sources shows the list of sources down the left, each with whether it is set up, and beside
+    // it the picked source's card, its rows over a footer saying what the source reads. The list
+    // and the card share their top edge, and the card's edges stay put for every source and state.
     private var sources: some View {
-        let card = SourceCard.pick(sourceTitle)
-        return VStack(spacing: 0) {
-            Picker("Source", selection: $sourceTitle) {
-                ForEach(SourceCard.all) { Text($0.segment(state($0))).tag($0.title) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .padding([.horizontal, .top], 20)
+        let card = SourceCard.pick(model.source)
+        return HStack(alignment: .top, spacing: 0) {
+            SourceList(picked: $model.source, states: SourceCard.all.map(model.state(of:)))
+                .frame(width: SourcesGrid.list)
+                .padding([.leading, .top], SourcesGrid.inset)
             Form {
                 Section {
-                    fields(card)
-                } header: {
-                    HStack {
-                        Label(card.title, systemImage: card.symbol)
-                        Spacer()
-                        badge(state(card))
+                    Group { fields(card) }.frame(minHeight: SourcesGrid.row)
+                } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(card.reads)
+                        if let note = footer(card) {
+                            Text(note)
+                        }
                     }
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .id(card.id)
             }
@@ -174,9 +177,13 @@ struct SettingsView: View {
         }
     }
 
-    // state says whether card holds what its source needs, from what is saved and picked now.
-    private func state(_ card: SourceCard) -> CardState {
-        card.state(saved: model.saved, placed: Set(model.placeNames.keys), scopes: model.scopes)
+    // footer is the second line under card's rows, nil when it needs none. The Teams card says
+    // its IDs are no secret until a sign-in is stored, and then how the sign-in lasts.
+    private func footer(_ card: SourceCard) -> String? {
+        guard card.source == "teams" else { return nil }
+        return model.teamsSignedIn
+            ? "WhoToAsk renews the sign-in each time it reads Teams. After 90 days without a read, sign in again."
+            : "Neither ID is a secret."
     }
 
     // kept is where a field that is not secure keeps what is typed in it, nil for a secure field,
@@ -186,81 +193,182 @@ struct SettingsView: View {
         return Binding(get: { unsaved[name, default: ""] }, set: { unsaved[name] = $0 })
     }
 
-    // fields are the rows of card: its places, its secrets, then what its source reads.
+    // fields are the rows of card: its places, its secrets, then what its source reads. The Teams
+    // card draws its own rows.
     @ViewBuilder
     private func fields(_ card: SourceCard) -> some View {
         ForEach(card.slots, id: \.self) { slot in
             PlaceRow(label: placeLabel(slot), slot: slot, model: model)
         }
-        ForEach(card.secrets, id: \.self) { name in
-            let (label, secure) = secretLabel(name)
-            SecretRow(label: label, name: name, model: model, secure: secure,
-                      kept: kept(name, secure: secure))
+        if card.source == "teams" {
+            teamsRows
+        } else {
+            ForEach(card.secrets, id: \.self) { name in
+                let (label, secure) = secretLabel(name)
+                SecretRow(label: label, name: name, model: model, secure: secure,
+                          kept: kept(name, secure: secure))
+            }
         }
         switch card.source {
         case "github":
-            TextField("Repositories", text: $model.scopes.githubRepos, prompt: Text("owner/name, owner/name"))
-            TextField("Or every repository in org", text: $model.scopes.githubOrg)
+            TextField("Repositories", text: $model.scopes.githubRepos, prompt: prompt("owner/name, owner/name"))
+                .help("The repositories to read, as owner/name, separated by commas")
+            TextField("Organization", text: $model.scopes.githubOrg, prompt: prompt("Every repository in it"))
+                .help("A GitHub organization whose every repository is read")
         case "jira":
-            TextField("Projects", text: $model.scopes.jiraProjects, prompt: Text("KEY, KEY"))
+            TextField("Projects", text: $model.scopes.jiraProjects, prompt: prompt("KEY, KEY"))
+                .help("The Jira project keys to read, separated by commas")
             Toggle("Server or Data Center", isOn: $model.scopes.jiraServer)
+                .help("Turn on for a Jira site your company runs itself rather than Jira Cloud")
         case "confluence":
-            TextField("Spaces", text: $model.scopes.confluenceSpaces, prompt: Text("KEY, KEY"))
+            TextField("Spaces", text: $model.scopes.confluenceSpaces, prompt: prompt("KEY, KEY"))
+                .help("The Confluence space keys to read, separated by commas")
             Toggle("Server or Data Center", isOn: $model.scopes.confluenceServer)
-        case "teams":
-            teamsSignInRow
+                .help("Turn on for a Confluence site your company runs itself rather than Confluence Cloud")
         default:
             EmptyView()
         }
     }
 
-    // teamsSignInRow holds Sign In, enabled once the tenant and client ID are typed or saved, Sign
-    // Out once a sign-in is stored, and under them whether one is.
-    private var teamsSignInRow: some View {
-        VStack(alignment: .leading, spacing: 4) {
+    // teamsRows are the Microsoft Teams card's rows, each one line but for a field's shape hint
+    // and the note. Until a sign-in is stored they read in the order a person acts: ask the admin,
+    // the two IDs, which save as typed and hold still while a sign-in runs, and Sign In. Once
+    // signed in the IDs are read-only text and the account row holds Sign Out, with Sign In Again
+    // beside it after Microsoft refused the stored sign-in. A note on the last sign-in that did not
+    // go through follows. No button is the default, so Return never opens Microsoft's page.
+    @ViewBuilder
+    private var teamsRows: some View {
+        let signedIn = model.teamsSignedIn
+        let refused = model.teamsSignInRefused
+        if !signedIn {
+            LabeledContent("Ask your admin for the two IDs") {
+                CopyButton(title: "Copy Request", copied: copied == "request") {
+                    copy(TeamsSetup.request(redirect: Core.teamsRedirect.absoluteString), as: "request")
+                }
+                .help("Copy a note for your Microsoft admin that says what to register and which two IDs to send back")
+            }
+        }
+        ForEach(SettingsModel.teamsIDNames, id: \.self) { name in
+            let label = secretLabel(name).0
+            let entra = name == SecretName.teamsTenant ? TeamsSetup.tenantLabel : TeamsSetup.clientLabel
+            if signedIn {
+                LabeledContent(label) {
+                    Text(model.teamsIDs[name] ?? "")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+                .help("The \(entra) of your organization's WhoToAsk registration in Microsoft Entra. Sign out to change it.")
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField(label, text: teamsField(name), prompt: prompt(entra))
+                    if let hint = TeamsSetup.hint(name, teamsText(name)) {
+                        Text(hint).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(model.signingInToTeams)
+                .help("The \(entra) of your organization's WhoToAsk registration in Microsoft Entra")
+            }
+        }
+        LabeledContent("Microsoft account") {
             HStack {
-                Button("Sign In") { signInToTeams() }
-                    .disabled(!model.canSignInToTeams(typed: unsaved) || model.busy != nil)
-                    .help("Sign in to Microsoft Teams in a Microsoft page over this window")
-                if model.teamsSignedIn {
+                if signedIn {
+                    if refused {
+                        Button("Sign In Again…") { signInToTeams() }
+                            .disabled(model.busy != nil)
+                            .help("Sign in again with the same two IDs, since Microsoft refused the stored sign-in")
+                    }
                     Button("Sign Out") { Task { await model.signOutOfTeams() } }
                         .disabled(model.busy != nil)
-                        .help("Delete the stored Microsoft Teams sign-in from this Mac")
+                        .help("Delete the Microsoft Teams sign-in from this Mac. The two IDs and what is already indexed stay.")
+                } else {
+                    let ready = model.canSignInToTeams(typed: teamsTyped)
+                    Button("Sign In…") { signInToTeams() }
+                        .disabled(!ready || model.busy != nil)
+                        .help(ready ? "Sign in with your work account on Microsoft's sign-in page" : "Add both IDs first")
                 }
-                Spacer()
             }
-            Text(model.teamsSignedIn ? "Signed in." : "Not signed in.")
-                .font(.caption).foregroundStyle(.secondary)
+        }
+        if !signedIn || refused, let trouble = model.teamsTrouble {
+            teamsNote(trouble)
         }
     }
 
-    // signInToTeams signs in with what the Teams card holds and, once this sign-in is stored,
-    // clears the typed tenant and client ID, which are stored with it.
+    // teamsNote says why the last Teams sign-in did not go through and what to do. Its title starts
+    // on the rows' text edge with an orange glyph after it, and the color is in the glyph only. A
+    // closed sign-in gets no glyph, since closing it may have been the person's own choice. Copy
+    // Details sits on the title line when the admin can help, and the detail runs the card's width
+    // under it.
+    private func teamsNote(_ trouble: TeamsTrouble) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(trouble.title)
+                if trouble.warns {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                if trouble.forAdmin {
+                    Spacer(minLength: 16)
+                    CopyButton(title: "Copy Details", copied: copied == "details") {
+                        copy(TeamsSetup.details(
+                            trouble, tenant: teamsText(SecretName.teamsTenant),
+                            clientID: teamsText(SecretName.teamsClientID),
+                            redirect: Core.teamsRedirect.absoluteString
+                        ), as: "details")
+                    }
+                    .help("Copy what happened, both IDs, and the likely fix, to send to your admin")
+                }
+            }
+            Text(trouble.detail)
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+        }
+    }
+
+    // teamsText is what the Teams field for name shows: what is typed, else what is stored.
+    private func teamsText(_ name: String) -> String {
+        teamsTyped[name] ?? model.teamsIDs[name] ?? ""
+    }
+
+    // teamsField is the Teams ID field for name. It shows what is typed and stores it as typed.
+    private func teamsField(_ name: String) -> Binding<String> {
+        Binding(get: { teamsText(name) }, set: { value in
+            teamsTyped[name] = value
+            model.setTeamsID(name, value)
+        })
+    }
+
+    // signInToTeams signs in with the two IDs the Teams card shows and, once this sign-in is
+    // stored, lets the fields fall back to what is stored. Cancel in the outcome strip closes the
+    // sign-in page.
     private func signInToTeams() {
-        let tenant = unsaved[SecretName.teamsTenant, default: ""]
-        let clientID = unsaved[SecretName.teamsClientID, default: ""]
+        guard model.canSignInToTeams(typed: teamsTyped), model.busy == nil else { return }
+        let tenant = teamsText(SecretName.teamsTenant)
+        let clientID = teamsText(SecretName.teamsClientID)
+        let page = teamsSignIn
         Task {
-            if await model.signInToTeams(tenant: tenant, clientID: clientID, authenticate: teamsSignIn.authenticate) {
-                unsaved[SecretName.teamsTenant] = nil
-                unsaved[SecretName.teamsClientID] = nil
+            if await model.signInToTeams(tenant: tenant, clientID: clientID, authenticate: page.authenticate,
+                                         stop: page.cancel) {
+                teamsTyped = [:]
             }
         }
     }
 
-    // badge says whether a card holds what its source needs, and what to add when only the scope
-    // is missing.
-    private func badge(_ state: CardState) -> some View {
-        Group {
-            switch state {
-            case .setUp:
-                Label("Set up", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-            case .needs(let what):
-                Label(what, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
-            case .notSetUp:
-                Text("Not set up").foregroundStyle(.secondary)
-            }
+    // prompt is a field's prompt, drawn fainter than a value so an empty field never reads as filled.
+    private func prompt(_ text: String) -> Text {
+        Text(text).foregroundStyle(.tertiary)
+    }
+
+    // copy puts text on the pasteboard and has the button named what read Copied for two seconds.
+    private func copy(_ text: String, as what: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copied = what
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if copied == what { copied = nil }
         }
-        .font(.caption)
     }
 
     // placeLabel names slot.
@@ -353,6 +461,7 @@ struct SettingsView: View {
     @ViewBuilder
     private var activity: some View {
         if model.busy != nil || !model.lines.isEmpty {
+            Divider()
             VStack(alignment: .leading, spacing: 4) {
                 if let busy = model.busy {
                     HStack {
@@ -364,16 +473,18 @@ struct SettingsView: View {
                         }
                     }
                     if let progress = model.progress {
-                        Text(progress).font(.caption).foregroundStyle(.secondary)
+                        Text(progress).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle)
                     }
                 }
                 ForEach(model.lines, id: \.self) { line in
-                    Text(line).font(.caption).textSelection(.enabled)
+                    Text(line).textSelection(.enabled)
                 }
             }
+            .font(.callout)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
+            .padding(.horizontal, SourcesGrid.edge)
+            .padding(.vertical)
         }
     }
 
@@ -414,8 +525,10 @@ struct PlaceRow: View {
             Spacer()
             Text(model.placeNames[slot] ?? "None").foregroundStyle(.secondary)
             Button("Pick…") { pick() }.disabled(model.busy != nil || model.status?.sample == true)
+                .help("Pick the \(label) WhoToAsk reads and index it now")
             if model.placeNames[slot] != nil {
                 Button("Forget") { Task { await model.forgetPlace(slot) } }
+                    .help("Stop reading this \(label). What is already indexed stays.")
             }
         }
     }
@@ -456,7 +569,8 @@ struct SecretRow: View {
     var body: some View {
         HStack {
             Group {
-                let prompt = Text(model.has(name) ? "Saved" : "Not set")
+                let prompt = model.has(name)
+                    ? Text("Saved").foregroundStyle(.secondary) : Text("Not set").foregroundStyle(.tertiary)
                 if secure {
                     SecureField(label, text: text, prompt: prompt)
                 } else {
@@ -465,8 +579,10 @@ struct SecretRow: View {
             }
             .onSubmit(save)
             Button("Save", action: save).disabled(text.wrappedValue.isEmpty)
+                .help("Keep the \(label) in the Keychain on this Mac")
             if model.has(name) {
                 Button("Forget") { Task { await model.forgetSecret(name) } }
+                    .help("Delete the \(label) from this Mac. What is already indexed stays.")
             }
         }
     }
@@ -484,5 +600,175 @@ struct SecretRow: View {
             model.saveSecret(name, value)
         }
         text.wrappedValue = ""
+    }
+}
+
+// SourcesGrid holds the measures the Sources tab lines up on.
+enum SourcesGrid {
+    // list is the width of the source list.
+    static let list: CGFloat = 176
+    // inset is the space a grouped form keeps around its cards, which the source list keeps too,
+    // so its left and top edges sit where a card's would.
+    static let inset: CGFloat = 20
+    // edge is how far in from the window the cards of every tab start, where the outcome strip
+    // starts too.
+    static let edge: CGFloat = 36
+    // row is the least height of what a card's row holds, the height of a button, so a row of
+    // text, a field, or a switch is as tall as one with a button.
+    static let row: CGFloat = 24
+    // cardFill is the fill a grouped form draws its card with, which the source list's box is
+    // drawn with too. No system color gives it, so it is the form's own gray in each appearance,
+    // and a test checks it against the form's card in both.
+    static let cardFill = Color(nsColor: NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return NSColor(srgbRed: dark ? 37 / 255 : 247 / 255, green: dark ? 37 / 255 : 247 / 255,
+                       blue: dark ? 37 / 255 : 247 / 255, alpha: 1)
+    })
+    // card is the shape of a grouped form's card, which the source list's box takes too.
+    static let card = RoundedRectangle(cornerRadius: 12, style: .continuous)
+}
+
+// CopyButton is a button that copies, reading Copied for a moment after a press and keeping its
+// width while it does.
+struct CopyButton: View {
+    // title is what the button says before a press.
+    let title: String
+    // copied is true for the moment after a press.
+    let copied: Bool
+    // action copies.
+    let action: () -> Void
+
+    // body lays both words over each other so the wider one sets the width, and shows one.
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Text(title).opacity(copied ? 0 : 1)
+                Text("Copied").opacity(copied ? 1 : 0)
+            }
+        }
+        .accessibilityLabel(copied ? "Copied" : title)
+    }
+}
+
+// SourceList is the list of sources: one row each, the picked one filled, in a box drawn like a
+// card of a grouped form. It takes the keyboard focus as it shows, as a settings sidebar does, so
+// Up and Down move the pick at once. The picked row is filled with the accent color while the
+// list has the focus and gray otherwise, which shows the focus, so no ring is drawn.
+struct SourceList: View {
+    // picked is the title of the source showing.
+    @Binding var picked: String
+    // states says whether each source holds what it needs, in the order of SourceCard.all. They
+    // come in as values, not a function, so SwiftUI sees them change and redraws the rows.
+    let states: [CardState]
+    // focused is whether the list holds the keyboard focus.
+    @FocusState private var focused: Bool
+
+    // body stacks the rows and moves the pick with the Up and Down arrow keys.
+    var body: some View {
+        VStack(spacing: 2) {
+            ForEach(Array(zip(SourceCard.all, states)), id: \.0.id) { card, state in
+                SourceRow(card: card, state: state, picked: card.title == picked, focused: focused) {
+                    picked = card.title
+                }
+            }
+        }
+        .padding(6)
+        .background(SourcesGrid.cardFill, in: SourcesGrid.card)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onAppear { focused = true }
+        .onMoveCommand { direction in
+            let titles = SourceCard.all.map(\.title)
+            guard let at = titles.firstIndex(of: picked) else { return }
+            switch direction {
+            case .up where at > 0: picked = titles[at - 1]
+            case .down where at < titles.count - 1: picked = titles[at + 1]
+            default: break
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Sources")
+        .help("The sources WhoToAsk reads. Up and Down move between them.")
+    }
+}
+
+// SourceRow is one source in the source list: its symbol, its title, and under the title whether
+// it is set up, the only place the tab says so.
+struct SourceRow: View {
+    // card is the source.
+    let card: SourceCard
+    // state is whether the source holds what it needs.
+    let state: CardState
+    // picked is true for the source showing.
+    let picked: Bool
+    // focused is true while the list holds the keyboard focus.
+    let focused: Bool
+    // pick shows the source.
+    let pick: () -> Void
+
+    // active is whether the window is the key window, since a list in a window behind others
+    // shows its pick in gray, as every Mac list does.
+    @Environment(\.controlActiveState) private var active
+
+    // lit is true for the picked row while the list holds the focus in the key window, drawn
+    // white on the accent.
+    private var lit: Bool { picked && focused && active == .key }
+
+    // body shows the symbol beside the title and the state, with the state's mark always taking
+    // its slot so every state's words start on one edge.
+    var body: some View {
+        Button(action: pick) {
+            HStack(spacing: 8) {
+                Image(systemName: card.symbol)
+                    .foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(card.title)
+                        .foregroundStyle(lit ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    HStack(spacing: 3) {
+                        Image(systemName: mark).foregroundStyle(lit ? AnyShapeStyle(.white) : tint)
+                        Text(state.words)
+                            .foregroundStyle(lit ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                    }
+                    .font(.caption)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(fill, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(card.title), \(state.words)")
+        .accessibilityAddTraits(picked ? .isSelected : [])
+        .help("\(card.title): \(card.reads)")
+    }
+
+    // fill is the accent for the picked row while the list has the focus, gray for the picked row
+    // otherwise, and nothing for the rest.
+    private var fill: AnyShapeStyle {
+        if lit { return AnyShapeStyle(Color.accentColor) }
+        return picked ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear)
+    }
+
+    // mark is the symbol before the state: a check for a set-up source, an exclamation mark for
+    // one that needs something, and an empty circle for one not set up.
+    private var mark: String {
+        switch state {
+        case .setUp: "checkmark.circle.fill"
+        case .needs: "exclamationmark.circle.fill"
+        case .notSetUp: "circle"
+        }
+    }
+
+    // tint is green for a set-up source, orange for one that needs something, and gray otherwise.
+    private var tint: AnyShapeStyle {
+        switch state {
+        case .setUp: AnyShapeStyle(.green)
+        case .needs: AnyShapeStyle(.orange)
+        case .notSetUp: AnyShapeStyle(.secondary)
+        }
     }
 }

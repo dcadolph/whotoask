@@ -138,26 +138,56 @@ purge as `whotoask forget`, exclusion list included. It is a view of the user's 
 nobody else a view of anything.
 
 Settings holds the tokens, Jira and Confluence sites, and scopes for each source, and the
-git folder, org chart CSV, and CODEOWNERS file it reads. Its Sources tab has one button per
-source: Folders and files, Slack, Microsoft Teams, GitHub, Jira, Confluence, and PagerDuty.
+git folder, org chart CSV, and CODEOWNERS file it reads. Its Sources tab lists the sources down
+the left: Folders and files, Slack, Microsoft Teams, GitHub, Jira, Confluence, and PagerDuty.
+Under each name the list says Set up, Not set up, or what the source still needs, such as Needs
+a repository, after a green, orange, or gray mark, and that is the only place the tab says it.
+Beside the list is the picked source's card, its rows over a line saying what the source reads.
+The list's box takes the card's fill and corner, the two share their top edge, the card keeps its
+place for every source, and every row of a card is at least as tall as one with a button. The
+list holds the keyboard focus as the tab opens, its picked row filled with the accent color while
+it does, and Up and Down move through it. A divider sits over the strip at the bottom where the
+running action and the last outcome show.
 Tokens go to the app's Keychain under the same names the command line reads from the
 environment. Scopes and picked places go there too, since they name what a person reads and the
 preferences file is plain.
 
 Microsoft Teams takes no typed token. Its card asks for the tenant ID and the client ID of the app
 registration your organization made, the recipe in `docs/CONNECT.md`, whose redirect URIs
-include `msauth.com.dcadolph.whotoask://auth`. Sign In turns on once both are filled in. It
-opens Microsoft's sign-in page in a sheet over the settings window. The page sends its answer
-back to that address, which the sheet catches, so the app runs no listener and needs no
-entitlement beyond the network client one it has. The core checks that the answer carries the
-state this sign-in drew, trades its code for a refresh token with the PKCE verifier and no
-secret, and stores the tenant, the client ID, and the refresh token in the Keychain under the
-names `whotoask connect teams` uses. The trade is a teams run in the host log. Under the button
-the card says "Signed in." or "Not signed in.". Sign Out deletes the stored sign-in and stops
-refreshing Teams, as forgetting a token does, and keeps the two IDs so Sign In works again at
-once. Closing the sheet signs in to nothing and says nothing. Each index and
-refresh of Teams stores the renewed refresh token Microsoft hands back, so a sign-in used at
-least once in 90 days does not expire.
+include `msauth.com.dcadolph.whotoask://auth`. Until a sign-in is stored, its first row, Ask
+your admin for the two IDs, holds Copy Request, which copies a note for the admin with that
+recipe, the redirect URI, the six permissions, and the two IDs to send back. The two IDs are
+plain fields whose prompts are the names the registration's Overview page gives them, Directory
+(tenant) ID and Application (client) ID. Each is saved to the Keychain as it is typed, so a
+person who closes Settings while waiting on their admin keeps them, and emptying a field forgets
+its ID. An ID counts only with the right shape: the client ID is 36 hex digits and dashes, and the
+tenant ID is that or a domain such as contoso.onmicrosoft.com. A field holding something else
+shows a short hint under it. With both IDs of the right shape stored and no sign-in the list says
+Needs sign-in, and Sign In… turns on. No button on the card is the default, so Return never opens
+Microsoft's page. Sign In… opens that page through the system's web sign-in, which macOS shows
+over the settings window or in the default browser after asking. While it is open the two fields
+hold still, and Cancel in the bottom strip closes it. The page sends its answer back to that
+address, which the system catches, so the app runs no listener and needs no entitlement beyond
+the network client one it has. The core
+checks that the answer carries the state this sign-in drew, trades its code for a refresh token
+with the PKCE verifier and no secret, and stores the tenant, the client ID, and the refresh token
+in the Keychain under the names `whotoask connect teams` uses. The trade is a teams run in the
+host log. Once signed in, the two IDs show as read-only text and the account row holds Sign Out,
+which deletes the stored sign-in and stops refreshing Teams, as forgetting a token does, and keeps
+the two IDs so Sign In works again at once. When the last read of Teams after the sign-in was made
+was refused for its sign-in, as when it ran out or the admin revoked it, the list says Needs
+sign-in in orange and Sign In Again… sits beside Sign Out. The app keeps the time of the last
+sign-in among its preferences for this, and Reset forgets it. A sign-in that does not go through
+leaves a note under the account row instead of a line in the bottom strip. It says in plain words
+what happened and what to do, read from the core's sentence and naming only what the card shows,
+with Copy Details when the fix is the admin's, such as consent the admin has not granted or a
+registration without offline_access. Editing an ID clears a note about an ID. A sign-in that
+closed before Microsoft answered leaves a plain note with no warning mark. It still offers Copy
+Details, since Microsoft keeps a missing consent or a redirect URI that does not match on its own
+page, and the details name both fixes. Each index and refresh of Teams stores the renewed refresh
+token Microsoft hands back, so a sign-in used at least once in 90 days does not expire, which the
+card says under its rows once signed in. Before that the line under its rows says neither ID is a
+secret.
 
 Index Now reads every source set up, Refresh Now replays every scope indexed before, and Clear Index deletes the index
 with the pins, saved asks, pages, and history.

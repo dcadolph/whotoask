@@ -115,8 +115,9 @@ struct SettingsLayoutTests {
     }
 
     // Test 8: The Microsoft Teams card types the tenant and client ID in plain fields and is set up
-    // only once a sign-in is stored beside them: not with none, not with two of the three in any
-    // pairing, and set up with all three. Its scope never holds it back.
+    // only once a sign-in is stored beside them. With both IDs and no sign-in it needs one, with
+    // either ID missing it is not set up whatever else is stored, and with all three it is set up.
+    // Its scope never holds it back.
     @Test func teamsCardState() throws {
         let teams = try #require(SourceCard.all.first { $0.source == "teams" })
         #expect(teams.title == "Microsoft Teams")
@@ -125,12 +126,22 @@ struct SettingsLayoutTests {
         #expect(teams.signedIn == [SecretName.teamsRefreshToken])
         #expect(teams.state(saved: [], placed: [], scopes: Scopes()) == .notSetUp)
         let three: [String] = [SecretName.teamsTenant, SecretName.teamsClientID, SecretName.teamsRefreshToken]
-        for left in three {
-            let two = Set(three.filter { $0 != left })
-            #expect(teams.state(saved: two, placed: [.git], scopes: Scopes()) == .notSetUp, "without \(left)")
+        for name in three {
+            #expect(teams.state(saved: [name], placed: [.git], scopes: Scopes()) == .notSetUp, "only \(name)")
+        }
+        let ids: Set<String> = [SecretName.teamsTenant, SecretName.teamsClientID]
+        #expect(teams.state(saved: ids, placed: [.git], scopes: Scopes()) == .needs("Needs sign-in"))
+        #expect(teams.state(saved: ids.union([SecretName.slackToken]), placed: [], scopes: Scopes()) == .needs("Needs sign-in"))
+        for id in ids {
+            let noID = Set(three.filter { $0 != id })
+            #expect(teams.state(saved: noID, placed: [], scopes: Scopes()) == .notSetUp, "without \(id)")
         }
         #expect(teams.state(saved: Set(three), placed: [], scopes: Scopes()) == .setUp)
         #expect(SecretName.required(by: "teams") == three)
+        for card in SourceCard.all where card.signedIn.isEmpty {
+            let all = Set(SourceCard.entered).subtracting(SecretName.required(by: card.source).suffix(1))
+            #expect(card.state(saved: all, placed: [], scopes: Scopes()) != .needs("Needs sign-in"), "\(card.title)")
+        }
     }
 
     // Test 3: The Privacy line says when the index is not open, and says the index is not
@@ -202,7 +213,7 @@ struct SettingsLayoutTests {
         #expect(model.lines == ["Nothing to refresh yet. Index something first."])
     }
 
-    // Test 5: A button's title picks its card, and a title no card has, or none, picks the first.
+    // Test 5: A source list row's title picks its card, and a title no card has, or none, picks the first.
     @Test func pick() {
         #expect(SourceCard.pick("Jira").title == "Jira")
         #expect(SourceCard.pick("PagerDuty").title == "PagerDuty")
@@ -213,20 +224,21 @@ struct SettingsLayoutTests {
         }
     }
 
-    // Test 7: A card's button carries a check mark only when the card is set up, and the button's
-    // title without it still picks the card.
-    @Test func segmentMarksSetUp() {
-        for card in SourceCard.all {
-            #expect(card.segment(.setUp) == "\(card.title) ✓")
-            #expect(card.segment(.notSetUp) == card.title)
-            #expect(card.segment(.needs("Needs a repository")) == card.title)
-            #expect(SourceCard.pick(card.title) == card)
+    // Test 7: The source list says each state in words under the card's title, and every card
+    // says in one sentence of its own what its source reads.
+    @Test func stateWordsAndReads() {
+        #expect(CardState.setUp.words == "Set up")
+        #expect(CardState.notSetUp.words == "Not set up")
+        #expect(CardState.needs("Needs a repository").words == "Needs a repository")
+        let saved: Set<String> = [SecretName.slackToken, SecretName.teamsTenant, SecretName.teamsClientID]
+        let words = SourceCard.all.map { $0.state(saved: saved, placed: [.csv], scopes: Scopes()).words }
+        #expect(words == ["Set up", "Set up", "Needs sign-in", "Not set up", "Not set up", "Not set up", "Not set up"])
+        let reads = SourceCard.all.map(\.reads)
+        #expect(Set(reads).count == reads.count)
+        for (card, line) in zip(SourceCard.all, reads) {
+            #expect(line.hasSuffix(".") && !line.contains(";") && !line.contains("\u{2014}"), "\(card.title): \(line)")
+            #expect(line.first?.isUppercase == true, "\(card.title): \(line)")
         }
-        let saved: Set<String> = [SecretName.slackToken]
-        let labels = SourceCard.all.map {
-            $0.segment($0.state(saved: saved, placed: [.csv], scopes: Scopes()))
-        }
-        let want = ["Folders and files ✓", "Slack ✓", "Microsoft Teams", "GitHub", "Jira", "Confluence", "PagerDuty"]
-        #expect(labels == want)
+        #expect(SourceCard.pick("Microsoft Teams").reads.hasSuffix("Chats and files are never read."))
     }
 }

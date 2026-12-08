@@ -9,19 +9,24 @@ import WhoToAskKit
 final class TeamsSignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
     // session is the sign-in showing now, kept until it ends.
     private var session: ASWebAuthenticationSession?
+    // finish answers the sign-in showing now, nil when none is.
+    private var finish: ((Result<URL?, Error>) -> Void)?
 
     // authenticate shows the sign-in page at page and returns the address it sent the browser
-    // back to, or nil when the person canceled. Any other failure throws.
+    // back to, or nil when the sign-in closed first: the person closed the page, canceled the alert
+    // asking to use it, or pressed Cancel. Any other failure throws.
     func authenticate(_ page: URL) async throws -> URL? {
         guard let scheme = Core.teamsRedirect.scheme else { return nil }
-        session?.cancel()
+        cancel()
         return try await withCheckedThrowingContinuation { cont in
             var resumed = false
             let finish: (Result<URL?, Error>) -> Void = { result in
                 guard !resumed else { return }
                 resumed = true
+                self.finish = nil
                 cont.resume(with: result)
             }
+            self.finish = finish
             let session = ASWebAuthenticationSession(url: page, callback: .customScheme(scheme)) { back, error in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
@@ -43,6 +48,14 @@ final class TeamsSignIn: NSObject, ASWebAuthenticationPresentationContextProvidi
                 finish(.failure(TeamsSignInError.notStarted))
             }
         }
+    }
+
+    // cancel closes the sign-in showing now, which answers it as closed. The session does not
+    // call back once canceled, so the answer is given here.
+    func cancel() {
+        session?.cancel()
+        session = nil
+        finish?(.success(nil))
     }
 
     // presentationAnchor is the settings window, where the sign-in page shows.

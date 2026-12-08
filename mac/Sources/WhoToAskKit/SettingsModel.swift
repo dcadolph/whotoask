@@ -302,6 +302,15 @@ public final class SettingsModel: ObservableObject {
     @Published public private(set) var saved: Set<String> = []
     // placeNames are the names of the picked places, by slot.
     @Published public private(set) var placeNames: [BookmarkSlot: String] = [:]
+    // teamsIDs are the stored Microsoft Teams tenant and client ID, by secret name. Neither is a
+    // secret, so the card shows them, and no other name is ever read into it.
+    @Published public private(set) var teamsIDs: [String: String] = [:]
+    // teamsTrouble is the last Microsoft Teams sign-in that did not go through, nil before any and
+    // after one that did.
+    @Published public private(set) var teamsTrouble: TeamsTrouble?
+    // source is the title of the card the Sources tab shows, kept here so the tab opens again on
+    // the source picked last.
+    @Published public var source = SourceCard.all[0].title
     // progress is the newest line of the run going now, nil when there is none yet.
     @Published public private(set) var progress: String?
     // canCancel reports whether the run going now can be stopped.
@@ -342,7 +351,14 @@ public final class SettingsModel: ObservableObject {
     nonisolated public static let sectionKey = "WhoToAskSection"
     // resetKeys are the settings Reset removes with everything else, since it returns the app to
     // a first install. Clear Index keeps them.
-    public static let resetKeys = [HistoryModel.keepKey, LastLook.key, sectionKey]
+    public static let resetKeys = [HistoryModel.keepKey, LastLook.key, sectionKey, teamsSignedInKey]
+    // teamsSignedInKey is the UserDefaults key the time of the last Teams sign-in is kept under,
+    // so a read refused before it no longer asks for another.
+    nonisolated public static let teamsSignedInKey = "WhoToAskTeamsSignedIn"
+    // teamsSigningIn names the sign-in run, so the card can tell it from any other.
+    public static let teamsSigningIn = "Signing in to Microsoft Teams"
+    // stopSignIn closes the sign-in page of the sign-in running now, nil when none is.
+    private var stopSignIn: (@MainActor () -> Void)?
     // onSample hears whether the index holds the sample company after each status read.
     public var onSample: ((Bool) -> Void)?
     // onEmpty hears whether the open index holds no one after each status read.
@@ -553,34 +569,127 @@ public final class SettingsModel: ObservableObject {
         has(SecretName.teamsRefreshToken)
     }
 
-    // canSignInToTeams reports whether the Teams card holds a tenant and a client id, each typed
-    // in typed, by secret name, or stored.
-    public func canSignInToTeams(typed: [String: String]) -> Bool {
-        [SecretName.teamsTenant, SecretName.teamsClientID].allSatisfy { name in
-            !(typed[name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || has(name)
+    // teamsIDNames are the secret names of the two IDs the Teams card shows and saves as typed.
+    public static let teamsIDNames = [SecretName.teamsTenant, SecretName.teamsClientID]
+
+    // setTeamsID stores value, trimmed, as the Teams tenant or client ID name, or deletes it when
+    // value is blank, so the card keeps an ID from the moment it is typed and a person who closes
+    // Settings while waiting on their admin finds it there. It writes that one name and touches
+    // no other secret or place, since the card calls it on every keystroke. Any other name is
+    // refused.
+    public func setTeamsID(_ name: String, _ value: String) {
+        guard Self.teamsIDNames.contains(name) else { return }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            secrets.delete(name)
+        } else {
+            do {
+                try secrets.set(name, trimmed)
+            } catch {
+                lines = ["Could not save to the Keychain: \(SearchModel.describe(error))"]
+            }
         }
+        let kept = secrets.get(name)
+        if teamsTrouble?.aboutIDs == true {
+            teamsTrouble = nil
+        }
+        teamsIDs[name] = kept
+        if kept != nil {
+            saved.insert(name)
+        } else {
+            saved.remove(name)
+        }
+    }
+
+    // canSignInToTeams reports whether the Teams card holds a tenant and a client id of the right
+    // shape, each typed in typed, by secret name, or stored.
+    public func canSignInToTeams(typed: [String: String]) -> Bool {
+        Self.teamsIDNames.allSatisfy { name in
+            let value = typed[name].flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+                ?? teamsIDs[name] ?? ""
+            return TeamsSetup.wellFormed(name, value)
+        }
+    }
+
+    // signingInToTeams reports whether a Teams sign-in is running now.
+    public var signingInToTeams: Bool { busy == Self.teamsSigningIn }
+
+    // teamsSignInRefused reports whether a Teams sign-in is stored and Microsoft refused it on the
+    // last read of Teams since it was made, as a sign-in that ran out or that the admin revoked.
+    public var teamsSignInRefused: Bool {
+        guard teamsSignedIn else { return false }
+        let at = defaults.object(forKey: Self.teamsSignedInKey) as? Date
+        return Self.teamsSignInRefused(status?.scopes ?? [], signedInAt: at)
+    }
+
+    // teamsSignInRefused reports whether scopes hold a Teams read refused for its sign-in after
+    // signedInAt, or at any time when no sign-in time is known. The engine words a refused
+    // sign-in this way whatever Microsoft's code, and tells the person to sign in on this card.
+    static func teamsSignInRefused(_ scopes: [IndexScope], signedInAt: Date?) -> Bool {
+        scopes.contains { scope in
+            guard scope.source == "teams", let error = scope.error,
+                  error.contains("Microsoft refused the Teams sign-in") else { return false }
+            guard let signedInAt else { return true }
+            guard let tried = scope.attemptedAt.flatMap(IndexFooter.date) else { return false }
+            return tried > signedInAt
+        }
+    }
+
+    // state says whether card holds what its source needs, as the source list says it: the
+    // card's own state from what is saved, picked, and scoped, except that the Teams card needs a
+    // sign-in again once Microsoft refused the stored one, and its two IDs count only when they
+    // have the right shape.
+    public func state(of card: SourceCard) -> CardState {
+        let state = card.state(saved: saved, placed: Set(placeNames.keys), scopes: scopes)
+        guard card.source == "teams" else { return state }
+        if teamsSignInRefused {
+            return .needs("Needs sign-in")
+        }
+        if state == .needs("Needs sign-in"), !canSignInToTeams(typed: [:]) {
+            return .notSetUp
+        }
+        return state
     }
 
     // signInToTeams signs in to Microsoft Teams with the tenant and client id typed on the card,
     // or the ones stored when a field is left empty. authenticate shows Microsoft's sign-in page at
     // the address it is given and returns the address the page sent the browser back to, or nil
-    // when the person canceled. The core checks the answer, trades its code for the sign-in under
-    // the host log, and stores the tenant, the client id, and the sign-in in the Keychain. A
-    // canceled sign-in says nothing, and a failed one says the core's sentence. Nothing runs while
-    // another action is going. It reports whether this sign-in was stored.
+    // when the sign-in closed first. stop closes the page, and Cancel calls it, which ends the
+    // sign-in with no note. The core checks the answer, trades its code for the sign-in under the
+    // host log, and stores the tenant, the client id, and the sign-in in the Keychain, with the
+    // time it was made. A sign-in that did not go through, a closed page included, is kept in
+    // teamsTrouble for the card's note and puts no line in the outcome strip, so it shows once.
+    // Nothing runs while another action is going. It reports whether this sign-in was stored.
     @discardableResult
     public func signInToTeams(tenant: String, clientID: String,
-                              authenticate: @escaping @MainActor (URL) async throws -> URL?) async -> Bool {
+                              authenticate: @escaping @MainActor (URL) async throws -> URL?,
+                              stop: (@MainActor () -> Void)? = nil) async -> Bool {
         let tenant = typedOrStored(tenant, SecretName.teamsTenant)
         let clientID = typedOrStored(clientID, SecretName.teamsClientID)
         var stored = false
-        await run("Signing in to Microsoft Teams", cancelable: false) { core in
-            let page = try await core.teamsSignInStart(tenant: tenant, clientID: clientID)
-            guard let back = try await authenticate(page) else { return [] }
-            defer { self.readSaved() }
-            try await core.teamsSignInFinish(back, now: self.clock())
-            stored = true
-            return ["Signed in to Microsoft Teams. Index Now reads it."]
+        var trouble: TeamsTrouble?
+        await run(Self.teamsSigningIn, cancelable: stop != nil) { core in
+            self.teamsTrouble = nil
+            self.stopSignIn = stop
+            defer { self.stopSignIn = nil }
+            do {
+                let page = try await core.teamsSignInStart(tenant: tenant, clientID: clientID)
+                guard let back = try await authenticate(page) else {
+                    trouble = .closed
+                    return []
+                }
+                defer { self.readSaved() }
+                try await core.teamsSignInFinish(back, now: self.clock())
+                self.defaults.set(self.clock(), forKey: Self.teamsSignedInKey)
+                stored = true
+                return ["Signed in to Microsoft Teams. Index Now reads it."]
+            } catch {
+                trouble = TeamsTrouble(describing: SearchModel.describe(error))
+                return []
+            }
+        }
+        if let trouble, !canceled {
+            teamsTrouble = trouble
         }
         return stored
     }
@@ -621,6 +730,7 @@ public final class SettingsModel: ObservableObject {
             }
             scopes = Scopes()
             secrets.delete(SecretName.scopes)
+            teamsTrouble = nil
             readSaved()
         } catch {
             lines = [SearchModel.describe(error)]
@@ -1072,6 +1182,7 @@ public final class SettingsModel: ObservableObject {
         canceled = true
         canCancel = false
         progress = "Canceling"
+        stopSignIn?()
         Task { await keepCanceling() }
     }
 
@@ -1159,6 +1270,11 @@ public final class SettingsModel: ObservableObject {
     // readSaved reads which secrets and places the stores hold.
     private func readSaved() {
         saved = Set(SourceCard.stored.filter { secrets.get($0) != nil })
+        var ids: [String: String] = [:]
+        for name in Self.teamsIDNames {
+            ids[name] = secrets.get(name)
+        }
+        teamsIDs = ids
         var named: [BookmarkSlot: String] = [:]
         for slot in BookmarkSlot.allCases where places.has(slot) {
             if let url = try? places.resolve(slot) {

@@ -187,15 +187,16 @@ extension ViewTests {
             }
         }
 
-        // Test 5: Clear Index keeps the History switch, the last look, and the window's section,
-        // and says it deletes the history. Reset removes all three, and the switch is back on
-        // without being written.
+        // Test 5: Clear Index keeps the History switch, the last look, the window's section, and
+        // when Teams was signed in, and says it deletes the history. Reset removes all four, and the
+        // switch is back on without being written.
         @Test func resetForgetsSwitch() async throws {
             #expect(SettingsView.clearSentence == "This deletes everything WhoToAsk has indexed on this Mac, with your "
                 + "pins, saved asks, pages, and history. Your tokens and picked folders stay, so Index Now can build "
                 + "it again.")
             #expect(SidebarItem.storeKey == SettingsModel.sectionKey)
-            #expect(Set(SettingsModel.resetKeys) == [HistoryModel.keepKey, LastLook.key, SidebarItem.storeKey])
+            #expect(Set(SettingsModel.resetKeys) == [HistoryModel.keepKey, LastLook.key, SidebarItem.storeKey,
+                                                     SettingsModel.teamsSignedInKey])
             let defaults = try #require(UserDefaults(suiteName: "whotoask-test-\(UUID().uuidString)"))
             let dir = tempDir("whotoask-reset")
             defer { try? FileManager.default.removeItem(at: dir) }
@@ -207,6 +208,7 @@ extension ViewTests {
             history.keep = false
             LastLook(defaults: defaults).move(now: Date())
             defaults.set(SidebarItem.pages.rawValue, forKey: SidebarItem.storeKey)
+            defaults.set(Date(), forKey: SettingsModel.teamsSignedInKey)
 
             await settings.clearIndex()
             for key in SettingsModel.resetKeys {
