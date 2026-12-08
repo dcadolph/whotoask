@@ -151,4 +151,113 @@ public struct Theme: Sendable, Equatable, Identifiable {
         case .needs: Swatch(light: Palette.needs.light, dark: Palette.needs.dark)
         }
     }
+
+    // builtIns lists the themes that ship with the app, Socrates first.
+    public static let builtIns: [Theme] = [socrates, moss, tide, dusk, heather]
+
+    // moss is the green built-in, a forest floor. It sets its own accent.
+    public static let moss = Theme(id: "moss", name: "Moss", accent: .theme) { token in
+        switch token {
+        case .page: Swatch(light: 0xF7FBF3, dark: 0x0E1510)
+        case .pane: Swatch(light: 0xE8F1E0, dark: 0x192519)
+        case .backdrop: Swatch(light: 0xD8E6CD, dark: 0x253525)
+        case .field: Swatch(light: 0xFFFFFF, dark: 0x090F0A)
+        case .button: Swatch(light: 0xFFFFFF, dark: 0x1D2B1D)
+        case .muted: Swatch(light: 0xC0D3B1, dark: 0x3C533D)
+        case .text: Swatch(light: 0x18261A, dark: 0xE6F0E0)
+        case .secondText: Swatch(light: 0x3D5240, dark: 0xAEC2A8)
+        case .rule: Swatch(light: 0xC0D3B1, dark: 0x3C533D)
+        case .edge: Swatch(light: 0x6C8A69, dark: 0x789076)
+        case .link: Swatch(light: 0x38803C, dark: 0x8FD07A)
+        case .selection: Swatch(light: 0x38803C, dark: 0x38803C)
+        case .onSelection: Swatch(light: 0xF7FBF3, dark: 0xF7FBF3)
+        case .main: Swatch(light: 0xB5DC7A, dark: 0xB5DC7A)
+        case .onMain: Swatch(light: 0x15240F, dark: 0x15240F)
+        case .band: Swatch(light: 0x1F3322, dark: 0x1A2C1D)
+        case .bandText: Swatch(light: 0xE8F1E0, dark: 0xE8F1E0)
+        case .failure, .setUp, .needs: shared(token)
+        }
+    }
+
+    // tide is the teal built-in, cool water. It sets its own accent.
+    public static let tide = Theme(id: "tide", name: "Tide", accent: .theme) { token in
+        switch token {
+        case .page: Swatch(light: 0xF3FAFC, dark: 0x0B1418)
+        case .pane: Swatch(light: 0xE2F0F4, dark: 0x142329)
+        case .backdrop: Swatch(light: 0xCFE4EA, dark: 0x1F3138)
+        case .field: Swatch(light: 0xFFFFFF, dark: 0x070E11)
+        case .button: Swatch(light: 0xFFFFFF, dark: 0x18292F)
+        case .muted: Swatch(light: 0xB3D1DA, dark: 0x37525B)
+        case .text: Swatch(light: 0x10242B, dark: 0xE0EEF2)
+        case .secondText: Swatch(light: 0x36505A, dark: 0xA5BEC6)
+        case .rule: Swatch(light: 0xB3D1DA, dark: 0x37525B)
+        case .edge: Swatch(light: 0x5F8792, dark: 0x6F8F99)
+        case .link: Swatch(light: 0x1A7A96, dark: 0x6CC7E0)
+        case .selection: Swatch(light: 0x1A7A96, dark: 0x1A7A96)
+        case .onSelection: Swatch(light: 0xF3FAFC, dark: 0xF3FAFC)
+        case .main: Swatch(light: 0x7FD6EA, dark: 0x7FD6EA)
+        case .onMain: Swatch(light: 0x0B2028, dark: 0x0B2028)
+        case .band: Swatch(light: 0x12303A, dark: 0x0F262E)
+        case .bandText: Swatch(light: 0xE2F0F4, dark: 0xE2F0F4)
+        case .failure, .setUp, .needs: shared(token)
+        }
+    }
+
+    // dusk is the blue built-in, an evening sky. It sets its own accent.
+    public static let dusk = Theme(id: "dusk", name: "Dusk", accent: .theme) { token in
+        switch token {
+        case .page: Swatch(light: 0xF7F8FE, dark: 0x0D101C)
+        case .pane: Swatch(light: 0xE6E9F8, dark: 0x171C30)
+        case .backdrop: Swatch(light: 0xD5DAF1, dark: 0x222944)
+        case .field: Swatch(light: 0xFFFFFF, dark: 0x080A14)
+        case .button: Swatch(light: 0xFFFFFF, dark: 0x1B2138)
+        case .muted: Swatch(light: 0xBCC4E6, dark: 0x384066)
+        case .text: Swatch(light: 0x161C36, dark: 0xE6E9F8)
+        case .secondText: Swatch(light: 0x3D466E, dark: 0xABB3D6)
+        case .rule: Swatch(light: 0xBCC4E6, dark: 0x384066)
+        case .edge: Swatch(light: 0x6E79AB, dark: 0x7781AE)
+        case .link: Swatch(light: 0x4B6ACB, dark: 0x9DB2FF)
+        case .selection: Swatch(light: 0x4B6ACB, dark: 0x4B6ACB)
+        case .onSelection: Swatch(light: 0xF7F8FE, dark: 0xF7F8FE)
+        case .main: Swatch(light: 0xA9BBFF, dark: 0xA9BBFF)
+        case .onMain: Swatch(light: 0x121834, dark: 0x121834)
+        case .band: Swatch(light: 0x1B2247, dark: 0x161C3B)
+        case .bandText: Swatch(light: 0xE6E9F8, dark: 0xE6E9F8)
+        case .failure, .setUp, .needs: shared(token)
+        }
+    }
+
+    // heather is the plum built-in, moorland in bloom. It sets its own accent.
+    public static let heather = Theme(id: "heather", name: "Heather", accent: .theme) { token in
+        switch token {
+        case .page: Swatch(light: 0xFCF6FD, dark: 0x150D18)
+        case .pane: Swatch(light: 0xF3E6F6, dark: 0x23172A)
+        case .backdrop: Swatch(light: 0xE8D4EE, dark: 0x32233A)
+        case .field: Swatch(light: 0xFFFFFF, dark: 0x0E0810)
+        case .button: Swatch(light: 0xFFFFFF, dark: 0x291B30)
+        case .muted: Swatch(light: 0xD7BCE0, dark: 0x523A5C)
+        case .text: Swatch(light: 0x2A1630, dark: 0xF1E6F4)
+        case .secondText: Swatch(light: 0x573D60, dark: 0xC4AFCB)
+        case .rule: Swatch(light: 0xD7BCE0, dark: 0x523A5C)
+        case .edge: Swatch(light: 0x96709F, dark: 0x9A7DA3)
+        case .link: Swatch(light: 0x9A4FBA, dark: 0xD9A0EE)
+        case .selection: Swatch(light: 0x9A4FBA, dark: 0x9A4FBA)
+        case .onSelection: Swatch(light: 0xFCF6FD, dark: 0xFCF6FD)
+        case .main: Swatch(light: 0xE3B1F2, dark: 0xE3B1F2)
+        case .onMain: Swatch(light: 0x26112C, dark: 0x26112C)
+        case .band: Swatch(light: 0x351B3D, dark: 0x2B1632)
+        case .bandText: Swatch(light: 0xF3E6F6, dark: 0xF3E6F6)
+        case .failure, .setUp, .needs: shared(token)
+        }
+    }
+
+    // shared is the failure red and the two state marks every built-in holds, so a failed source
+    // and a state mark read the same whatever the theme. The alternates ship light and dark values
+    // only, so these carry no Increase Contrast values.
+    private static func shared(_ token: ThemeToken) -> Swatch {
+        switch token {
+        case .failure: Swatch(light: Palette.failure.light, dark: Palette.failure.dark)
+        default: socrates[token]
+        }
+    }
 }

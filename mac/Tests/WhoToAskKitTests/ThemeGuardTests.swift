@@ -116,4 +116,73 @@ struct ThemeGuardTests {
         #expect(ThemeGuard.results(plain).count == checked * 2)
         #expect(!ThemeGuard.results(plain).contains { $0.appearance.hasSuffix("Increase Contrast") })
     }
+
+    // Test 5: Every alternate passes, with its worst text pair link on page in light and its
+    // worst mark selection on the Settings card in dark, at the ratios section 3.3 pins.
+    @Test func alternatesPass() throws {
+        let worst: [(Theme, Double, Double)] = [
+            (Theme.moss, 4.64, 3.15), (Theme.tide, 4.66, 3.12), (Theme.dusk, 4.69, 3.08), (Theme.heather, 4.70, 3.07),
+        ]
+        for (theme, textRatio, markRatio) in worst {
+            let results = ThemeGuard.results(theme)
+            #expect(ThemeGuard.failures(theme) == [], "\(theme.id)")
+            let text = try #require(results.filter { $0.limit == ThemeGuard.text }.min { $0.ratio < $1.ratio })
+            #expect(text.name == "link on page, light", "\(theme.id)")
+            #expect(Self.close(text.ratio, textRatio), "\(theme.id): \(text.ratio)")
+            let mark = try #require(results.filter { $0.limit == ThemeGuard.mark }.min { $0.ratio < $1.ratio })
+            #expect(mark.name == "selection on the Settings card, dark", "\(theme.id)")
+            #expect(Self.close(mark.ratio, markRatio), "\(theme.id): \(mark.ratio)")
+        }
+    }
+
+    // Test 6: Every alternate's ratios in the table of section 3.3 match the guard's, light then
+    // dark, for Moss, Tide, Dusk, and Heather in that order.
+    @Test func alternatesTable() {
+        let themes = [Theme.moss, Theme.tide, Theme.dusk, Theme.heather]
+        let rows: [(String, [Double])] = [
+            ("text on page", [15.06, 15.80, 15.19, 15.68, 15.81, 15.68, 15.72, 15.75]),
+            ("text on pane", [13.59, 13.56, 13.75, 13.58, 13.86, 13.95, 13.90, 14.15]),
+            ("text on muted", [9.91, 7.17, 9.97, 7.02, 9.71, 8.30, 9.68, 8.20]),
+            ("text on field", [15.78, 16.51, 16.04, 16.37, 16.75, 16.33, 16.72, 16.37]),
+            ("text on button", [15.78, 12.65, 16.04, 12.66, 16.75, 13.15, 16.72, 13.42]),
+            ("text on backdrop", [12.11, 11.09, 12.17, 11.37, 12.07, 11.83, 12.01, 12.08]),
+            ("secondText on page", [8.09, 9.78, 8.11, 9.56, 8.62, 9.16, 8.81, 9.38]),
+            ("secondText on pane", [7.30, 8.40, 7.34, 8.28, 7.56, 8.15, 7.79, 8.43]),
+            ("secondText on field", [8.47, 10.22, 8.56, 9.98, 9.13, 9.54, 9.37, 9.75]),
+            ("secondText on button", [8.47, 7.83, 8.56, 7.72, 9.13, 7.68, 9.37, 7.99]),
+            ("link on page", [4.64, 10.12, 4.66, 9.65, 4.69, 9.25, 4.70, 9.26]),
+            ("link on field", [4.86, 10.58, 4.92, 10.08, 4.97, 9.63, 5.00, 9.63]),
+            ("onSelection on selection", [4.64, 4.64, 4.66, 4.66, 4.69, 4.69, 4.70, 4.70]),
+            ("onMain on main", [10.44, 10.44, 10.16, 10.16, 9.32, 9.32, 9.87, 9.87]),
+            ("failure on page", [7.97, 8.39, 7.90, 8.44, 7.87, 8.58, 7.84, 8.63]),
+            ("bandText on band", [11.63, 12.72, 11.93, 13.47, 12.72, 13.75, 12.69, 13.82]),
+            ("edge on page", [3.66, 5.34, 3.71, 5.38, 3.97, 5.00, 3.86, 5.29]),
+            ("edge on pane", [3.30, 4.58, 3.35, 4.66, 3.48, 4.45, 3.41, 4.75]),
+            ("edge on button", [3.83, 4.27, 3.91, 4.34, 4.21, 4.19, 4.11, 4.51]),
+            ("selection on pane", [4.19, 3.27, 4.22, 3.28, 4.11, 3.39, 4.16, 3.42]),
+            ("main on band", [8.67, 9.48, 8.42, 9.51, 8.23, 8.90, 8.61, 9.37]),
+            ("selection on the Settings card", [4.54, 3.15, 4.59, 3.12, 4.64, 3.08, 4.67, 3.07]),
+            ("setUp on the Settings card", [4.10, 7.58, 4.10, 7.58, 4.10, 7.58, 4.10, 7.58]),
+            ("needs on the Settings card", [4.12, 6.87, 4.12, 6.87, 4.12, 6.87, 4.12, 6.87]),
+            ("setUp on the unfocused picked row", [3.27, 5.54, 3.27, 5.54, 3.27, 5.54, 3.27, 5.54]),
+            ("needs on the unfocused picked row", [3.28, 5.02, 3.28, 5.02, 3.28, 5.02, 3.28, 5.02]),
+            ("white on band", [13.51, 14.77, 13.91, 15.71, 15.37, 16.62, 15.27, 16.62]),
+        ]
+        let polarity: [Double] = [16.12, 13.01, 15.94, 13.51, 15.13, 14.30, 15.08, 14.61]
+        for (i, theme) in themes.enumerated() {
+            let results = ThemeGuard.results(theme)
+            for (pair, ratios) in rows {
+                for (j, look) in ["light", "dark"].enumerated() {
+                    let got = Self.ratio(results, "\(pair), \(look)")
+                    #expect(Self.close(got, ratios[2 * i + j]), "\(theme.id) \(pair), \(look): \(String(describing: got))")
+                }
+            }
+            let blacks = results.filter { $0.pair.hasPrefix("black on ") }
+            let whites = results.filter { $0.pair.hasPrefix("white on ") && $0.pair != "white on band" }
+            #expect(blacks.count == 5 && whites.count == 5, "\(theme.id)")
+            #expect(Self.close(blacks.map(\.ratio).min(), polarity[2 * i]), "\(theme.id) polarity, light")
+            #expect(Self.close(whites.map(\.ratio).min(), polarity[2 * i + 1]), "\(theme.id) polarity, dark")
+            #expect(!results.contains { $0.appearance.hasSuffix("Increase Contrast") }, "\(theme.id)")
+        }
+    }
 }

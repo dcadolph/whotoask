@@ -92,4 +92,85 @@ struct ThemeTests {
         #expect(swatch.value(dark: false, more: true) == 0x112233)
         #expect(swatch.value(dark: true, more: true) == 0x445566)
     }
+
+    // spreads is the least channel spread, largest channel minus smallest, each token must show
+    // in a built-in, in light and in dark, so no built-in reads as ink on gray paper.
+    static let spreads: [(ThemeToken, UInt32)] = [
+        (.link, 60), (.selection, 60), (.main, 60), (.muted, 20), (.backdrop, 16), (.pane, 12), (.text, 12), (.page, 6),
+    ]
+
+    // hueFailures names every token and appearance where a theme falls under its spread.
+    static func hueFailures(_ theme: Theme) -> [String] {
+        var found: [String] = []
+        for (token, least) in spreads {
+            for dark in [false, true] {
+                let hex = theme[token].value(dark: dark, more: false)
+                let channels = [hex >> 16 & 0xFF, hex >> 8 & 0xFF, hex & 0xFF]
+                if channels.max()! - channels.min()! < least {
+                    found.append("\(token.rawValue), \(dark ? "dark" : "light")")
+                }
+            }
+        }
+        return found
+    }
+
+    // Test 5: The built-ins are Socrates, Moss, Tide, Dusk, and Heather, with unique ids and
+    // names, and every alternate sets its own accent.
+    @Test func builtIns() {
+        let themes = Theme.builtIns
+        #expect(themes.map(\.id) == ["socrates", "moss", "tide", "dusk", "heather"])
+        #expect(themes.map(\.name) == ["Socrates", "Moss", "Tide", "Dusk", "Heather"])
+        #expect(Set(themes.map(\.id)).count == themes.count)
+        #expect(Set(themes.map { $0.name.lowercased() }).count == themes.count)
+        #expect(themes.dropFirst().allSatisfy { $0.accent == .theme })
+    }
+
+    // Test 6: Every built-in holds the same failure red and state marks, and the alternates carry
+    // no Increase Contrast value on any token.
+    @Test func sharedMarks() {
+        for theme in Theme.builtIns {
+            #expect(theme[.failure].light == 0x9C1027 && theme[.failure].dark == 0xFF8E8E, "\(theme.id)")
+            #expect(theme[.setUp] == Swatch(light: 0x248A3D, dark: 0x30D158), "\(theme.id)")
+            #expect(theme[.needs] == Swatch(light: 0xC25A00, dark: 0xFF9230), "\(theme.id)")
+        }
+        for theme in Theme.builtIns.dropFirst() {
+            for token in ThemeToken.allCases {
+                #expect(theme[token].lightHigh == nil && theme[token].darkHigh == nil, "\(theme.id) \(token.rawValue)")
+            }
+        }
+    }
+
+    // Test 7: Every built-in shows a visible hue on each token of section 3, in both appearances.
+    @Test func hue() {
+        for theme in Theme.builtIns {
+            #expect(Self.hueFailures(theme) == [], "\(theme.id)")
+        }
+    }
+
+    // Test 8: A gray fixture, every surface an equal-channel gray, fails the hue test on each
+    // surface it checks, in both appearances.
+    @Test func grayFails() {
+        var gray = Theme.moss
+        for token in [ThemeToken.page, .pane, .backdrop, .field, .button, .muted] {
+            gray[token] = Swatch(light: 0xE0E0E0, dark: 0x202020)
+        }
+        #expect(Self.hueFailures(gray) == [
+            "muted, light", "muted, dark", "backdrop, light", "backdrop, dark",
+            "pane, light", "pane, dark", "page, light", "page, dark",
+        ])
+    }
+
+    // Test 9: Each alternate's rule matches section 3.1. Rule is the one token no guard pair and
+    // no hue floor reads, so it is pinned here.
+    @Test func alternateRules() {
+        let rules: [(Theme, Swatch)] = [
+            (Theme.moss, Swatch(light: 0xC0D3B1, dark: 0x3C533D)),
+            (Theme.tide, Swatch(light: 0xB3D1DA, dark: 0x37525B)),
+            (Theme.dusk, Swatch(light: 0xBCC4E6, dark: 0x384066)),
+            (Theme.heather, Swatch(light: 0xD7BCE0, dark: 0x523A5C)),
+        ]
+        for (theme, rule) in rules {
+            #expect(theme[.rule] == rule, "\(theme.id)")
+        }
+    }
 }
