@@ -4,7 +4,10 @@ import WhoToAskKit
 
 // AppearanceTab is the settings window's Appearance tab, on the Sources tab's grid: the theme list
 // down the left with Add and Delete under it, and beside it a preview of the theme in use over
-// its colors. Picking a row puts that theme in use in the whole app at once.
+// its colors. Picking a row puts that theme in use in the whole app at once. A custom theme's
+// rows are its editor, whose changes save and apply as they are made while they pass the contrast
+// guard. A change that fails is held as a draft the preview and the rows show, and the line under
+// the list names each failing pair beside Revert.
 struct AppearanceTab: View {
     // store holds the theme in use and the custom themes.
     @ObservedObject var store: ThemeStore
@@ -20,6 +23,7 @@ struct AppearanceTab: View {
     // body lays the list beside the preview and the theme's colors.
     var body: some View {
         let theme = store.current
+        let shown = store.shown
         return HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 ThemeList(builtIns: Theme.builtIns, custom: store.custom.map(\.theme), picked: theme.id, pick: pick)
@@ -35,19 +39,14 @@ struct AppearanceTab: View {
                         .help(Self.deletable(theme) ? "Delete \(theme.name) from this Mac"
                             : "A built-in theme cannot be deleted")
                 }
-                if let line {
-                    Text(line)
-                        .font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
+                outcome
             }
             .frame(width: SourcesGrid.list)
             .padding([.leading, .top], SourcesGrid.inset)
             VStack(spacing: 0) {
-                ThemePreview(theme: theme)
+                ThemePreview(theme: shown)
                     .padding([.horizontal, .top], SourcesGrid.inset)
-                Form { rows(theme) }
+                Form { rows(shown) }
                     .formStyle(.grouped)
             }
         }
@@ -63,15 +62,54 @@ struct AppearanceTab: View {
         !Theme.builtIns.contains { $0.id == theme.id }
     }
 
+    // failureText is the line a failing draft shows: what to do, then each failing pair on a line
+    // of its own.
+    static func failureText(_ failures: [ThemeGuard.Result]) -> String {
+        ([ThemeGuard.editorHeading] + ThemeGuard.advice(failures)).joined(separator: "\n")
+    }
+
+    // outcome is the line under the list: the failing pairs of a draft with Revert, else the
+    // outcome of the last action.
+    @ViewBuilder
+    private var outcome: some View {
+        if store.draft != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(Self.failureText(store.draftFailures))
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Button("Revert") { store.revert() }
+                    .help("Drop the changes that were not saved and show the colors in use")
+            }
+        } else if let line {
+            Text(line)
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+    }
+
     // rows are the theme's name and accent over its colors, one group to a card. A built-in says
-    // it is read-only and offers a copy to edit.
+    // it is read-only and offers a copy to edit. A custom theme's rows edit it.
     @ViewBuilder
     private func rows(_ theme: Theme) -> some View {
+        let editable = Self.deletable(theme)
         Section {
-            LabeledContent("Name", value: theme.name)
-            LabeledContent("Accent", value: theme.accent == .system
-                ? "Follows the system accent" : "Its own selection color")
-            if !Self.deletable(theme) {
+            if editable {
+                NameField(name: theme.name, rename: rename).id(theme.id)
+                Toggle("Follow the system accent", isOn: Binding(
+                    get: { theme.accent == .system },
+                    set: { setAccent(follow: $0) }
+                ))
+                .help("Off, WhoToAsk uses the theme's selection color as its accent")
+                LabeledContent("Based on \(baseName(theme.id))") {
+                    Button("Reset Colors") { resetColors() }
+                        .help("Put every color and the accent back to \(baseName(theme.id))'s")
+                }
+            } else {
+                LabeledContent("Name", value: theme.name)
+                LabeledContent("Accent", value: theme.accent == .system
+                    ? "Follows the system accent" : "Its own selection color")
                 LabeledContent("Built-in theme") {
                     Button("Duplicate to Edit") { duplicate() }
                         .help("Add a copy of \(theme.name) you can edit, and use it")
@@ -91,10 +129,18 @@ struct AppearanceTab: View {
                     .font(.caption).foregroundStyle(.secondary)
                 }
                 ForEach(group.tokens) { token in
-                    TokenRow(token: token, swatch: theme[token])
+                    TokenRow(token: token, swatch: theme[token], edit: editable ? { dark, value in
+                        set(token, dark: dark, to: value)
+                    } : nil)
                 }
             }
         }
+    }
+
+    // baseName is the name of the built-in a custom theme's Reset Colors returns to.
+    private func baseName(_ id: String) -> String {
+        let base = store.custom.first { $0.theme.id == id }?.base
+        return Theme.builtIns.first { $0.id == base }?.name ?? Theme.socrates.name
     }
 
     // pick puts the theme with id in use.
@@ -119,6 +165,45 @@ struct AppearanceTab: View {
         }
     }
 
+    // rename gives the theme in use the name typed, as it is typed. A name that is out of form or
+    // taken leaves the stored name and says why.
+    private func rename(_ name: String) {
+        act { try store.rename(store.currentID, to: name) }
+    }
+
+    // setAccent has the theme in use follow the system accent or use its own.
+    private func setAccent(follow: Bool) {
+        var theme = store.shown
+        theme.accent = follow ? .system : .theme
+        edit(theme)
+    }
+
+    // set changes one value of the theme in use, its light or its dark.
+    private func set(_ token: ThemeToken, dark: Bool, to value: UInt32) {
+        var theme = store.shown
+        if dark {
+            theme[token].dark = value
+        } else {
+            theme[token].light = value
+        }
+        edit(theme)
+    }
+
+    // edit hands a change to the store, which saves it when it passes and holds it as the draft
+    // when it fails.
+    private func edit(_ theme: Theme) {
+        act { try store.edit(theme) }
+    }
+
+    // resetColors puts the theme in use back to its base's colors and accent.
+    private func resetColors() {
+        let base = baseName(store.currentID)
+        act {
+            try store.resetColors(store.currentID)
+            line = "Colors reset to \(base)'s."
+        }
+    }
+
     // act clears the outcome line, runs an action, and shows why when the store refuses it.
     private func act(_ action: () throws -> Void) {
         line = nil
@@ -129,6 +214,30 @@ struct AppearanceTab: View {
         } catch {
             line = error.localizedDescription
         }
+    }
+}
+
+// NameField is a custom theme's name, renamed as it is typed. It keeps what is typed even when
+// the store refuses it, so a person can finish typing a free name.
+struct NameField: View {
+    // rename stores a typed name.
+    let rename: (String) -> Void
+    // text is what the field shows.
+    @State private var text: String
+
+    // init shows name.
+    init(name: String, rename: @escaping (String) -> Void) {
+        self.rename = rename
+        _text = State(initialValue: name)
+    }
+
+    // body is the field.
+    var body: some View {
+        TextField("Name", text: Binding(get: { text }, set: { typed in
+            text = typed
+            rename(typed)
+        }))
+        .help("1 to 40 characters, unique among all themes")
     }
 }
 
@@ -260,25 +369,199 @@ struct ThemeRow: View {
     }
 }
 
-// TokenRow is one of a theme's colors: its plain name, then its light and dark values, each as a
-// swatch with its hex.
+// TokenRow is one of a theme's colors: its plain name, then its light and dark values. Read-only,
+// each value is a swatch with its hex. Editable, each is a color well and a hex field, with a hint
+// under the row while a hex field holds something that is not a color.
 struct TokenRow: View {
     // token is the color the row shows.
     let token: ThemeToken
     // swatch holds the token's values.
     let swatch: Swatch
+    // edit stores a new value, dark or light, nil for a read-only row.
+    var edit: ((Bool, UInt32) -> Void)?
+    // badLight is true while the light hex field holds something that is not a color.
+    @State private var badLight = false
+    // badDark is true while the dark hex field holds something that is not a color.
+    @State private var badDark = false
+
+    // hint is what the row says under itself while a hex field holds something that is not a
+    // color.
+    static let hint = "Use six hex digits, like #1A7A96."
 
     // body shows the name and the two values.
     var body: some View {
-        HStack(spacing: 0) {
-            Text(token.title)
-            Spacer(minLength: 8)
-            SwatchCell(value: swatch.light).help("\(token.title) in light")
-            SwatchCell(value: swatch.dark).help("\(token.title) in dark")
+        if let edit {
+            VStack(alignment: .trailing, spacing: 2) {
+                HStack(spacing: 0) {
+                    Text(token.title)
+                    Spacer(minLength: 8)
+                    EditCell(token: token, dark: false, value: swatch.light, bad: $badLight) { edit(false, $0) }
+                    EditCell(token: token, dark: true, value: swatch.dark, bad: $badDark) { edit(true, $0) }
+                }
+                .frame(minHeight: SourcesGrid.row)
+                if badLight || badDark {
+                    Text(Self.hint).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        } else {
+            HStack(spacing: 0) {
+                Text(token.title)
+                Spacer(minLength: 8)
+                SwatchCell(value: swatch.light).help("\(token.title) in light")
+                SwatchCell(value: swatch.dark).help("\(token.title) in dark")
+            }
+            .frame(minHeight: SourcesGrid.row)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(token.title): \(SwatchCell.hex(swatch.light)) in light, \(SwatchCell.hex(swatch.dark)) in dark")
         }
-        .frame(minHeight: SourcesGrid.row)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(token.title): \(SwatchCell.hex(swatch.light)) in light, \(SwatchCell.hex(swatch.dark)) in dark")
+    }
+}
+
+// EditCell is one editable value: a color well beside a hex field, as wide as a swatch cell so
+// the columns line up.
+struct EditCell: View {
+    // token is the color the cell edits.
+    let token: ThemeToken
+    // dark is true for the dark value.
+    let dark: Bool
+    // value is the value shown, as 0xRRGGBB.
+    let value: UInt32
+    // bad is true while the hex field holds something that is not a color.
+    @Binding var bad: Bool
+    // set stores a new value.
+    let set: (UInt32) -> Void
+
+    // body draws the well and the field.
+    var body: some View {
+        HStack(spacing: 6) {
+            ColorWell(value: value, set: set)
+                .frame(width: ColorWell.size.width, height: ColorWell.size.height)
+                .help("Pick \(token.title) in \(dark ? "dark" : "light")")
+            HexField(value: value, bad: $bad, set: set)
+                .frame(width: SwatchCell.width - ColorWell.size.width - 6)
+                .help("\(token.title) in \(dark ? "dark" : "light"), as #RRGGBB")
+        }
+        .frame(width: SwatchCell.width, alignment: .leading)
+    }
+}
+
+// HexField is a value typed as hex: #RRGGBB or RRGGBB, either case. A color is stored as soon as
+// it is typed in full. Anything else stores nothing, and when the field is left or Return is
+// pressed it stays as typed with bad set, so the row shows its hint.
+struct HexField: View {
+    // value is the stored value, which the field shows when nothing is being typed.
+    let value: UInt32
+    // bad is true while the field holds something that is not a color.
+    @Binding var bad: Bool
+    // set stores a new value.
+    let set: (UInt32) -> Void
+    // typed is what is typed, nil when the field shows value.
+    @State private var typed: String?
+    // focused is whether the field holds the cursor.
+    @FocusState private var focused: Bool
+
+    // body is the field.
+    var body: some View {
+        TextField("Hex", text: Binding(get: { typed ?? SwatchCell.hex(value) }, set: { text in
+            typed = text
+            bad = false
+            if let color = ThemeFile.typedHex(text) { set(color) }
+        }))
+        .labelsHidden()
+        .textFieldStyle(.roundedBorder)
+        .font(.callout.monospaced())
+        .focused($focused)
+        .onSubmit(finish)
+        .onChange(of: focused) { _, now in
+            if !now { finish() }
+        }
+    }
+
+    // finish shows the stored value again when what is typed is a color, and sets bad when it is
+    // not.
+    private func finish() {
+        guard let text = typed else { return }
+        if ThemeFile.typedHex(text) != nil {
+            typed = nil
+        } else {
+            bad = true
+        }
+    }
+}
+
+// ColorWell is an AppKit color well for one value. It opens the system color panel with opacity
+// off, and a picked color is stored converted to sRGB and rounded to 8 bits a channel.
+struct ColorWell: NSViewRepresentable {
+    // value is the value the well shows, as 0xRRGGBB.
+    let value: UInt32
+    // set stores a picked value.
+    let set: (UInt32) -> Void
+
+    // size is the well's size, which it keeps whatever its style would ask for.
+    static let size = NSSize(width: 26, height: 18)
+
+    // hex converts color to sRGB and rounds each channel to 8 bits, nil for a color that has no
+    // sRGB form.
+    static func hex(_ color: NSColor) -> UInt32? {
+        guard let srgb = color.usingColorSpace(.sRGB) else { return nil }
+        let byte = { (v: CGFloat) in UInt32((min(max(v, 0), 1) * 255).rounded()) }
+        return byte(srgb.redComponent) << 16 | byte(srgb.greenComponent) << 8 | byte(srgb.blueComponent)
+    }
+
+    // makeCoordinator makes the target the well sends its picks to.
+    func makeCoordinator() -> Coordinator {
+        Coordinator(set: set)
+    }
+
+    // makeNSView makes the well, showing value.
+    func makeNSView(context: Context) -> NSColorWell {
+        let well = OpaqueWell(style: .default)
+        well.color = Palette.color(value)
+        well.target = context.coordinator
+        well.action = #selector(Coordinator.picked(_:))
+        return well
+    }
+
+    // sizeThatFits keeps the well at its size.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSColorWell, context: Context) -> CGSize? {
+        Self.size
+    }
+
+    // updateNSView shows value when it differs from what the well shows.
+    func updateNSView(_ well: NSColorWell, context: Context) {
+        context.coordinator.set = set
+        if Self.hex(well.color) != value {
+            well.color = Palette.color(value)
+        }
+    }
+
+    // Coordinator hears the well's picks.
+    final class Coordinator: NSObject {
+        // set stores a picked value.
+        var set: (UInt32) -> Void
+
+        // init takes where picks go.
+        init(set: @escaping (UInt32) -> Void) {
+            self.set = set
+        }
+
+        // picked stores the well's color.
+        @MainActor @objc func picked(_ sender: NSColorWell) {
+            if let value = ColorWell.hex(sender.color) { set(value) }
+        }
+    }
+}
+
+// OpaqueWell is a color well that turns the color panel's opacity off as it opens it, since a
+// theme's colors are opaque.
+final class OpaqueWell: NSColorWell {
+    // intrinsicContentSize is the well's fixed size, so its style never widens it.
+    override var intrinsicContentSize: NSSize { ColorWell.size }
+
+    // activate turns opacity off, then opens the panel.
+    override func activate(_ exclusive: Bool) {
+        NSColorPanel.shared.showsAlpha = false
+        super.activate(exclusive)
     }
 }
 
@@ -288,7 +571,7 @@ struct SwatchCell: View {
     let value: UInt32
 
     // width is the width of a cell, so the light and dark columns line up from row to row.
-    static let width: CGFloat = 92
+    static let width: CGFloat = 98
 
     // hex writes value as #RRGGBB in capitals.
     static func hex(_ value: UInt32) -> String {

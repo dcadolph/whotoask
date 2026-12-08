@@ -201,6 +201,15 @@ public enum ThemeFile {
         return number.intValue
     }
 
+    // typedHex reads a color typed into the Appearance tab: six hex digits, either case, with or
+    // without a # before them, and spaces around them ignored. Anything else gives nil.
+    public static func typedHex(_ typed: String) -> UInt32? {
+        let text = typed.trimmingCharacters(in: .whitespaces)
+        let digits = text.hasPrefix("#") ? text.dropFirst() : Substring(text)
+        guard digits.count == 6, digits.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+        return UInt32(digits, radix: 16)
+    }
+
     // hex reads a required color key: # and six hex digits, either case.
     private static func hex(_ object: [String: Any], _ key: String, _ path: String) throws -> UInt32 {
         let text = try string(object, key, path)

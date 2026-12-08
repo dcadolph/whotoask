@@ -28,6 +28,17 @@ public enum ThemeGuard {
             }
         }
 
+        // plain is the side in the words the Appearance tab uses, in an appearance.
+        func plain(dark: Bool) -> String {
+            switch self {
+            case .token(let token): token.title
+            case .label: dark ? "White system text" : "Black system text"
+            case .white: "White system text"
+            case .card: "the Settings card"
+            case .pickedRow: "the unfocused picked row in Settings"
+            }
+        }
+
         // value is the side's hex in a theme and an appearance.
         func value(in theme: Theme, dark: Bool, more: Bool) -> UInt32 {
             switch self {
@@ -86,6 +97,9 @@ public enum ThemeGuard {
         public let ratio: Double
         // limit is the floor the pair holds.
         public let limit: Double
+        // plainPair names the pair and the appearance in the Appearance tab's words, e.g. "Link
+        // on Page in light".
+        public let plainPair: String
 
         // name is the pair and the appearance, e.g. "link on page, light".
         public var name: String { "\(pair), \(appearance)" }
@@ -161,6 +175,22 @@ public enum ThemeGuard {
         return found
     }
 
+    // editorHeading opens the editor's line when a change fails, saying what to do.
+    public static let editorHeading = "Not saved. These colors are too close to read. "
+        + "Make each pair differ more, or click Revert."
+
+    // advice names up to five failing pairs in plain words, e.g. "Link on Page in light: 1.52 to
+    // 1, needs 4.5.", then counts the rest. A ratio is printed to two decimals and never rounded
+    // up to its limit.
+    public static func advice(_ results: [Result]) -> [String] {
+        var lines = results.prefix(ThemeFile.shown).map { result in
+            "\(result.plainPair): \(ThemeFile.ratioText(result.ratio, limit: result.limit)) to 1, "
+                + "needs \(String(format: "%.1f", result.limit))."
+        }
+        if results.count > ThemeFile.shown { lines.append("And \(results.count - ThemeFile.shown) more.") }
+        return lines
+    }
+
     // failures lists every pair that falls under its floor, in the order of pairs. An empty list
     // means the theme passes.
     public static func failures(_ theme: Theme) -> [Result] {
@@ -175,11 +205,14 @@ public enum ThemeGuard {
             pair.back.value(in: theme, dark: dark, more: more)
         )
         let name = front.name(dark: dark || pair.frontDark) + (pair.frontDark ? " in dark" : "")
+        let plain = front.plain(dark: dark || pair.frontDark) + (pair.frontDark ? "'s dark value" : "")
+        let look = (dark ? "in dark" : "in light") + (more ? " with Increase Contrast" : "")
         return Result(
             pair: "\(name) on \(pair.back.name(dark: dark))",
             appearance: (dark ? "dark" : "light") + (more ? ", Increase Contrast" : ""),
             ratio: ratio,
-            limit: pair.limit
+            limit: pair.limit,
+            plainPair: "\(plain) on \(pair.back.plain(dark: dark)) \(look)"
         )
     }
 }

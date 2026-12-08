@@ -13,6 +13,8 @@ struct AppearanceWindow {
     let tab: SourcesTab
     // store holds the theme in use and the custom themes.
     let store: ThemeStore
+    // defaults is where the store keeps them.
+    let defaults: UserDefaults
 
     // open hosts the settings window on tab at its own size. setUp readies the store before the
     // window opens.
@@ -29,7 +31,39 @@ struct AppearanceWindow {
         let store = ThemeStore(defaults: defaults)
         try setUp(store)
         let hosted = host(SettingsView(model: model, themes: store, tab: tab), size: NSSize(width: 640, height: 600))
-        return AppearanceWindow(tab: SourcesTab(hosted: hosted, model: model, dir: dir), store: store)
+        return AppearanceWindow(tab: SourcesTab(hosted: hosted, model: model, dir: dir), store: store,
+                                defaults: defaults)
+    }
+
+    // field is the topmost hex field showing text.
+    func field(_ text: String) throws -> NSTextField {
+        let fields = tab.fields()
+        return try #require(fields.first { $0.stringValue == text }, "\(fields.map(\.stringValue))")
+    }
+
+    // type puts the cursor in field, selects what it holds, and types text over it.
+    func type(_ text: String, into field: NSTextField) throws {
+        #expect(tab.focus(field))
+        field.currentEditor()?.selectAll(nil)
+        tab.hosted.type(text)
+    }
+
+    // wells are the color wells, top to bottom, the light one of a row before its dark one.
+    func wells() -> [NSColorWell] {
+        views(tab.hosted.view, NSColorWell.self).sorted {
+            let a = $0.convert($0.bounds, to: nil), b = $1.convert($1.bounds, to: nil)
+            return a.maxY != b.maxY ? a.maxY > b.maxY : a.minX < b.minX
+        }
+    }
+
+    // saved is the theme in use as a fresh store reads it from defaults.
+    func saved() -> Theme {
+        ThemeStore(defaults: defaults).current
+    }
+
+    // text is every line of text recognized in the window, joined by spaces.
+    func text() throws -> String {
+        try tab.seen(in: NSRect(x: 0, y: 0, width: 640, height: 600)).map(\.text).joined(separator: " ")
     }
 
     // listRows are the middles of the five built-in rows of the theme list, in view points from
@@ -144,8 +178,8 @@ extension ViewTests {
         }
 
         // Test 3: A built-in shows no color wells, offers Duplicate to Edit, and has Delete off,
-        // drawn faint. A custom theme in use has Delete on, drawn dark, under My Themes, and no
-        // Duplicate to Edit.
+        // drawn faint. A custom theme in use has wells, Delete on, drawn dark, under My Themes,
+        // and no Duplicate to Edit.
         @Test func builtInIsReadOnly() throws {
             let builtIn = try AppearanceWindow.open { try $0.choose("moss") }
             defer { builtIn.close() }
@@ -158,6 +192,7 @@ extension ViewTests {
             let custom = try AppearanceWindow.open { try $0.duplicate("moss") }
             defer { custom.close() }
             #expect(custom.store.current.name == "Moss 2")
+            #expect(custom.wells().count >= 2)
             let on = try custom.deleteInk()
             #expect(on < 0.45, "Delete on a custom theme: \(on)")
             let customLines = try lines(try custom.tab.hosted.render())
@@ -185,6 +220,103 @@ extension ViewTests {
                 + "address, and every picked folder and file from this Mac. WhoToAsk goes back to the way it was "
                 + "when first installed.")
             #expect(!none.tab.hosted.view.rootView.resetMessage.contains("theme"))
+        }
+
+        // Test 5: A color typed into a custom theme's light Page field, in lower case with no #,
+        // saves and applies as it is typed: the store and defaults hold #FFFFFF, the preview draws
+        // it in light while dark stays Moss's, and Return shows it as #FFFFFF.
+        @Test func typedColorSaves() async throws {
+            let window = try AppearanceWindow.open { try $0.duplicate("moss") }
+            defer { window.close() }
+            let page = try window.field("#F7FBF3")
+            try window.type("ffffff", into: page)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(window.store.current[.page].light == 0xFFFFFF)
+            #expect(window.store.draft == nil)
+            #expect(window.saved()[.page].light == 0xFFFFFF)
+            let rep = try window.tab.hosted.render()
+            #expect(Self.hex(rep, 410, 185) == "FFFFFF")
+            #expect(Self.hex(rep, 596, 185) == "0E1510")
+            window.tab.hosted.press(.enter)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(page.stringValue == "#FFFFFF")
+        }
+
+        // Test 6: A color picked in the light Page well is stored converted to sRGB and rounded
+        // to 8 bits a channel: red 0.999, green 1, and blue 0.996 save as #FFFFFE, which the
+        // preview draws.
+        @Test func wellPickSaves() async throws {
+            let window = try AppearanceWindow.open { try $0.duplicate("moss") }
+            defer { window.close() }
+            let well = try #require(window.wells().first)
+            #expect(ColorWell.hex(well.color) == 0xF7FBF3)
+            well.color = NSColor(srgbRed: 0.999, green: 1, blue: 0.996, alpha: 1)
+            _ = well.sendAction(well.action, to: well.target)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(window.store.current[.page].light == 0xFFFFFE)
+            #expect(window.saved()[.page].light == 0xFFFFFE)
+            #expect(Self.hex(try window.tab.hosted.render(), 410, 185) == "FFFFFE")
+        }
+
+        // Test 7: A typed change that fails a pair saves nothing: the store and defaults keep
+        // Moss's light page, #F7FBF3, while the preview shows the draft's #E0FCF6, and the line
+        // under the list says Not saved and names link on page in light at 4.49, never rounded up
+        // to 4.50. Revert puts the preview back.
+        @Test func failingChangeHolds() async throws {
+            let window = try AppearanceWindow.open { try $0.duplicate("moss") }
+            defer { window.close() }
+            try window.type("#E0FCF6", into: try window.field("#F7FBF3"))
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(window.store.current[.page].light == 0xF7FBF3)
+            #expect(window.saved()[.page].light == 0xF7FBF3)
+            #expect(window.store.draft?[.page].light == 0xE0FCF6)
+            #expect(AppearanceTab.failureText(window.store.draftFailures) == "Not saved. These colors are too close to "
+                + "read. Make each pair differ more, or click Revert.\nLink on Page in light: 4.49 to 1, needs 4.5.")
+            #expect(Self.hex(try window.tab.hosted.render(), 410, 185) == "E0FCF6")
+            let shown = try window.text()
+            for words in ["Not saved", "Link on Page in light", "4.49 to 1", "Revert"] {
+                #expect(shown.contains(words), "\(words) in \(shown)")
+            }
+            #expect(!shown.contains("4.50"))
+            window.store.revert()
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(Self.hex(try window.tab.hosted.render(), 410, 185) == "F7FBF3")
+            #expect(!(try window.text()).contains("Not saved"))
+        }
+
+        // Test 8: Something typed that is not a color saves nothing and leaves no draft, and on
+        // Return the field keeps it with a hint under the row.
+        @Test func badHexHints() async throws {
+            let window = try AppearanceWindow.open { try $0.duplicate("moss") }
+            defer { window.close() }
+            #expect(!(try window.text()).contains("six hex digits"))
+            let page = try window.field("#F7FBF3")
+            try window.type("#E0FCF", into: page)
+            window.tab.hosted.press(.enter)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(window.store.current[.page].light == 0xF7FBF3)
+            #expect(window.store.draft == nil)
+            #expect(window.saved()[.page].light == 0xF7FBF3)
+            #expect(page.stringValue == "#E0FCF")
+            #expect(try window.text().contains("Use six hex digits"))
+        }
+
+        // Test 9: The name field renames as it is typed, each free name saved as it forms. A taken
+        // name is refused with the reason under the list, and the last free name typed stays, so
+        // typing Tide leaves Tid.
+        @Test func renameAsTyped() async throws {
+            let window = try AppearanceWindow.open { try $0.duplicate("moss") }
+            defer { window.close() }
+            let name = try window.field("Moss 2")
+            try window.type("Lichen", into: name)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(window.store.current.name == "Lichen")
+            #expect(window.saved().name == "Lichen")
+            try window.type("Tide", into: name)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(window.store.current.name == "Tid")
+            #expect(window.saved().name == "Tid")
+            #expect(try window.text().contains("already named Tide"))
         }
     }
 }

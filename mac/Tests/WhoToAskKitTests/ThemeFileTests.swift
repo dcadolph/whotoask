@@ -229,4 +229,17 @@ struct ThemeFileTests {
         #expect(ThemeFile.ratioText(4.497, limit: 3.0) == "4.50")
         #expect(ThemeFile.ratioText(5.234, limit: 4.5) == "5.23")
     }
+
+    // Test 13: A typed color is six hex digits, either case, with or without a # before them and
+    // with spaces around them ignored. Anything else is no color.
+    @Test func typedHex() {
+        #expect(ThemeFile.typedHex("#1A7A96") == 0x1A7A96)
+        #expect(ThemeFile.typedHex("1a7a96") == 0x1A7A96)
+        #expect(ThemeFile.typedHex(" #e0fcf6 ") == 0xE0FCF6)
+        #expect(ThemeFile.typedHex("ffffff") == 0xFFFFFF)
+        for bad in ["", "#", "#1A7A9", "1A7A9", "#1A7A96F", "#1A7A96FF", "##1A7A96", "0x1A7A96", "#GG7A96", "1A 7A96",
+                    "#１A7A96"] {
+            #expect(ThemeFile.typedHex(bad) == nil, "\(bad)")
+        }
+    }
 }

@@ -57,6 +57,10 @@ public final class ThemeStore: ObservableObject {
     @Published public private(set) var custom: [CustomTheme] = []
     // currentID is the id of the theme in use.
     @Published public private(set) var currentID = Theme.socrates.id
+    // draft is a change to the theme in use that fails the contrast guard, held for the editor
+    // and its preview while the app keeps drawing the last version that passed. It is nil when
+    // every change is saved, and dropped when the theme in use changes.
+    @Published public private(set) var draft: Theme?
 
     // defaults holds both keys.
     private let defaults: UserDefaults
@@ -76,6 +80,12 @@ public final class ThemeStore: ObservableObject {
     // current is the theme in use.
     public var current: Theme { theme(currentID) ?? .socrates }
 
+    // shown is the theme the editor shows: the draft when there is one, else the theme in use.
+    public var shown: Theme { draft ?? current }
+
+    // draftFailures lists the pairs the draft fails, empty when there is no draft.
+    public var draftFailures: [ThemeGuard.Result] { draft.map(ThemeGuard.failures) ?? [] }
+
     // theme finds a theme by its id.
     public func theme(_ id: String) -> Theme? {
         all.first { $0.id == id }
@@ -85,6 +95,7 @@ public final class ThemeStore: ObservableObject {
     // custom theme. An unknown id in themeKey means Socrates.
     public func reread() {
         custom = Self.load(defaults)
+        draft = nil
         let id = defaults.string(forKey: Self.themeKey) ?? Theme.socrates.id
         currentID = theme(id) == nil ? Theme.socrates.id : id
     }
@@ -92,8 +103,30 @@ public final class ThemeStore: ObservableObject {
     // choose puts a theme in use.
     public func choose(_ id: String) throws {
         guard theme(id) != nil else { throw Refusal.unknown }
+        draft = nil
         currentID = id
         defaults.set(id, forKey: Self.themeKey)
+    }
+
+    // edit takes a change to the theme in use from the editor. A change that passes the contrast
+    // guard is saved and drops the draft. One that fails is held as the draft and changes nothing
+    // saved. It returns the failing pairs, empty when the change was saved.
+    @discardableResult
+    public func edit(_ theme: Theme) throws -> [ThemeGuard.Result] {
+        guard theme.id == currentID else { throw Refusal.unknown }
+        do {
+            try update(theme)
+            draft = nil
+            return []
+        } catch Refusal.failing(let results) {
+            draft = theme
+            return results
+        }
+    }
+
+    // revert drops the draft, so the editor shows the last version that passed.
+    public func revert() {
+        draft = nil
     }
 
     // duplicate adds a copy of a theme under a new id and a free name, e.g. "Moss 2", and puts it
@@ -121,6 +154,7 @@ public final class ThemeStore: ObservableObject {
             throw Refusal.nameTaken(clean)
         }
         custom[index].theme.name = clean
+        draft?.name = clean
         save()
     }
 
@@ -145,6 +179,7 @@ public final class ThemeStore: ObservableObject {
         reset.id = id
         reset.name = custom[index].theme.name
         custom[index].theme = reset
+        if draft?.id == id { draft = nil }
         save()
     }
 

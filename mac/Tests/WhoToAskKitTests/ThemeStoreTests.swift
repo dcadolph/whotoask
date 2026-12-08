@@ -323,4 +323,51 @@ struct ThemeStoreTests {
         #expect(reset.name == "Lichen")
         #expect(reset.id == copy.id)
     }
+
+    // Test 16: An edit that passes the guard is saved, kept in defaults, and leaves no draft. An
+    // edit that fails is held as the draft and changes nothing saved, until Revert drops it.
+    @Test func editSavesOrHolds() throws {
+        let defaults = try Self.suite()
+        let store = ThemeStore(defaults: defaults)
+        var copy = try store.duplicate("moss")
+        copy[.page].light = 0xFFFFFF
+        #expect(try store.edit(copy) == [])
+        #expect(store.draft == nil)
+        #expect(ThemeStore(defaults: defaults).current[.page].light == 0xFFFFFF)
+
+        var failing = copy
+        failing[.page].light = 0xE0FCF6
+        let failures = try store.edit(failing)
+        #expect(failures.map(\.name) == ["link on page, light"])
+        #expect(store.draft == failing)
+        #expect(store.shown[.page].light == 0xE0FCF6)
+        #expect(store.current[.page].light == 0xFFFFFF)
+        #expect(store.draftFailures.map(\.name) == ["link on page, light"])
+        #expect(ThemeStore(defaults: defaults).current[.page].light == 0xFFFFFF)
+        store.revert()
+        #expect(store.draft == nil)
+        #expect(store.shown[.page].light == 0xFFFFFF)
+    }
+
+    // Test 17: The draft goes when another theme is put in use or the theme's colors are reset,
+    // follows a rename, and an edit of a built-in or of a theme not in use is refused.
+    @Test func draftLifetime() throws {
+        let store = ThemeStore(defaults: try Self.suite())
+        var copy = try store.duplicate("moss")
+        copy[.page].light = 0xE0FCF6
+        try store.edit(copy)
+        try store.rename(copy.id, to: "Lichen")
+        #expect(store.draft?.name == "Lichen")
+        try store.resetColors(copy.id)
+        #expect(store.draft == nil)
+        try store.edit(copy)
+        #expect(store.draft != nil)
+        try store.choose("tide")
+        #expect(store.draft == nil)
+        #expect(throws: ThemeStore.Refusal.unknown) { try store.edit(copy) }
+        var tide = Theme.tide
+        tide[.page].light = 0xFFFFFF
+        #expect(throws: ThemeStore.Refusal.builtIn) { try store.edit(tide) }
+        #expect(store.draft == nil)
+    }
 }

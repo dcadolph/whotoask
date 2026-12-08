@@ -218,4 +218,36 @@ struct ThemeGuardTests {
         #expect(failures.map(\.name) == ["bandPrompt in dark on band, light"])
         #expect(Self.close(try #require(failures.first).ratio, 4.21))
     }
+
+    // Test 9: The editor names a failing pair in the tab's plain words with its appearance, its
+    // ratio to two decimals never rounded up to the floor, and the floor. Moss with a light page
+    // of #E0FCF6 fails link on page alone, at 4.4953.
+    @Test func advice() {
+        var theme = Theme.moss
+        theme[.page].light = 0xE0FCF6
+        #expect(ThemeGuard.advice(ThemeGuard.failures(theme)) == ["Link on Page in light: 4.49 to 1, needs 4.5."])
+        #expect(ThemeGuard.editorHeading
+            == "Not saved. These colors are too close to read. Make each pair differ more, or click Revert.")
+    }
+
+    // Test 10: The plain words name a dark value drawn on the band in light, the system's text,
+    // the Settings card, and Increase Contrast, and more than five failures end with a count.
+    @Test func adviceWords() {
+        var band = Theme.socrates
+        band[.bandPrompt].dark = 0x9A8672
+        band[.band].dark = 0x120C08
+        #expect(ThemeGuard.advice(ThemeGuard.failures(band))
+            == ["Band prompt's dark value on Band in light: 4.21 to 1, needs 4.5."])
+        let names = ThemeGuard.results(Theme.socrates).map(\.plainPair)
+        #expect(names.contains("Black system text on Page in light"))
+        #expect(names.contains("White system text on Band in dark"))
+        #expect(names.contains("Needs on the unfocused picked row in Settings in light"))
+        #expect(names.contains("Set up on the Settings card in dark"))
+        #expect(names.contains("Link on List pane in dark with Increase Contrast"))
+        var gray = Theme.moss
+        gray[.page].light = 0x777777
+        let lines = ThemeGuard.advice(ThemeGuard.failures(gray))
+        #expect(lines.count == 6)
+        #expect(lines.last?.hasPrefix("And ") == true && lines.last?.hasSuffix(" more.") == true)
+    }
 }
