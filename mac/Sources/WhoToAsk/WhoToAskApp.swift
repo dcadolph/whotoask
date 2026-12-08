@@ -19,6 +19,7 @@ struct WhoToAskApp: App {
                 await app.settings.loadStatus()
                 await app.settings.refreshIfStale()
             }
+            .themed(app.themes)
         } label: {
             OwlLabel(request: app.request)
         }
@@ -26,6 +27,7 @@ struct WhoToAskApp: App {
         Window("WhoToAsk", id: MainWindowID.main) {
             MainWindowView(settings: app.settings, owl: app.search, request: app.request, saved: app.saved,
                            history: app.history)
+                .themed(app.themes)
         }
         .defaultSize(width: 1100, height: 720)
         .windowResizability(.contentMinSize)
@@ -36,6 +38,7 @@ struct WhoToAskApp: App {
         }
         Settings {
             SettingsView(model: app.settings)
+                .themed(app.themes)
         }
     }
 }
@@ -93,6 +96,8 @@ final class AppModel: ObservableObject {
     let saved: SavedModel
     // history holds the questions kept on this Mac and the switch that keeps them.
     let history: HistoryModel
+    // themes holds the theme in use and the custom themes.
+    let themes = ThemeStore()
     // request carries the page the owl opens the main window on.
     let request = WindowRequest()
     // timer checks for a stale index while the app runs.
@@ -119,7 +124,10 @@ final class AppModel: ObservableObject {
             saved?.use(core)
             history?.use(core)
         }
-        settings.onReset = { [weak history] in history?.reread() }
+        settings.onReset = { [weak history, weak themes] in
+            history?.reread()
+            themes?.reread()
+        }
         search.onCommit = { [weak history] question in Task { await history?.record(question) } }
         settings.onSample = { [weak search] sample in search?.sample = sample }
         settings.onEmpty = { [weak search] empty in search?.empty = empty }

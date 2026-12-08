@@ -96,8 +96,9 @@ public final class ThemeStore: ObservableObject {
         defaults.set(id, forKey: Self.themeKey)
     }
 
-    // duplicate adds a copy of a theme under a new id and a free name, e.g. "Moss 2". The copy of a
-    // built-in returns to it on Reset Colors, and the copy of a custom theme to that theme's base.
+    // duplicate adds a copy of a theme under a new id and a free name, e.g. "Moss 2", and puts it
+    // in use, since the person is about to edit it. The copy of a built-in returns to it on Reset
+    // Colors, and the copy of a custom theme to that theme's base.
     @discardableResult
     public func duplicate(_ id: String) throws -> Theme {
         guard let source = theme(id) else { throw Refusal.unknown }
@@ -108,6 +109,7 @@ public final class ThemeStore: ObservableObject {
         copy.name = freeName(source.name)
         custom.append(CustomTheme(theme: copy, base: base))
         save()
+        try choose(copy.id)
         return copy
     }
 
@@ -134,16 +136,16 @@ public final class ThemeStore: ObservableObject {
         save()
     }
 
-    // resetColors puts every token of a custom theme back to its base built-in. The name and the
-    // accent stay, and a result that would fail the guard changes nothing.
+    // resetColors puts every token and the accent of a custom theme back to its base built-in,
+    // so the result always passes the guard. The name stays.
     public func resetColors(_ id: String) throws {
         let index = try customIndex(id)
         let base = theme(custom[index].base) ?? .socrates
-        var reset = custom[index].theme
-        for token in ThemeToken.allCases {
-            reset[token] = base[token]
-        }
-        try update(reset)
+        var reset = base
+        reset.id = id
+        reset.name = custom[index].theme.name
+        custom[index].theme = reset
+        save()
     }
 
     // delete removes a custom theme. Deleting the theme in use puts Socrates in use.
@@ -157,7 +159,8 @@ public final class ThemeStore: ObservableObject {
     }
 
     // importFile adds the theme a file describes under a new id, with a number on its name when
-    // the name is in use, e.g. "Moss 2". It returns the theme and the unknown keys the file held.
+    // the name is in use, e.g. "Moss 2", and puts it in use. It returns the theme and the unknown
+    // keys the file held.
     @discardableResult
     public func importFile(_ data: Data) throws -> (theme: Theme, ignored: [String]) {
         guard custom.count < Self.maxCustom else { throw Refusal.full }
@@ -171,6 +174,7 @@ public final class ThemeStore: ObservableObject {
         theme.name = freeName(theme.name)
         custom.append(CustomTheme(theme: theme, base: decoded.base))
         save()
+        try choose(theme.id)
         return (theme, decoded.ignored)
     }
 
@@ -180,11 +184,17 @@ public final class ThemeStore: ObservableObject {
         load(defaults).count
     }
 
-    // freeName is name when no theme has it, case ignored, and otherwise name with the lowest
-    // free number from 2 up, shortened to keep within the name limit.
+    // freeName is name when no theme has it, case ignored. Otherwise a trailing number is taken
+    // off, so a copy of "Moss 2" is never "Moss 2 2", and the lowest free number from 2 up goes
+    // on, with the name shortened to keep within the name limit.
     private func freeName(_ name: String) -> String {
         let taken = Set(all.map { $0.name.lowercased() })
         guard taken.contains(name.lowercased()) else { return name }
+        var name = name
+        if let space = name.lastIndex(of: " ") {
+            let digits = name[name.index(after: space)...]
+            if !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) { name = String(name[..<space]) }
+        }
         var number = 2
         while true {
             let suffix = " \(number)"

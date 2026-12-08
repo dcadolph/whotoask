@@ -60,6 +60,8 @@ struct SourcesContent: View {
     let openSettings: () -> Void
     // clear asks before Clear Index deletes the index.
     let clear: () -> Void
+    // theme colors the empty table's link.
+    @Environment(\.theme) private var theme
     // width is the width the page is given.
     @State private var width = PageGrid.Kind.sources.standard
 
@@ -178,7 +180,7 @@ struct SourcesContent: View {
     // Settings.
     @ViewBuilder private func sourceRows(_ tracks: Tracks) -> some View {
         if data.rows.isEmpty {
-            EmptyRow(words: Self.noSourceWords, open: openSettings)
+            EmptyRow(words: Self.noSourceWords(theme: theme), open: openSettings)
         }
         ForEach(data.rows) { row in
             ruled {
@@ -287,10 +289,11 @@ struct SourcesContent: View {
         .frame(minHeight: 28)
     }
 
-    // noSourceWords is the empty source table's sentence with its link to Settings underlined.
-    static var noSourceWords: AttributedString {
+    // noSourceWords is the empty source table's sentence with its link to Settings underlined, in
+    // theme's link color.
+    static func noSourceWords(theme: Theme = .socrates) -> AttributedString {
         var link = AttributedString(settingsLink)
-        link.foregroundColor = Palette.link.swiftUI
+        link.foregroundColor = theme.dynamic(Palette.link)
         link.underlineStyle = .single
         link.link = settingsTarget
         return AttributedString("\(SourcesData.noSource) ") + link
@@ -302,6 +305,8 @@ struct SourcesContent: View {
 struct FailedWords: View {
     // rest is what follows "Failed.", such as the reason and when it was tried.
     let rest: String
+    // theme colors the words.
+    @Environment(\.theme) private var theme
 
     // body sets the symbol beside the words.
     var body: some View {
@@ -310,18 +315,19 @@ struct FailedWords: View {
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.failure.swiftUI)
                 .accessibilityHidden(true)
-            Text(Self.words(rest)).fixedSize(horizontal: false, vertical: true)
+            Text(Self.words(rest, theme: theme)).fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    // words sets "Failed." in semibold crimson and rest in text color after it.
-    static func words(_ rest: String) -> AttributedString {
+    // words sets "Failed." in semibold failure color and rest in text color after it, in theme's
+    // colors.
+    static func words(_ rest: String, theme: Theme = .socrates) -> AttributedString {
         var lead = AttributedString(SourcesData.failedWord)
         lead.font = .system(size: 13, weight: .semibold)
-        lead.foregroundColor = Palette.failure.swiftUI
+        lead.foregroundColor = theme.dynamic(Palette.failure)
         var tail = AttributedString(" \(rest)")
         tail.font = .system(size: 13)
-        tail.foregroundColor = Palette.text.swiftUI
+        tail.foregroundColor = theme.dynamic(Palette.text)
         return lead + tail
     }
 }

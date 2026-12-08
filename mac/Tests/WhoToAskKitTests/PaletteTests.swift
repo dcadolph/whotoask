@@ -72,14 +72,16 @@ struct PaletteTests {
     }
 
     // rustOnListPane holds the rust row to 3.0 against the list pane, except in dark with more
-    // contrast, where the note gives it a 2-point link-colored edge at 6.54 in its place.
+    // contrast, where the row wears a 1.5-point edge in the link color, #FFD2A6 there, at 11.70 in
+    // its place.
     @Test func rustOnListPane() {
         for (dark, more) in Self.appearances {
             let got = Palette.contrast(
                 Palette.selection.value(dark: dark, more: more), Palette.listPane.value(dark: dark, more: more)
             )
             if dark && more {
-                #expect(Palette.contrast(0xF08A3C, Palette.listPane.darkMore) >= 6.535)
+                #expect(Palette.link.darkMore == 0xFFD2A6)
+                #expect(Palette.contrast(0xFFD2A6, Palette.listPane.darkMore) >= 11.695)
             } else {
                 #expect(got >= 3.0, "dark \(dark), more \(more): \(got)")
             }

@@ -86,16 +86,16 @@ struct FailedLines: View {
 // line leads with "Account closed" in semibold text color and the rest in second text. The name
 // above it keeps full strength, with no strikethrough, fade, or orange.
 enum ClosedMark {
-    // words sets line at size, with the mark apart when closed.
-    static func words(_ line: String, closed: Bool, size: CGFloat) -> AttributedString {
+    // words sets line at size in theme's colors, with the mark apart when closed.
+    static func words(_ line: String, closed: Bool, size: CGFloat, theme: Theme = .socrates) -> AttributedString {
         let parts = Role.split(line, deactivated: closed)
         var rest = AttributedString(parts.rest)
         rest.font = .system(size: size)
-        rest.foregroundColor = Palette.secondText.swiftUI
+        rest.foregroundColor = theme.dynamic(Palette.secondText)
         guard let mark = parts.mark else { return rest }
         var lead = AttributedString(mark)
         lead.font = .system(size: size, weight: .semibold)
-        lead.foregroundColor = Palette.text.swiftUI
+        lead.foregroundColor = theme.dynamic(Palette.text)
         return lead + rest
     }
 }
@@ -109,6 +109,8 @@ struct FailedSourceNote: View {
     let sources: [String]
     // open opens Sources and data.
     let open: () -> Void
+    // theme colors the line's words.
+    @Environment(\.theme) private var theme
 
     // link is the link's words.
     static let link = "Open Sources and data"
@@ -123,7 +125,7 @@ struct FailedSourceNote: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.failure.swiftUI)
                     .accessibilityHidden(true)
-                Text(Self.words(line))
+                Text(Self.words(line, theme: theme))
                     .fixedSize(horizontal: false, vertical: true)
                     .environment(\.openURL, OpenURLAction { _ in
                         open()
@@ -135,17 +137,17 @@ struct FailedSourceNote: View {
         }
     }
 
-    // words sets the line's parts in their colors and weights, with the link underlined.
-    static func words(_ line: FailedSourceLine) -> AttributedString {
+    // words sets the line's parts in theme's colors and their weights, with the link underlined.
+    static func words(_ line: FailedSourceLine, theme: Theme = .socrates) -> AttributedString {
         var lead = AttributedString(line.lead)
         lead.font = .system(size: 13, weight: .semibold)
-        lead.foregroundColor = Palette.failure.swiftUI
+        lead.foregroundColor = theme.dynamic(Palette.failure)
         var rest = AttributedString(" \(line.rest) ")
         rest.font = .system(size: 13)
-        rest.foregroundColor = Palette.text.swiftUI
+        rest.foregroundColor = theme.dynamic(Palette.text)
         var link = AttributedString(Self.link)
         link.font = .system(size: 13)
-        link.foregroundColor = Palette.link.swiftUI
+        link.foregroundColor = theme.dynamic(Palette.link)
         link.underlineStyle = .single
         link.link = target
         return lead + rest + link

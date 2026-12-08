@@ -163,8 +163,9 @@ struct GoCommands: Commands {
 }
 
 extension Token {
-    // swiftUI is the token as a SwiftUI color that follows the appearance.
-    var swiftUI: Color { Color(nsColor: color) }
+    // swiftUI is the token as the theme in the environment draws it, following the appearance
+    // and the contrast setting.
+    var swiftUI: ThemeColor { ThemeColor(token: self) }
 }
 
 // MainWindowView is the main window: the sidebar, the list pane, and the page. Search has no
@@ -917,6 +918,8 @@ struct SidebarView: View {
     let choose: (SidebarItem) -> Void
     // scheme picks the open row's fill strength.
     @Environment(\.colorScheme) private var scheme
+    // theme gives the open row's fill its text color.
+    @Environment(\.theme) private var theme
 
     // body lists the sections in their groups over the system's glass.
     var body: some View {
@@ -965,7 +968,7 @@ struct SidebarView: View {
         .listRowBackground(
             item == open
                 ? RoundedRectangle(cornerRadius: 6)
-                    .fill(Color(nsColor: Palette.color(Palette.text.value(dark: scheme == .dark, more: false))))
+                    .fill(theme.color(Palette.text, dark: scheme == .dark, more: false))
                     .opacity(scheme == .dark ? 0.14 : 0.12)
                     .padding(.horizontal, 10)
                 : nil
@@ -1047,6 +1050,9 @@ struct ListPane: View {
     @State private var typedAt = Date.distantPast
     // active says the window is the key window.
     @Environment(\.appearsActive) private var active
+    // scheme and contrast say when the picked row wears its link-colored edge.
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     // body stacks the rows under the filter bar and moves the selection on Up and Down.
     var body: some View {
@@ -1180,8 +1186,10 @@ struct ListPane: View {
         }
     }
 
-    // row is one label in its fill: rust when it is the page's row in an active window, the
-    // muted fill with an edge when the window is inactive.
+    // row is one label in its fill: the selection color when it is the page's row in an active
+    // window, the muted fill with an edge when the window is inactive. In dark with Increase
+    // Contrast the selection fill wears a 1.5-point edge in the link color, since the fill alone
+    // stands too close to the list pane there.
     private func row(_ i: Int) -> some View {
         let on = i == selected
         return Text(rows[i])
@@ -1198,6 +1206,9 @@ struct ListPane: View {
                             if !active {
                                 RoundedRectangle(cornerRadius: 5)
                                     .strokeBorder(Palette.controlEdge.swiftUI, lineWidth: 1)
+                            } else if scheme == .dark && contrast == .increased {
+                                RoundedRectangle(cornerRadius: 5)
+                                    .strokeBorder(Palette.link.swiftUI, lineWidth: 1.5)
                             }
                         }
                 }

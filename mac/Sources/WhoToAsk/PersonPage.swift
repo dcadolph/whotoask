@@ -7,6 +7,8 @@ import WhoToAskKit
 struct PersonPage: View {
     // person is the person shown.
     let person: PersonDetail
+    // theme colors the link in the row for a person on record for nothing.
+    @Environment(\.theme) private var theme
     // risk is every subject the person is on record for, nil while it loads.
     let risk: PersonRisk?
     // model opens the contact link.
@@ -193,13 +195,13 @@ struct PersonPage: View {
 
     // nothingNames is the one row for a person on record for nothing: the likely reason, which
     // for someone with reports is that they manage, and a link to Settings if it seems wrong.
-    static func nothingNames(_ name: String, manages: Bool) -> AttributedString {
+    static func nothingNames(_ name: String, manages: Bool, theme: Theme = .socrates) -> AttributedString {
         let first = name.split(separator: " ").first.map(String.init) ?? name
         let why = manages
             ? "Managers often show up this way, because their team's work carries their reports' names."
             : "New hires often show up this way until their work lands."
         var link = AttributedString(settingsLink)
-        link.foregroundColor = Palette.link.swiftUI
+        link.foregroundColor = theme.dynamic(Palette.link)
         link.underlineStyle = .single
         link.link = settingsTarget
         let lead = "No connected source names \(first) as working on anything. \(why) If that looks wrong, "
@@ -211,7 +213,9 @@ struct PersonPage: View {
     @ViewBuilder private var subjects: some View {
         if let risk {
             if risk.isEmpty {
-                EmptyRow(words: Self.nothingNames(person.name, manages: !reports.isEmpty), open: openSettings)
+                EmptyRow(
+                    words: Self.nothingNames(person.name, manages: !reports.isEmpty, theme: theme), open: openSettings
+                )
             }
             if !risk.sole.isEmpty {
                 GroupRow(text: PersonRisk.soleHeading)

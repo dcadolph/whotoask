@@ -29,9 +29,11 @@ struct SearchWindow {
     let dir: URL
 
     // open hosts the search window over a fresh demo index, answering after delay, under the
-    // system contrast setting contrast.
+    // system contrast setting contrast. A theme is put in its environment when given, and a store's
+    // theme in use through themed when given.
     static func open(
-        delay: Duration = .milliseconds(1), contrast: ColorSchemeContrast = .standard
+        delay: Duration = .milliseconds(1), contrast: ColorSchemeContrast = .standard, theme: Theme? = nil,
+        store: ThemeStore? = nil
     ) throws -> SearchWindow {
         let dir = try demoDir()
         let opened = Opened()
@@ -41,7 +43,9 @@ struct SearchWindow {
         let view = SearchView(model: model, request: WindowRequest(), saved: SavedModel(core: core),
                               speak: { spoken.names.append($0) })
             .environment(\._colorSchemeContrast, contrast)
-        let hosted = host(AnyView(view), size: NSSize(width: SearchView.width, height: 500))
+        let root = store.map { AnyView(view.themed($0)) } ?? theme.map { AnyView(view.environment(\.theme, $0)) }
+            ?? AnyView(view)
+        let hosted = host(root, size: NSSize(width: SearchView.width, height: 500))
         return SearchWindow(
             hosted: hosted, model: model, core: core, opened: opened, spoken: spoken, dir: dir
         )

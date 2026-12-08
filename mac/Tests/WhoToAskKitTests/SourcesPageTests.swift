@@ -133,7 +133,7 @@ extension ViewTests {
         @Test func emptyState() async throws {
             #expect(SourcesData.noSource == "No source has run.")
             #expect(SourcesData.noHost == "No host contacted yet.")
-            let words = SourcesContent.noSourceWords
+            let words = SourcesContent.noSourceWords()
             #expect(String(words.characters) == "No source has run. Open Settings")
             let linked = words.runs.filter { $0.link != nil }.map { String(words[$0.range].characters) }
             #expect(linked == [SourcesContent.settingsLink])

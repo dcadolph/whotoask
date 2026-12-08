@@ -258,7 +258,7 @@ struct AreaField: View {
                     }
                     .padding(.horizontal, 8)
                     .frame(height: 24)
-                    .background(i == mark ? Palette.mutedFill.swiftUI : .clear, in: RoundedRectangle(cornerRadius: 4))
+                    .background(Palette.mutedFill.swiftUI.opacity(i == mark ? 1 : 0), in: RoundedRectangle(cornerRadius: 4))
                     .contentShape(Rectangle())
                     .onTapGesture {
                         mark = i

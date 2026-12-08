@@ -49,6 +49,37 @@ public enum ThemeToken: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
+extension ThemeToken {
+    // init names the token a Palette color reads under a theme. The three colors Palette keeps
+    // twice read the token they fold into: chipFill as pane, accent as link, and main as main.
+    // bandPlaceholder has no token and gives nil.
+    public init?(palette token: Token) {
+        switch token.name {
+        case "page": self = .page
+        case "listPane", "chipFill": self = .pane
+        case "behindSidebar": self = .backdrop
+        case "fieldFace": self = .field
+        case "buttonFace": self = .button
+        case "mutedFill": self = .muted
+        case "text": self = .text
+        case "secondText": self = .secondText
+        case "rowRule": self = .rule
+        case "controlEdge": self = .edge
+        case "link", "accent": self = .link
+        case "selection": self = .selection
+        case "onSelection": self = .onSelection
+        case "mainFill", "main": self = .main
+        case "mainLabel": self = .onMain
+        case "failure": self = .failure
+        case "owlBand": self = .band
+        case "bandText": self = .bandText
+        case "setUp": self = .setUp
+        case "needs": self = .needs
+        default: return nil
+        }
+    }
+}
+
 // ThemeAccent says whose accent tints a theme's switches, default buttons, and Settings' picked row.
 public enum ThemeAccent: String, Sendable, Equatable {
     // system follows the accent the person picked in System Settings.
@@ -117,6 +148,13 @@ public struct Theme: Sendable, Equatable, Identifiable {
     public subscript(token: ThemeToken) -> Swatch {
         get { swatches[Self.index(token)] }
         set { swatches[Self.index(token)] = newValue }
+    }
+
+    // value is the hex a Palette color draws in under this theme, for an appearance. A color
+    // with no token keeps its Palette value.
+    public func value(_ token: Token, dark: Bool, more: Bool) -> UInt32 {
+        guard let themed = ThemeToken(palette: token) else { return token.value(dark: dark, more: more) }
+        return self[themed].value(dark: dark, more: more)
     }
 
     // index is a token's place in swatches.

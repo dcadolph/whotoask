@@ -173,4 +173,36 @@ struct ThemeTests {
             #expect(theme[.rule] == rule, "\(theme.id)")
         }
     }
+
+    // Test 10: Under Socrates every Palette color draws its Palette value in all four columns,
+    // the band placeholder included, so the seam changes nothing tonight.
+    @Test func paletteUnderSocrates() {
+        let tokens = [
+            Palette.page, Palette.listPane, Palette.behindSidebar, Palette.fieldFace, Palette.buttonFace,
+            Palette.mutedFill, Palette.chipFill, Palette.text, Palette.secondText, Palette.rowRule,
+            Palette.controlEdge, Palette.link, Palette.selection, Palette.onSelection, Palette.mainFill,
+            Palette.mainLabel, Palette.failure, Palette.owlBand, Palette.bandText, Palette.bandPlaceholder,
+            Palette.main, Palette.accent, Palette.setUp, Palette.needs,
+        ]
+        for token in tokens {
+            for (dark, more) in Self.columns {
+                #expect(Theme.socrates.value(token, dark: dark, more: more) == token.value(dark: dark, more: more),
+                        "\(token.name), dark \(dark), more \(more)")
+            }
+        }
+    }
+
+    // Test 11: Under Moss each Palette color draws the Moss token it reads, the doubles included,
+    // and the band placeholder keeps its own value.
+    @Test func paletteUnderMoss() {
+        let cases: [(Token, UInt32)] = [
+            (Palette.listPane, 0xE8F1E0), (Palette.chipFill, 0xE8F1E0), (Palette.behindSidebar, 0xD8E6CD),
+            (Palette.accent, 0x38803C), (Palette.main, 0xB5DC7A), (Palette.mainLabel, 0x15240F),
+            (Palette.owlBand, 0x1F3322), (Palette.rowRule, 0xC0D3B1), (Palette.bandPlaceholder, 0xD9C3A8),
+        ]
+        for (token, want) in cases {
+            #expect(Theme.moss.value(token, dark: false, more: false) == want, "\(token.name)")
+        }
+        #expect(ThemeToken(palette: Palette.bandPlaceholder) == nil)
+    }
 }

@@ -18,6 +18,8 @@ struct SearchPage: View {
     var openSources: () -> Void = {}
     // hovered is the person row under the pointer.
     @State private var hovered: String?
+    // theme colors the role lines.
+    @Environment(\.theme) private var theme
     // fieldFocused says the caret is in the question field.
     @FocusState private var fieldFocused: Bool
     // width is the width the page is given.
@@ -262,7 +264,7 @@ struct SearchPage: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(result.name).fontWeight(.semibold).foregroundStyle(Palette.text.swiftUI)
                         if !result.role.isEmpty {
-                            Text(ClosedMark.words(result.role, closed: result.isDeactivated, size: 12))
+                            Text(ClosedMark.words(result.role, closed: result.isDeactivated, size: 12, theme: theme))
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

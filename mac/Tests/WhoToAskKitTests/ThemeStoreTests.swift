@@ -60,7 +60,7 @@ struct ThemeStoreTests {
         let second = try store.duplicate("moss")
         let third = try store.duplicate(first.id)
         let socrates = try store.duplicate("socrates")
-        #expect([first.name, second.name, third.name, socrates.name] == ["Moss 2", "Moss 3", "Moss 2 2", "Socrates 2"])
+        #expect([first.name, second.name, third.name, socrates.name] == ["Moss 2", "Moss 3", "Moss 4", "Socrates 2"])
         #expect(Set(store.all.map(\.id)).count == 9)
         #expect(store.custom.map(\.base) == ["moss", "moss", "moss", "socrates"])
         var renamed = first
@@ -271,5 +271,56 @@ struct ThemeStoreTests {
         #expect(!SettingsView.resetSentence(customThemes: 0).localizedCaseInsensitiveContains("theme"))
         #expect(SettingsView.resetSentence(customThemes: 1) == plain + " Your 1 custom theme is deleted too.")
         #expect(SettingsView.resetSentence(customThemes: 2) == plain + " Your 2 custom themes are deleted too.")
+    }
+
+    // Test 13: Duplicate and import each put the new theme in use and keep its id under
+    // WhoToAskTheme.
+    @Test func addPutsInUse() throws {
+        let defaults = try Self.suite()
+        let store = ThemeStore(defaults: defaults)
+        let copy = try store.duplicate("tide")
+        #expect(store.currentID == copy.id)
+        #expect(defaults.string(forKey: "WhoToAskTheme") == copy.id)
+        #expect(store.current[.page] == Swatch(light: 0xF3FAFC, dark: 0x0B1418))
+        let imported = try store.importFile(Self.file(Theme.heather)).theme
+        #expect(store.currentID == imported.id)
+        #expect(defaults.string(forKey: "WhoToAskTheme") == imported.id)
+        #expect(store.current[.page] == Swatch(light: 0xFCF6FD, dark: 0x150D18))
+    }
+
+    // Test 14: A number on the end of a name in use comes off before the lowest free number goes
+    // on, for a copy and an import alike, and a numbered name not in use stays as it is.
+    @Test func numbering() throws {
+        let store = ThemeStore(defaults: try Self.suite())
+        let two = try store.duplicate("moss")
+        #expect(two.name == "Moss 2")
+        #expect(try store.duplicate(two.id).name == "Moss 3")
+        var file = Theme.moss
+        file.name = "Moss 2"
+        #expect(try store.importFile(Self.file(file)).theme.name == "Moss 4")
+        file.name = "Owl 7"
+        #expect(try store.importFile(Self.file(file)).theme.name == "Owl 7")
+        #expect(try store.importFile(Self.file(file)).theme.name == "Owl 2")
+        file.name = "Route 66x"
+        #expect(try store.importFile(Self.file(file)).theme.name == "Route 66x")
+        #expect(try store.importFile(Self.file(file)).theme.name == "Route 66x 2")
+    }
+
+    // Test 15: Reset Colors puts back the base's accent with its colors, so a copy of Moss set to
+    // follow the system accent sets its own again, and the name stays.
+    @Test func resetAccent() throws {
+        let store = ThemeStore(defaults: try Self.suite())
+        var copy = try store.duplicate("moss")
+        copy.accent = .system
+        copy[.page].light = 0xFFFFFF
+        try store.update(copy)
+        #expect(store.theme(copy.id)?.accent == .system)
+        try store.rename(copy.id, to: "Lichen")
+        try store.resetColors(copy.id)
+        let reset = try #require(store.theme(copy.id))
+        #expect(reset.accent == .theme)
+        #expect(reset[.page] == Swatch(light: 0xF7FBF3, dark: 0x0E1510))
+        #expect(reset.name == "Lichen")
+        #expect(reset.id == copy.id)
     }
 }

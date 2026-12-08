@@ -2,9 +2,9 @@ import AppKit
 import WhoToAskKit
 import SwiftUI
 
-// SearchView is the owl panel by section 10 of the window's design note: the brown band with the
-// owl and the question, a tawny line, the answer or one person on the page color, then the key
-// hints. It is 400 wide and as tall as its content, up to the screen's height less 16, past which
+// SearchView is the owl panel by section 10 of the window's design note: the band with the owl
+// and the question, a line in the main color, the answer or one person on the page color, then the
+// key hints. It is 400 wide and as tall as its content, up to the screen's height less 16, past which
 // the body scrolls between the band and the foot.
 struct SearchView: View {
     // model answers the field and holds what the window shows.
@@ -34,7 +34,7 @@ struct SearchView: View {
     // screenGap is how far the panel stays inside the screen's visible height.
     static let screenGap: CGFloat = 16
 
-    // body stacks the band, the tawny line, the body, and the foot.
+    // body stacks the band, the main-colored line, the body, and the foot.
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -570,6 +570,8 @@ struct PersonRow: View {
 struct ClosestRow: View {
     // hit is the person found.
     let hit: SearchResult
+    // theme colors the role line.
+    @Environment(\.theme) private var theme
 
     // body shows the name with the role line under it in a 43-point row.
     var body: some View {
@@ -578,7 +580,7 @@ struct ClosestRow: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Palette.text.swiftUI)
             if !hit.role.isEmpty {
-                Text(ClosedMark.words(hit.role, closed: hit.isDeactivated, size: 12))
+                Text(ClosedMark.words(hit.role, closed: hit.isDeactivated, size: 12, theme: theme))
             }
         }
         .padding(.horizontal, 8)
