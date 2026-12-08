@@ -153,6 +153,21 @@ public struct Theme: Sendable, Equatable, Identifiable {
         set { swatches[Self.index(token)] = newValue }
     }
 
+    // set changes one token's light or dark value, as the editor does, and drops both of its
+    // Increase Contrast values so the change shows with Increase Contrast on too. Every other
+    // token keeps its own.
+    public mutating func set(_ token: ThemeToken, dark: Bool, to value: UInt32) {
+        var swatch = self[token]
+        if dark {
+            swatch.dark = value
+        } else {
+            swatch.light = value
+        }
+        swatch.lightHigh = nil
+        swatch.darkHigh = nil
+        self[token] = swatch
+    }
+
     // value is the hex a Palette color draws in under this theme, for an appearance. A color
     // with no token keeps its Palette value.
     public func value(_ token: Token, dark: Bool, more: Bool) -> UInt32 {

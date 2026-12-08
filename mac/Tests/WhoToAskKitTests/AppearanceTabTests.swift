@@ -301,22 +301,123 @@ extension ViewTests {
             #expect(try window.text().contains("Use six hex digits"))
         }
 
-        // Test 9: The name field renames as it is typed, each free name saved as it forms. A taken
-        // name is refused with the reason under the list, and the last free name typed stays, so
-        // typing Tide leaves Tid.
-        @Test func renameAsTyped() async throws {
+        // Test 9: The name field stores nothing while a name is typed. Return renames, and a taken
+        // name is refused on Return with the reason under the list, the stored name kept, and
+        // what was typed left in the field.
+        @Test func renameOnReturn() async throws {
             let window = try AppearanceWindow.open { try $0.duplicate("moss") }
             defer { window.close() }
             let name = try window.field("Moss 2")
             try window.type("Lichen", into: name)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(window.store.current.name == "Moss 2")
+            window.tab.hosted.press(.enter)
             try await Task.sleep(for: .milliseconds(300))
             #expect(window.store.current.name == "Lichen")
             #expect(window.saved().name == "Lichen")
             try window.type("Tide", into: name)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(window.store.current.name == "Lichen")
+            #expect(window.saved().name == "Lichen")
+            window.tab.hosted.press(.enter)
             try await Task.sleep(for: .milliseconds(300))
-            #expect(window.store.current.name == "Tid")
-            #expect(window.saved().name == "Tid")
+            #expect(window.store.current.name == "Lichen")
+            #expect(window.saved().name == "Lichen")
+            #expect(name.stringValue == "Tide")
             #expect(try window.text().contains("already named Tide"))
+        }
+
+        // Test 10: A color typed into a copy of Socrates drops that token's Increase Contrast
+        // values, so the edit shows with Increase Contrast on, while every other token keeps its
+        // own.
+        @Test func editDropsIncreaseContrast() async throws {
+            let window = try AppearanceWindow.open { try $0.duplicate("socrates") }
+            defer { window.close() }
+            try window.type("fafafa", into: try window.field("#FFFDF9"))
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(window.store.draft == nil)
+            #expect(window.saved()[.page] == Swatch(light: 0xFAFAFA, dark: 0x17100B))
+            #expect(window.saved()[.text] == Swatch(light: 0x2B1A10, dark: 0xF3E9DC, lightHigh: 0x1A0F08, darkHigh: 0xFFFFFF))
+            #expect(window.saved()[.link] == Swatch(light: 0xB04E18, dark: 0xF08A3C, lightHigh: 0x7A3F1D, darkHigh: 0xFFD2A6))
+        }
+
+        // Test 11: Copy as JSON then Paste JSON gives an equal theme under a numbered name: Moss
+        // pastes as Moss 2, based on Moss, and a copy of Moss 2 pastes as Moss 3. The list shows
+        // both under My Themes, and each paste is put in use.
+        @Test func copyThenPaste() async throws {
+            let board = NSPasteboard(name: NSPasteboard.Name("whotoask-test-\(UUID().uuidString)"))
+            defer { board.releaseGlobally() }
+            let window = try AppearanceWindow.open { try $0.choose("moss") }
+            defer { window.close() }
+            AppearanceTab.copy(window.store, to: board)
+            #expect(AppearanceTab.paste(from: board, into: window.store) == "Imported Moss 2.")
+            var want = Theme.moss
+            want.id = window.store.currentID
+            want.name = "Moss 2"
+            #expect(window.store.current == want)
+            #expect(window.store.custom.first?.base == "moss")
+            AppearanceTab.copy(window.store, to: board)
+            #expect(AppearanceTab.paste(from: board, into: window.store) == "Imported Moss 3.")
+            want.id = window.store.currentID
+            want.name = "Moss 3"
+            #expect(window.store.current == want)
+            #expect(window.store.custom.map(\.base) == ["moss", "moss"])
+            try await Task.sleep(for: .milliseconds(300))
+            let shown = try window.text()
+            for words in ["My Themes", "Moss 2", "Moss 3"] {
+                #expect(shown.contains(words), "\(words) in \(shown)")
+            }
+        }
+
+        // Test 12: A theme file imported from disk is stored with its unknown key named, and the
+        // file is read only up to the largest theme file.
+        @Test func importFromFile() throws {
+            let dir = tempDir("whotoask-theme")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            var top = try #require(try JSONSerialization.jsonObject(with: ThemeFile.encode(Theme.tide)) as? [String: Any])
+            top["glow"] = true
+            let file = dir.appendingPathComponent("Tide.whotoask-theme.json")
+            try JSONSerialization.data(withJSONObject: top).write(to: file)
+            let store = ThemeStore(defaults: try #require(UserDefaults(suiteName: "whotoask-test-\(UUID().uuidString)")))
+            #expect(AppearanceTab.importFile(at: file, into: store) == "Imported Tide 2. Ignored 1 unknown key: glow.")
+            #expect(store.current.name == "Tide 2")
+            let big = dir.appendingPathComponent("big.json")
+            try Data(repeating: 0x20, count: 200_000).write(to: big)
+            #expect(AppearanceTab.importFile(at: big, into: store)
+                == "This file is too large to be a theme. A theme file holds at most 65,536 bytes.")
+            #expect(AppearanceTab.importFile(at: dir.appendingPathComponent("gone.json"), into: store)
+                == "WhoToAsk could not read gone.json.")
+            #expect(store.custom.count == 1)
+        }
+
+        // Test 13: A refused file, a refused paste, and an empty pasteboard leave the list as it was,
+        // with nothing stored and Moss still in use, and the line says why.
+        @Test func refusedLeavesList() async throws {
+            let board = NSPasteboard(name: NSPasteboard.Name("whotoask-test-\(UUID().uuidString)"))
+            defer { board.releaseGlobally() }
+            let window = try AppearanceWindow.open { try $0.choose("moss") }
+            defer { window.close() }
+            let dir = tempDir("whotoask-theme")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            var top = try #require(try JSONSerialization.jsonObject(with: ThemeFile.encode(Theme.moss)) as? [String: Any])
+            top["version"] = 2
+            let file = dir.appendingPathComponent("Moss.whotoask-theme.json")
+            try JSONSerialization.data(withJSONObject: top).write(to: file)
+            #expect(AppearanceTab.importFile(at: file, into: window.store) == "This theme needs a newer WhoToAsk.")
+            board.clearContents()
+            board.setString("not a theme", forType: .string)
+            #expect(AppearanceTab.paste(from: board, into: window.store)
+                == "This file is not a theme. A theme file is one JSON object in UTF-8.")
+            board.clearContents()
+            #expect(AppearanceTab.paste(from: board, into: window.store) == "The pasteboard holds no text to read as a theme.")
+            #expect(window.store.all.map(\.id) == ["socrates", "moss", "tide", "dusk", "heather"])
+            #expect(window.store.currentID == "moss")
+            #expect(window.defaults.object(forKey: ThemeStore.customKey) == nil)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(try window.picked() == 1)
+            #expect(!(try window.text()).contains("My Themes"))
         }
     }
 }

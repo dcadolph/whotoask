@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import WhoToAskKit
 
 // AppearanceTab is the settings window's Appearance tab, on the Sources tab's grid: the theme list
@@ -15,6 +16,8 @@ struct AppearanceTab: View {
     @State private var line: String?
     // confirmingDelete shows the Delete confirmation.
     @State private var confirmingDelete = false
+    // copied is true for two seconds after Copy as JSON, while its button reads Copied.
+    @State private var copied = false
 
     // deleteSentence says what Delete does in its dialog. The theme deleted is always the theme
     // in use, since picking a theme puts it in use.
@@ -30,6 +33,9 @@ struct AppearanceTab: View {
                 HStack {
                     Menu("Add") {
                         Button("Duplicate \(theme.name)") { duplicate() }
+                        Divider()
+                        Button("Import…") { importTheme() }
+                        Button("Paste JSON") { line = Self.paste(from: .general, into: store) }
                     }
                     .fixedSize()
                     .help("Add a theme")
@@ -96,7 +102,7 @@ struct AppearanceTab: View {
         let editable = Self.deletable(theme)
         Section {
             if editable {
-                NameField(name: theme.name, rename: rename).id(theme.id)
+                NameField(name: theme.name) { rename(theme.id, to: $0) }.id(theme.id)
                 Toggle("Follow the system accent", isOn: Binding(
                     get: { theme.accent == .system },
                     set: { setAccent(follow: $0) }
@@ -115,6 +121,10 @@ struct AppearanceTab: View {
                         .help("Add a copy of \(theme.name) you can edit, and use it")
                 }
                 .help("A built-in theme cannot be changed. Duplicate it to make one you can edit.")
+            }
+            LabeledContent("Share this theme") {
+                CopyButton(title: "Copy as JSON", copied: copied) { copyJSON() }
+                    .help("Put \(store.current.name) on the pasteboard as a theme file, to paste into WhoToAsk on any Mac")
             }
         }
         .frame(minHeight: SourcesGrid.row)
@@ -165,10 +175,13 @@ struct AppearanceTab: View {
         }
     }
 
-    // rename gives the theme in use the name typed, as it is typed. A name that is out of form or
-    // taken leaves the stored name and says why.
-    private func rename(_ name: String) {
-        act { try store.rename(store.currentID, to: name) }
+    // rename gives the theme with id the name typed, once the name field commits it. The field
+    // names its own theme, since it may commit as another theme is picked. The name the theme
+    // already has changes nothing, and a name that is out of form or taken leaves the stored name
+    // and says why.
+    private func rename(_ id: String, to name: String) {
+        guard let theme = store.theme(id), name != theme.name else { return }
+        act { try store.rename(id, to: name) }
     }
 
     // setAccent has the theme in use follow the system accent or use its own.
@@ -178,14 +191,11 @@ struct AppearanceTab: View {
         edit(theme)
     }
 
-    // set changes one value of the theme in use, its light or its dark.
+    // set changes one value of the theme in use, its light or its dark, which drops that
+    // token's Increase Contrast values.
     private func set(_ token: ThemeToken, dark: Bool, to value: UInt32) {
         var theme = store.shown
-        if dark {
-            theme[token].dark = value
-        } else {
-            theme[token].light = value
-        }
+        theme.set(token, dark: dark, to: value)
         edit(theme)
     }
 
@@ -204,6 +214,72 @@ struct AppearanceTab: View {
         }
     }
 
+    // copy puts the theme in use on pasteboard as a theme file. A built-in names itself as the
+    // base, so a pasted copy's Reset Colors returns to it, and a custom theme names its own base.
+    static func copy(_ store: ThemeStore, to pasteboard: NSPasteboard) {
+        let theme = store.current
+        let base = store.custom.first { $0.theme.id == theme.id }?.base ?? theme.id
+        pasteboard.clearContents()
+        pasteboard.setString(String(decoding: ThemeFile.encode(theme, base: base), as: UTF8.self), forType: .string)
+    }
+
+    // paste imports the text on pasteboard as a theme file and returns the outcome line.
+    static func paste(from pasteboard: NSPasteboard, into store: ThemeStore) -> String {
+        guard let text = pasteboard.string(forType: .string) else {
+            return "The pasteboard holds no text to read as a theme."
+        }
+        return importing(Data(text.utf8), into: store)
+    }
+
+    // importFile imports the theme file at url and returns the outcome line. It reads one byte past
+    // the largest theme file and no more, so a large file is refused without being read whole.
+    static func importFile(at url: URL, into store: ThemeStore) -> String {
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            return importing(try handle.read(upToCount: ThemeFile.maxBytes + 1) ?? Data(), into: store)
+        } catch {
+            return "WhoToAsk could not read \(url.lastPathComponent)."
+        }
+    }
+
+    // importing hands data to the store and returns the import line, or the reason it was refused.
+    // A refused theme changes nothing.
+    static func importing(_ data: Data, into store: ThemeStore) -> String {
+        do {
+            let (theme, ignored) = try store.importFile(data)
+            return ThemeFile.importLine(name: theme.name, ignored: ignored)
+        } catch let refusal as ThemeStore.Refusal {
+            return refusal.message
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    // importTheme asks for one theme file with the open panel and imports it. The app reads it
+    // once and keeps no bookmark to it.
+    private func importTheme() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.json]
+        panel.message = "Pick a theme file to import."
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        line = Self.importFile(at: url, into: store)
+    }
+
+    // copyJSON copies the theme in use and has its button read Copied for two seconds.
+    private func copyJSON() {
+        Self.copy(store, to: .general)
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
+        }
+    }
+
     // act clears the outcome line, runs an action, and shows why when the store refuses it.
     private func act(_ action: () throws -> Void) {
         line = nil
@@ -217,13 +293,15 @@ struct AppearanceTab: View {
     }
 }
 
-// NameField is a custom theme's name, renamed as it is typed. It keeps what is typed even when
-// the store refuses it, so a person can finish typing a free name.
+// NameField is a custom theme's name. What is typed is stored on Return or when the field is
+// left, never half-typed, and a name the store refuses stays in the field beside the reason.
 struct NameField: View {
     // rename stores a typed name.
     let rename: (String) -> Void
     // text is what the field shows.
     @State private var text: String
+    // focused is whether the field holds the cursor.
+    @FocusState private var focused: Bool
 
     // init shows name.
     init(name: String, rename: @escaping (String) -> Void) {
@@ -231,13 +309,15 @@ struct NameField: View {
         _text = State(initialValue: name)
     }
 
-    // body is the field.
+    // body is the field, which stores what is typed on Return and when it loses the cursor.
     var body: some View {
-        TextField("Name", text: Binding(get: { text }, set: { typed in
-            text = typed
-            rename(typed)
-        }))
-        .help("1 to 40 characters, unique among all themes")
+        TextField("Name", text: $text)
+            .focused($focused)
+            .onSubmit { rename(text) }
+            .onChange(of: focused) { _, now in
+                if !now { rename(text) }
+            }
+            .help("1 to 40 characters, unique among all themes. Press Return to rename.")
     }
 }
 

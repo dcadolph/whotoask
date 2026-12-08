@@ -208,4 +208,16 @@ struct ThemeTests {
         #expect(ThemeToken(palette: Palette.bandPlaceholder) == .bandPrompt)
         #expect(ThemeToken.allCases.count == 21)
     }
+
+    // Test 12: Setting a token's light or dark value drops both of its Increase Contrast values,
+    // so the edit shows with Increase Contrast on. Every other token keeps its own.
+    @Test func setDropsIncreaseContrast() {
+        var theme = Theme.socrates
+        theme.set(.page, dark: false, to: 0xFAFAFA)
+        #expect(theme[.page] == Swatch(light: 0xFAFAFA, dark: 0x17100B))
+        theme.set(.link, dark: true, to: 0xF5A060)
+        #expect(theme[.link] == Swatch(light: 0xB04E18, dark: 0xF5A060))
+        #expect(theme[.text] == Swatch(light: 0x2B1A10, dark: 0xF3E9DC, lightHigh: 0x1A0F08, darkHigh: 0xFFFFFF))
+        #expect(theme[.band] == Swatch(light: 0x3A2316, dark: 0x2E1C12, lightHigh: 0x24150C, darkHigh: 0x120C08))
+    }
 }
