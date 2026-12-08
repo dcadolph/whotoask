@@ -85,9 +85,7 @@ public enum ThemeFile {
         guard version <= Self.version else { throw Refusal.newer }
         guard version == Self.version else { throw Refusal.invalid("version", "must be \(Self.version)") }
 
-        let name = try string(top, "name").trimmingCharacters(in: .whitespacesAndNewlines)
-        let unsafe = CharacterSet.controlCharacters.union(.newlines)
-        guard (1...maxName).contains(name.count), !name.unicodeScalars.contains(where: unsafe.contains) else {
+        guard let name = cleanName(try string(top, "name")) else {
             throw Refusal.invalid("name", "must be 1 to \(maxName) characters with no line breaks")
         }
         guard let accent = ThemeAccent(rawValue: try string(top, "accent")) else {
@@ -147,6 +145,15 @@ public enum ThemeFile {
         }
         lines += ["  }", "}", ""]
         return Data(lines.joined(separator: "\n").utf8)
+    }
+
+    // cleanName trims a theme's name and returns it when it has 1 to maxName characters and no
+    // line break or control character, and nil when it does not.
+    public static func cleanName(_ raw: String) -> String? {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unsafe = CharacterSet.controlCharacters.union(.newlines)
+        guard (1...maxName).contains(name.count), !name.unicodeScalars.contains(where: unsafe.contains) else { return nil }
+        return name
     }
 
     // importLine is the line the Appearance tab shows after an import: the name the theme was

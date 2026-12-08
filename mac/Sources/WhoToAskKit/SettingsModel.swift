@@ -351,7 +351,9 @@ public final class SettingsModel: ObservableObject {
     nonisolated public static let sectionKey = "WhoToAskSection"
     // resetKeys are the settings Reset removes with everything else, since it returns the app to
     // a first install. Clear Index keeps them.
-    public static let resetKeys = [HistoryModel.keepKey, LastLook.key, sectionKey, teamsSignedInKey]
+    public static let resetKeys = [
+        HistoryModel.keepKey, LastLook.key, sectionKey, teamsSignedInKey, ThemeStore.themeKey, ThemeStore.customKey,
+    ]
     // teamsSignedInKey is the UserDefaults key the time of the last Teams sign-in is kept under,
     // so a read refused before it no longer asks for another.
     nonisolated public static let teamsSignedInKey = "WhoToAskTeamsSignedIn"
@@ -699,6 +701,9 @@ public final class SettingsModel: ObservableObject {
     public func signOutOfTeams() async {
         await forgetSecret(SecretName.teamsRefreshToken)
     }
+
+    // customThemeCount is how many custom themes Reset would delete.
+    public var customThemeCount: Int { ThemeStore.customCount(in: defaults) }
 
     // typedOrStored is value trimmed, or what the store holds under name when value is blank.
     private func typedOrStored(_ value: String, _ name: String) -> String {

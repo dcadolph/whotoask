@@ -58,6 +58,17 @@ struct SettingsView: View {
     // Privacy tab.
     static let clearSentence = "This deletes everything WhoToAsk has indexed on this Mac, with your pins, "
         + "saved asks, pages, and history. Your tokens and picked folders stay, so Index Now can build it again."
+    // resetSentence says what Reset WhoToAsk deletes in its dialog, naming how many custom themes
+    // go with it when there are any.
+    static func resetSentence(customThemes: Int) -> String {
+        let sentence = "This deletes the index, every token and site address, and every picked folder and file "
+            + "from this Mac. WhoToAsk goes back to the way it was when first installed."
+        switch customThemes {
+        case ...0: return sentence
+        case 1: return sentence + " Your 1 custom theme is deleted too."
+        default: return sentence + " Your \(customThemes) custom themes are deleted too."
+        }
+    }
     // confirmingClear shows the Clear Index confirmation.
     @State private var confirmingClear = false
     // confirmingReset shows the Reset WhoToAsk confirmation.
@@ -101,8 +112,7 @@ struct SettingsView: View {
         .confirmationDialog("Reset WhoToAsk?", isPresented: $confirmingReset) {
             Button("Reset", role: .destructive) { Task { await model.reset() } }
         } message: {
-            Text("This deletes the index, every token and site address, and every picked folder and file "
-                + "from this Mac. WhoToAsk goes back to the way it was when first installed.")
+            Text(Self.resetSentence(customThemes: model.customThemeCount))
         }
     }
 
