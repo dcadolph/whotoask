@@ -288,7 +288,7 @@ extension ViewTests {
             #expect(search.hosted.view.fittingSize.width == SearchView.width)
             let rep = try search.hosted.render()
             #expect(Self.hex(rep, x: 390, y: 4) == Palette.owlBand.light)
-            #expect(Self.hex(rep, x: 390, y: 57) == Palette.tawny.light)
+            #expect(Self.hex(rep, x: 390, y: 57) == Palette.main.light)
             #expect(Self.hex(rep, x: 396, y: 70) == Palette.page.light)
             search.hosted.expectUntouched()
         }

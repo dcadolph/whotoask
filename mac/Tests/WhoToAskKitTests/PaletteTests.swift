@@ -13,7 +13,7 @@ struct PaletteTests {
     @Test func values() {
         #expect(Palette.page.value(dark: false, more: false) == 0xFFFDF9)
         #expect(Palette.page.value(dark: true, more: true) == 0x120C08)
-        #expect(Palette.rustFill.value(dark: true, more: false) == 0xB04E18)
+        #expect(Palette.selection.value(dark: true, more: false) == 0xB04E18)
         #expect(Palette.link.value(dark: true, more: true) == 0xFFD2A6)
         #expect(Palette.failure.value(dark: false, more: true) == 0x7A0A1C)
     }
@@ -54,14 +54,14 @@ struct PaletteTests {
             ("second text on button face", Palette.secondText, Palette.buttonFace, 7.73),
             ("link on page", Palette.link, Palette.page, 5.23),
             ("link on field face", Palette.link, Palette.fieldFace, 5.23),
-            ("rust label on rust fill", Palette.rustLabel, Palette.rustFill, 5.23),
+            ("on-selection on selection", Palette.onSelection, Palette.selection, 5.23),
             ("control edge on list pane", Palette.controlEdge, Palette.listPane, 3.73),
             ("control edge on page", Palette.controlEdge, Palette.page, 3.73),
             ("control edge on button face", Palette.controlEdge, Palette.buttonFace, 3.73),
             ("main label on its fill", Palette.mainLabel, Palette.mainFill, 5.86),
             ("failure on page", Palette.failure, Palette.page, 8.21),
             ("band text on band", Palette.bandText, Palette.owlBand, 12.54),
-            ("tawny on band", Palette.tawny, Palette.owlBand, 4.86),
+            ("main on band", Palette.main, Palette.owlBand, 4.86),
         ]
         for (name, fg, bg, floor) in pairs {
             for (dark, more) in Self.appearances {
@@ -76,7 +76,7 @@ struct PaletteTests {
     @Test func rustOnListPane() {
         for (dark, more) in Self.appearances {
             let got = Palette.contrast(
-                Palette.rustFill.value(dark: dark, more: more), Palette.listPane.value(dark: dark, more: more)
+                Palette.selection.value(dark: dark, more: more), Palette.listPane.value(dark: dark, more: more)
             )
             if dark && more {
                 #expect(Palette.contrast(0xF08A3C, Palette.listPane.darkMore) >= 6.535)

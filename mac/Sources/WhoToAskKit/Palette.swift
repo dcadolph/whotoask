@@ -82,10 +82,10 @@ public enum Palette {
     public static let controlEdge = Token("controlEdge", 0x8F745A, 0x8A7662, 0x574333, 0xC2B09C)
     // link is text that opens something.
     public static let link = Token("link", 0xB04E18, 0xF08A3C, 0x7A3F1D, 0xFFD2A6)
-    // rustFill is the list pane row the page shows, in an active window.
-    public static let rustFill = Token("rustFill", 0xB04E18, 0xB04E18, 0x7A3F1D, 0x7A3F1D)
-    // rustLabel is the label on the rust fill.
-    public static let rustLabel = Token("rustLabel", 0xFFFDF9, 0xFFFDF9, 0xFFFFFF, 0xFFFFFF)
+    // selection is the list pane row the page shows, in an active window.
+    public static let selection = Token("selection", 0xB04E18, 0xB04E18, 0x7A3F1D, 0x7A3F1D)
+    // onSelection is the label on the selection fill.
+    public static let onSelection = Token("onSelection", 0xFFFDF9, 0xFFFDF9, 0xFFFFFF, 0xFFFFFF)
     // mainFill is the face of a page's one main button.
     public static let mainFill = Token("mainFill", 0xE8742A, 0xE8742A, 0xF08A3C, 0xF08A3C)
     // mainLabel is the label on the main button.
@@ -98,8 +98,14 @@ public enum Palette {
     public static let bandText = Token("bandText", 0xF6ECDC, 0xF6ECDC, 0xFFFFFF, 0xFFFFFF)
     // bandPlaceholder is the placeholder on the owl band.
     public static let bandPlaceholder = Token("bandPlaceholder", 0xD9C3A8, 0xD9C3A8, 0xEBDDC8, 0xEBDDC8)
-    // tawny is the owl's question line and caret.
-    public static let tawny = Token("tawny", 0xE8742A, 0xE8742A, 0xF08A3C, 0xF08A3C)
+    // main is the owl's question line and caret.
+    public static let main = Token("main", 0xE8742A, 0xE8742A, 0xF08A3C, 0xF08A3C)
+    // setUp is the mark of a set-up source in Settings. It has no Increase Contrast values of its
+    // own, so those columns repeat the normal ones.
+    public static let setUp = Token("setUp", 0x248A3D, 0x30D158, 0x248A3D, 0x30D158)
+    // needs is the mark of a source that needs something in Settings, and the note glyph. Like
+    // setUp, its Increase Contrast columns repeat the normal ones.
+    public static let needs = Token("needs", 0xC25A00, 0xFF9230, 0xC25A00, 0xFF9230)
     // accent is the app's accent color.
     public static let accent = Token("accent", 0xB04E18, 0xF08A3C, 0x7A3F1D, 0xFFD2A6)
 

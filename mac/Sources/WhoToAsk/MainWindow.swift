@@ -1186,14 +1186,14 @@ struct ListPane: View {
         let on = i == selected
         return Text(rows[i])
             .font(.system(size: 13, weight: on ? .semibold : .regular))
-            .foregroundStyle(on && active ? Palette.rustLabel.swiftUI : Palette.text.swiftUI)
+            .foregroundStyle(on && active ? Palette.onSelection.swiftUI : Palette.text.swiftUI)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
             .background {
                 if on {
                     RoundedRectangle(cornerRadius: 5)
-                        .fill(active ? Palette.rustFill.swiftUI : Palette.mutedFill.swiftUI)
+                        .fill(active ? Palette.selection.swiftUI : Palette.mutedFill.swiftUI)
                         .overlay {
                             if !active {
                                 RoundedRectangle(cornerRadius: 5)

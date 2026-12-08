@@ -39,7 +39,7 @@ struct SearchView: View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
                 OwlBand(model: model, focused: $focused, announce: announce, openWindow: showWindow)
-                Palette.tawny.swiftUI.frame(height: 2)
+                Palette.main.swiftUI.frame(height: 2)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { top = $0 }
             scrolled
@@ -194,7 +194,7 @@ struct OwlBand: View {
         .textFieldStyle(.plain)
         .font(.system(size: 17))
         .foregroundStyle(Palette.bandText.swiftUI)
-        .tint(Palette.tawny.swiftUI)
+        .tint(Palette.main.swiftUI)
         .lineLimit(1...3)
         .focused(focused)
         .onSubmit { Task { await model.submit() } }
