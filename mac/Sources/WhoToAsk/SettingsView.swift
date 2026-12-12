@@ -55,6 +55,8 @@ struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     // themes holds the theme in use and the custom themes the Appearance tab shows.
     let themes: ThemeStore
+    // shortcut is the key combination that opens the owl from any app, nil where the app has none.
+    let shortcut: ShortcutModel?
     // tab is the tab showing.
     @State private var tab: SettingsTab
     // clearSentence says what Clear Index deletes and what it keeps, in its dialog and on the
@@ -88,9 +90,10 @@ struct SettingsView: View {
     @State private var copied: String?
 
     // init shows model and themes on tab, General unless another is given.
-    init(model: SettingsModel, themes: ThemeStore, tab: SettingsTab = .general) {
+    init(model: SettingsModel, themes: ThemeStore, shortcut: ShortcutModel? = nil, tab: SettingsTab = .general) {
         _model = ObservedObject(wrappedValue: model)
         self.themes = themes
+        self.shortcut = shortcut
         _tab = State(initialValue: tab)
     }
 
@@ -138,9 +141,12 @@ struct SettingsView: View {
         }
     }
 
-    // general holds opening at login, the version, and About.
+    // general holds the shortcut, opening at login, the version, and About.
     private var general: some View {
         Form {
+            if let shortcut {
+                ShortcutSection(model: shortcut)
+            }
             if model.login != nil || model.loginNote != nil {
                 Section {
                     if let login = model.login {
@@ -806,5 +812,69 @@ struct SourceRow: View {
         case .needs: AnyShapeStyle(Palette.needs.swiftUI)
         case .notSetUp: AnyShapeStyle(.secondary)
         }
+    }
+}
+
+// ShortcutSection is the General tab's switch for the shortcut that opens the owl from any app,
+// with the shortcut and a button that records a new one from the next key pressed.
+struct ShortcutSection: View {
+    // model holds the shortcut.
+    @ObservedObject var model: ShortcutModel
+    // recording says the next key pressed becomes the shortcut.
+    @State private var recording = false
+    // monitor hears key presses while recording.
+    @State private var monitor: Any?
+
+    // body shows the switch, the shortcut with Change, and any note.
+    var body: some View {
+        Section {
+            Toggle("Open the owl from any app", isOn: Binding(
+                get: { model.enabled },
+                set: { model.setEnabled($0) }
+            ))
+            HStack {
+                Text("Shortcut")
+                Spacer()
+                Text(recording ? "Press the new shortcut" : model.combo.display)
+                    .foregroundStyle(recording ? .secondary : .primary)
+                    .monospacedDigit()
+                Button(recording ? "Cancel" : "Change…") { recording ? stop(resume: true) : start() }
+                    .controlSize(.small)
+            }
+            .disabled(!model.enabled)
+            if let note = model.note {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } footer: {
+            Text("Press it anywhere to open the owl's panel and ask. Escape cancels a change.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .onDisappear { if recording { stop(resume: true) } }
+    }
+
+    // start frees the old shortcut and hears the next key pressed.
+    private func start() {
+        model.pause()
+        recording = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let picked = KeyCombo(keyCode: event.keyCode, flags: event.modifierFlags,
+                                        characters: event.charactersIgnoringModifiers) else {
+                stop(resume: true)
+                return nil
+            }
+            // set takes the shortcut back either way: the new one, or the old one with a note.
+            model.set(picked)
+            stop(resume: false)
+            return nil
+        }
+    }
+
+    // stop ends recording, taking the shortcut again when resume is set.
+    private func stop(resume: Bool) {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        recording = false
+        if resume { model.resume() }
     }
 }

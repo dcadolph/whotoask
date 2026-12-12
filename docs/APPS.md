@@ -71,6 +71,14 @@ pins and saved asks, with More on Home when there are more. Return opens a marke
 window and asks a marked question in the panel. When the index changed since the panel was last
 open, one line says so, names nobody, and links to Home.
 
+Control Option Space opens the owl's panel from any app, as a click on the owl does, and pressing
+it again closes the panel. When the owl cannot be found in the menu bar, the shortcut opens the
+main window on Search instead. The General tab in Settings turns the shortcut off and records a
+new one from the next key pressed, with Escape to cancel. A shortcut needs Control, Option, or
+Command, so typing in other apps keeps working. When the system will not give a shortcut, the tab
+says another app is using it. It is taken through the Carbon hot key call, which needs no permission prompt and no
+entitlement in the sandbox. The switch and the keys are kept in the app's defaults.
+
 A person's page in the window shows their manager and team, each opening its own page, and
 how to reach them. Under that is what `whotoask risk PERSON` prints, through the core's
 `Departure` call: the subjects where they are the only active person on record, and the subjects

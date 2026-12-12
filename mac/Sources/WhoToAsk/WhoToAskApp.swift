@@ -37,7 +37,7 @@ struct WhoToAskApp: App {
             CopyLinkCommands()
         }
         Settings {
-            SettingsView(model: app.settings, themes: app.themes)
+            SettingsView(model: app.settings, themes: app.themes, shortcut: app.shortcut)
                 .themed(app.themes)
         }
     }
@@ -100,6 +100,8 @@ final class AppModel: ObservableObject {
     let themes = ThemeStore()
     // request carries the page the owl opens the main window on.
     let request = WindowRequest()
+    // shortcut is the key combination that opens the owl from any app.
+    let shortcut = ShortcutModel(registrar: CarbonHotKey()) { OwlPanel.toggle() }
     // timer checks for a stale index while the app runs.
     private var timer: Timer?
     // wake is the observer that checks for a stale index when the Mac wakes.
@@ -133,6 +135,7 @@ final class AppModel: ObservableObject {
         settings.onEmpty = { [weak search] empty in search?.empty = empty }
         settings.onFailedSources = { [weak search] sources in search?.failedSources = sources }
         settings.onIndexChanged = { [weak search] in await search?.reask() }
+        shortcut.start()
         let tick = max(15, min(settings.refreshInterval / 4, 300))
         timer = Timer.scheduledTimer(withTimeInterval: tick, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.settings.refreshIfStale() }
@@ -145,5 +148,35 @@ final class AppModel: ObservableObject {
                 await self?.settings.refreshIfStale()
             }
         }
+    }
+}
+
+// OwlPanel opens and closes the owl's panel from the shortcut, as a click on the owl does.
+enum OwlPanel {
+    // toggle clicks the owl in the menu bar. When the owl cannot be found, as when the menu bar
+    // hides it, the main window opens on Search instead, so the shortcut always leads somewhere.
+    @MainActor
+    static func toggle() {
+        NSApp.activate()
+        for window in NSApp.windows where window.className.contains("StatusBarWindow") {
+            if let owl = button(in: window.contentView) {
+                Probe.note("shortcut", "owl panel")
+                owl.performClick(nil)
+                return
+            }
+        }
+        Probe.note("shortcut", "main window")
+        LinkInbox.shared.pending = .search(nil)
+    }
+
+    // button is the first button in view or beneath it, the owl in the status bar's window.
+    @MainActor
+    private static func button(in view: NSView?) -> NSButton? {
+        guard let view else { return nil }
+        if let button = view as? NSButton { return button }
+        for child in view.subviews {
+            if let found = button(in: child) { return found }
+        }
+        return nil
     }
 }
