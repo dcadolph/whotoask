@@ -356,7 +356,9 @@ app says it is. `CFBundleVersion` in `mac/Sources/WhoToAsk/Info.plist` is an int
 with every build shipped. The notarized disk image and a zip of the stapled app are attached
 to that release by hand, since the release workflow does not hold the signing identity. The
 `whotoask-app` cask in `dcadolph/homebrew-tap` installs from the zip, as the tap's other app
-casks do, and is bumped by hand to the new version and the zip's SHA-256. The release workflow
+casks do, and is bumped by hand to the new version and the zip's SHA-256. The site names the
+version twice in `site/index.html` and links the disk image by its versioned name, so all three
+are bumped with each release and the site deployed. The release workflow
 rewrites only the command line cask, `whotoask`. `NOTARY_PROFILE` names a
 `notarytool store-credentials` profile for the signing team.
 
