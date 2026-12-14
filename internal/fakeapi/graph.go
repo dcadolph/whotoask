@@ -2,6 +2,7 @@ package fakeapi
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
 	"net/http"
@@ -53,6 +54,21 @@ type Graph struct {
 	ThrottleFirst int
 	// ForeignNextLink points the first next link served at another host.
 	ForeignNextLink bool
+	// Domain is the tenant's default verified domain. When set, the
+	// organization lists it and a created user's sign-in name must end in it.
+	Domain string
+	// AppSecret, when set, lets a confidential client exchange it for an app
+	// token with the client credentials grant. Empty refuses every secret, as
+	// a public client registration does.
+	AppSecret string
+	// Skus are the tenant's license subscriptions.
+	Skus []GraphSku
+	// ProvisionDelay answers 404 to the first N channel creates of each new
+	// team, as Microsoft does while a team created with a 202 is provisioned.
+	ProvisionDelay int
+	// ImportPerSecond caps imported messages per channel in any one second, and
+	// zero means 5, Microsoft's limit.
+	ImportPerSecond int
 	// mu guards the fields below.
 	mu sync.Mutex
 	// calls counts requests per path.
@@ -69,6 +85,8 @@ type Graph struct {
 	throttled int
 	// foreignServed records that the foreign next link was served.
 	foreignServed bool
+	// imports holds each channel's recent import arrival times, by channel id.
+	imports map[string][]time.Time
 }
 
 // Calls returns how many requests reached path, such as "/token".
@@ -85,6 +103,7 @@ func (g *Graph) Server() *httptest.Server {
 	g.codes = map[string]graphCode{}
 	g.access = map[string]string{}
 	g.refresh = map[string]string{}
+	g.imports = map[string][]time.Time{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{tenant}/oauth2/v2.0/authorize", g.handleAuthorize)
 	mux.HandleFunc("POST /{tenant}/oauth2/v2.0/token", g.handleToken)
@@ -156,6 +175,10 @@ func (g *Graph) handleToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := r.PostForm
+	if f.Get("grant_type") == "client_credentials" && g.AppSecret != "" {
+		g.appToken(w, r, f)
+		return
+	}
 	switch {
 	case f.Get("client_secret") != "" || f.Get("client_assertion") != "":
 		graphOAuthError(w, http.StatusUnauthorized, "invalid_client",
@@ -183,6 +206,26 @@ func (g *Graph) handleToken(w http.ResponseWriter, r *http.Request) {
 		g.issue(w, scope)
 	default:
 		graphOAuthError(w, http.StatusBadRequest, "unsupported_grant_type", "AADSTS70003: grant type not supported")
+	}
+}
+
+// appToken answers a client credentials grant with an app token holding the
+// application permissions the test filler registration is granted.
+func (g *Graph) appToken(w http.ResponseWriter, r *http.Request, f url.Values) {
+	switch {
+	case g.Tenant != "" && r.PathValue("tenant") != g.Tenant:
+		graphOAuthError(w, http.StatusBadRequest, "invalid_request", "AADSTS90002: tenant not found")
+	case g.ClientID != "" && f.Get("client_id") != g.ClientID:
+		graphOAuthError(w, http.StatusBadRequest, "unauthorized_client",
+			"AADSTS700016: application not found in the directory")
+	case subtle.ConstantTimeCompare([]byte(f.Get("client_secret")), []byte(g.AppSecret)) != 1:
+		graphOAuthError(w, http.StatusUnauthorized, "invalid_client",
+			"AADSTS7000215: invalid client secret provided")
+	case f.Get("scope") != "https://graph.microsoft.com/.default":
+		graphOAuthError(w, http.StatusBadRequest, "invalid_scope",
+			"AADSTS1002012: the client credentials grant takes the .default scope only")
+	default:
+		g.issue(w, graphAppRoles)
 	}
 }
 
@@ -263,6 +306,12 @@ type GraphUser struct {
 	JobTitle string
 	// Removed makes the directory answer 404 for this user.
 	Removed bool
+	// UsageLocation is the two letter country a license needs.
+	UsageLocation string
+	// ManagerID is the directory id of the user's manager, empty at the top.
+	ManagerID string
+	// Licenses are the ids of the subscriptions assigned to the user.
+	Licenses []string
 }
 
 // GraphMessage is one channel message. A root carries its replies.
@@ -308,6 +357,11 @@ type GraphChannel struct {
 	Hidden bool
 	// Messages are the channel's roots.
 	Messages []GraphMessage
+	// Created is when the channel says it was made.
+	Created time.Time
+	// Migrating marks a channel created in migration mode and not yet
+	// completed. It takes imported messages and is listed to nobody.
+	Migrating bool
 }
 
 // GraphTeam is one team the signed-in person belongs to.
@@ -322,16 +376,49 @@ type GraphTeam struct {
 	TenantID string
 	// Channels are the team's channels.
 	Channels []GraphChannel
+	// Created is when the team says it was made.
+	Created time.Time
+	// Migrating marks a team created in migration mode and not yet completed.
+	// Nobody sees it among their joined teams.
+	Migrating bool
+	// Owners are the directory ids of the team's owners.
+	Owners []string
+	// Members are the directory ids of the team's other members.
+	Members []string
+	// provisioning counts the channel creates still answered 404.
+	provisioning int
 }
 
-// graphScopes names the scope each Graph route needs.
+// graphScopes names the scopes each Graph route accepts, any one of them
+// enough.
 var graphScopes = map[string]string{
-	"/organization": "User.Read",
-	"/joinedTeams":  "Team.ReadBasic.All",
-	"/channels":     "Channel.ReadBasic.All",
-	"/messages":     "ChannelMessage.Read.All",
-	"/replies":      "ChannelMessage.Read.All",
-	"/users":        "User.ReadBasic.All",
+	"/organization":      "User.Read Organization.Read.All",
+	"/joinedTeams":       "Team.ReadBasic.All",
+	"/channels":          "Channel.ReadBasic.All",
+	"/messages":          "ChannelMessage.Read.All",
+	"/replies":           "ChannelMessage.Read.All",
+	"/users":             "User.ReadBasic.All User.ReadWrite.All",
+	"/teams":             "Team.ReadBasic.All",
+	"/subscribedSkus":    "Organization.Read.All",
+	"/createUser":        "User.ReadWrite.All",
+	"/assignLicense":     "LicenseAssignment.ReadWrite.All",
+	"/manager":           "User.ReadWrite.All",
+	"/createTeam":        "Teamwork.Migrate.All",
+	"/createChannel":     "Teamwork.Migrate.All",
+	"/importMessage":     "Teamwork.Migrate.All",
+	"/completeMigration": "Teamwork.Migrate.All",
+	"/addMember":         "TeamMember.ReadWrite.All",
+}
+
+// graphAppRoles are the application permissions an app token from the fake
+// holds: those the test filler registration is granted.
+const graphAppRoles = "User.ReadWrite.All LicenseAssignment.ReadWrite.All Organization.Read.All " +
+	"Team.Create Team.ReadBasic.All Channel.Create TeamMember.ReadWrite.All Teamwork.Migrate.All"
+
+// hasScope reports whether the scopes a token holds include one of the scopes in need.
+func hasScope(have, need string) bool {
+	held := strings.Fields(have)
+	return slices.ContainsFunc(strings.Fields(need), func(s string) bool { return slices.Contains(held, s) })
 }
 
 // graphRoutes registers the Graph read routes on mux.
@@ -344,6 +431,7 @@ func (g *Graph) graphRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1.0/teams/{team}/channels/{channel}/messages/{message}/replies",
 		g.authed("/replies", g.handleReplies))
 	mux.HandleFunc("GET /v1.0/users/{id}", g.authed("/users", g.handleUser))
+	g.writeRoutes(mux)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "getAllMessages") || strings.Contains(r.URL.Path, "/chats") {
 			g.count("/forbidden")
@@ -371,7 +459,7 @@ func (g *Graph) authed(name string, h http.HandlerFunc) http.HandlerFunc {
 		switch {
 		case !ok || !issued:
 			graphError(w, http.StatusUnauthorized, "InvalidAuthenticationToken", "access token is empty or not valid")
-		case !slices.Contains(strings.Fields(scope), graphScopes[name]):
+		case !hasScope(scope, graphScopes[name]):
 			graphError(w, http.StatusForbidden, "Forbidden", "missing scope "+graphScopes[name])
 		case throttle:
 			w.Header().Set("Retry-After", "0")
@@ -400,15 +488,22 @@ func (g *Graph) tenant() string {
 	return "tenant-1"
 }
 
-// handleOrganization serves the tenant id.
+// handleOrganization serves the tenant id, and its default domain when it has one.
 func (g *Graph) handleOrganization(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]any{"value": []any{map[string]any{"id": g.tenant()}}})
+	org := map[string]any{"id": g.tenant()}
+	if g.Domain != "" {
+		org["verifiedDomains"] = []any{map[string]any{"name": g.Domain, "isDefault": true, "isInitial": true}}
+	}
+	writeJSON(w, map[string]any{"value": []any{org}})
 }
 
 // handleJoinedTeams serves the teams, with only the fields Graph fills there.
 func (g *Graph) handleJoinedTeams(w http.ResponseWriter, r *http.Request) {
 	items := make([]any, 0, len(g.Teams))
 	for _, t := range g.Teams {
+		if t.Migrating {
+			continue
+		}
 		tenant := t.TenantID
 		if tenant == "" {
 			tenant = g.tenant()
@@ -430,7 +525,7 @@ func (g *Graph) handleChannels(w http.ResponseWriter, r *http.Request) {
 	prefer := preferUnknown(r)
 	var items []any
 	for _, c := range team.Channels {
-		if c.Hidden {
+		if c.Hidden || c.Migrating {
 			continue
 		}
 		kind := c.MembershipType
@@ -510,9 +605,11 @@ func (g *Graph) handleReplies(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleUser serves a basic profile, whatever $select asks for, or 404 for a
-// removed or unknown user.
+// removed or unknown user. The user is named by directory id or sign-in name.
 func (g *Graph) handleUser(w http.ResponseWriter, r *http.Request) {
-	i := slices.IndexFunc(g.Users, func(u GraphUser) bool { return u.ID == r.PathValue("id") })
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	i := g.userIndex(r.PathValue("id"))
 	if i < 0 || g.Users[i].Removed {
 		graphError(w, http.StatusNotFound, "Request_ResourceNotFound", "user not found")
 		return
