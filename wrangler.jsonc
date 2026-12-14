@@ -6,7 +6,8 @@
     "directory": "site",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/", "/index.html", "/privacy", "/privacy.html", "/assets/promo.mp4"]
+    "run_worker_first": ["/", "/index.html", "/privacy", "/privacy.html", "/company", "/company.html",
+      "/company/request", "/assets/promo.mp4"]
   },
   "analytics_engine_datasets": [
     { "binding": "VISITS", "dataset": "whotoask_site_visits" }

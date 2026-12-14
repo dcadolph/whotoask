@@ -1,5 +1,7 @@
-// The worker runs first for the pages and the promo video, named in wrangler.jsonc. For a page it
-// counts the visit and serves the static file unchanged. The video needs byte ranges so browsers
+// The worker runs first for the pages, the Company mail link, and the promo video, named in
+// wrangler.jsonc. For a page it counts the visit and serves the static file unchanged. The mail
+// link is counted the same way and then sent on to a prepared mail, so a view of the Company page
+// and a press of its mail button are two separate counts. The video needs byte ranges so browsers
 // can seek it and iPhones can play it, and static assets ignore Range, so the worker slices it.
 
 // pages are the paths counted, each mapped to the name its count is kept under.
@@ -8,7 +10,19 @@ const pages = new Map([
   ["/index.html", "/"],
   ["/privacy", "/privacy"],
   ["/privacy.html", "/privacy"],
+  ["/company", "/company"],
+  ["/company.html", "/company"],
 ]);
+
+// requestPath is the path of the Company mail button. requestTo is the address it writes to.
+const requestPath = "/company/request";
+const requestTo = "company@whotoask.app";
+
+// requestMail is the prepared mail the button opens, asking the two things a reply needs.
+const requestMail = "mailto:" + requestTo +
+  "?subject=" + encodeURIComponent("WhoToAsk Company") +
+  "&body=" + encodeURIComponent("How many engineers work at your company?\n\n" +
+    "Which area would you watch first?\n\n");
 
 // programs matches the user agents of crawlers, link previews, and command line fetchers, so
 // visits from people can be told apart from the rest.
@@ -19,6 +33,12 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/assets/promo.mp4") {
       return video(request, env);
+    }
+    if (url.pathname === requestPath) {
+      if (request.method === "GET" && env.VISITS) {
+        count(env.VISITS, request, url, requestPath, 302);
+      }
+      return Response.redirect(requestMail, 302);
     }
     const response = await env.ASSETS.fetch(request);
     const page = pages.get(url.pathname);
