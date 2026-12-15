@@ -3,7 +3,7 @@
 # bind is 0.0.0.0 so the published port works, which means the container
 # refuses to start until WHOTOASK_SERVE_TOKEN is set; every request must then
 # carry that token.
-FROM golang:1.26 AS build
+FROM golang:1.27.5 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
