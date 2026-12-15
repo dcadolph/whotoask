@@ -36,3 +36,5 @@ jobs:
           version: v2.14.0
       - name: Core dependencies
         run: make core-deps
+      - name: Known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
