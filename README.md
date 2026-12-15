@@ -202,6 +202,7 @@ and for how long.
 - [Connect your tools](docs/CONNECT.md): the `whotoask connect` wizard and a recipe per source.
 - [Reference](docs/REFERENCE.md): every command, flag, source, and environment variable.
 - [Privacy](docs/PRIVACY.md): what WhoToAsk stores and what can leave the machine.
+- [Security overview](docs/SECURITY_OVERVIEW.md): one page for a company's security team.
 - [Accuracy](docs/ACCURACY.md): how the findings were measured against real repositories.
 - [Architecture](docs/ARCHITECTURE.md), [deploying](docs/DEPLOY.md),
   [roadmap](docs/ROADMAP.md), and [contributing](CONTRIBUTING.md).
