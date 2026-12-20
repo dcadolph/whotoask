@@ -413,7 +413,8 @@ var graphScopes = map[string]string{
 // graphAppRoles are the application permissions an app token from the fake
 // holds: those the test filler registration is granted.
 const graphAppRoles = "User.ReadWrite.All LicenseAssignment.ReadWrite.All Organization.Read.All " +
-	"Team.Create Team.ReadBasic.All Channel.Create TeamMember.ReadWrite.All Teamwork.Migrate.All"
+	"Team.Create Team.ReadBasic.All Channel.Create Channel.ReadBasic.All TeamMember.ReadWrite.All " +
+	"Teamwork.Migrate.All"
 
 // hasScope reports whether the scopes a token holds include one of the scopes in need.
 func hasScope(have, need string) bool {
@@ -426,6 +427,7 @@ func (g *Graph) graphRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1.0/organization", g.authed("/organization", g.handleOrganization))
 	mux.HandleFunc("GET /v1.0/me/joinedTeams", g.authed("/joinedTeams", g.handleJoinedTeams))
 	mux.HandleFunc("GET /v1.0/teams/{team}/channels", g.authed("/channels", g.handleChannels))
+	mux.HandleFunc("GET /v1.0/teams/{team}/primaryChannel", g.authed("/channels", g.handlePrimaryChannel))
 	mux.HandleFunc("GET /v1.0/teams/{team}/channels/{channel}/messages",
 		g.authed("/messages", g.handleMessages))
 	mux.HandleFunc("GET /v1.0/teams/{team}/channels/{channel}/messages/{message}/replies",

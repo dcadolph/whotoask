@@ -30,7 +30,7 @@ import (
 // in as a second app registration, the test filler, granted the application
 // permissions User.ReadWrite.All, LicenseAssignment.ReadWrite.All,
 // Organization.Read.All, Team.Create, Team.ReadBasic.All, Channel.Create,
-// TeamMember.ReadWrite.All, and Teamwork.Migrate.All.
+// Channel.ReadBasic.All, TeamMember.ReadWrite.All, and Teamwork.Migrate.All.
 const (
 	// teamsFillUsageLocation is the country every filled user is licensed in.
 	// Microsoft refuses a license to a user with none.
@@ -265,34 +265,55 @@ func (f *teamsFiller) fill(ctx context.Context, model *fakeapi.Graph) (teamsFill
 	if len(existing.Value) > 0 {
 		return res, fmt.Errorf("%w: refusing to fill %s", ErrTenantNotEmpty, res.Tenant)
 	}
-	sku, err := f.sku(ctx, len(model.Users))
+	found, err := f.existingUsers(ctx, model, res.Domain)
 	if err != nil {
 		return res, err
 	}
-	var admin struct {
-		ID string `json:"id"`
+	sku, err := f.sku(ctx, len(model.Users)-len(found))
+	if err != nil {
+		return res, err
 	}
-	if _, err := f.call(ctx, http.MethodGet, "/users/"+url.PathEscape(f.admin), nil, &admin,
-		http.StatusOK); err != nil {
-		return res, fmt.Errorf("admin %s: %w", f.admin, err)
+	admin, err := f.adminID(ctx)
+	if err != nil {
+		return res, err
 	}
-	if err := f.users(ctx, model, res, sku); err != nil {
+	if err := f.users(ctx, model, res, sku, found); err != nil {
 		return res, err
 	}
 	for _, t := range model.Teams {
-		if err := f.team(ctx, t, admin.ID, earliest, res); err != nil {
+		if err := f.team(ctx, t, earliest, res); err != nil {
 			return res, err
 		}
 	}
 	if err := f.importAll(ctx, model, res, byName); err != nil {
 		return res, err
 	}
+	return res, f.finish(ctx, model, res, admin)
+}
+
+// adminID returns the directory id of the admin who owns every team.
+func (f *teamsFiller) adminID(ctx context.Context) (string, error) {
+	var admin struct {
+		ID string `json:"id"`
+	}
+	if _, err := f.call(ctx, http.MethodGet, "/users/"+url.PathEscape(f.admin), nil, &admin,
+		http.StatusOK); err != nil {
+		return "", fmt.Errorf("admin %s: %w", f.admin, err)
+	}
+	return admin.ID, nil
+}
+
+// finish completes the migration of every team of model the fill created and
+// adds the admin and everyone else to it. A fill that stopped while finishing
+// is carried on from its saved result by calling finish again.
+func (f *teamsFiller) finish(ctx context.Context, model *fakeapi.Graph, res teamsFillResult, admin string,
+) error {
 	for _, t := range model.Teams {
-		if err := f.complete(ctx, t, admin.ID, model, res); err != nil {
-			return res, err
+		if err := f.complete(ctx, t, admin, model, res); err != nil {
+			return err
 		}
 	}
-	return res, nil
+	return nil
 }
 
 // checkFillModel refuses what the fill cannot write as it is: a removed user,
@@ -422,11 +443,46 @@ func (f *teamsFiller) sku(ctx context.Context, need int) (string, error) {
 	return best, nil
 }
 
+// existingUsers returns the tenant ids of the model users already in the
+// tenant under its domain, keyed by model id, so a fill stopped after its users
+// carries on with them rather than failing on their names.
+func (f *teamsFiller) existingUsers(ctx context.Context, model *fakeapi.Graph, domain string,
+) (map[string]string, error) {
+	found := map[string]string{}
+	for _, u := range model.Users {
+		local, _, _ := strings.Cut(u.UserPrincipalName, "@")
+		var user struct {
+			ID string `json:"id"`
+		}
+		resp, err := f.call(ctx, http.MethodGet, "/users/"+url.PathEscape(local+"@"+domain), nil, &user,
+			http.StatusOK, http.StatusNotFound)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode == http.StatusOK && user.ID != "" {
+			found[u.ID] = user.ID
+		}
+	}
+	return found, nil
+}
+
 // users creates each model user under the tenant's domain with a fresh
-// password nobody sees, licenses them, and then sets each manager.
-func (f *teamsFiller) users(ctx context.Context, model *fakeapi.Graph, res teamsFillResult, sku string) error {
+// password nobody sees, reuses the ones found already there, licenses them
+// all, and then sets each manager.
+func (f *teamsFiller) users(ctx context.Context, model *fakeapi.Graph, res teamsFillResult, sku string,
+	found map[string]string,
+) error {
 	for i, u := range model.Users {
 		local, _, _ := strings.Cut(u.UserPrincipalName, "@")
+		if id, ok := found[u.ID]; ok {
+			res.Users[u.ID] = id
+			if err := f.license(ctx, id, sku); err != nil {
+				return err
+			}
+			fmt.Fprintf(f.log, "teams fill: user %d of %d already there, licensed: %s\n", i+1,
+				len(model.Users), local+"@"+res.Domain)
+			continue
+		}
 		password, err := teamsPassword()
 		if err != nil {
 			return err
@@ -448,11 +504,7 @@ func (f *teamsFiller) users(ctx context.Context, model *fakeapi.Graph, res teams
 			return err
 		}
 		res.Users[u.ID] = created.ID
-		_, err = f.call(ctx, http.MethodPost, "/users/"+created.ID+"/assignLicense", map[string]any{
-			"addLicenses":    []any{map[string]any{"skuId": sku, "disabledPlans": []string{}}},
-			"removeLicenses": []string{},
-		}, nil, http.StatusOK)
-		if err != nil {
+		if err := f.license(ctx, created.ID, sku); err != nil {
 			return err
 		}
 		fmt.Fprintf(f.log, "teams fill: user %d of %d created and licensed: %s\n", i+1, len(model.Users),
@@ -470,6 +522,37 @@ func (f *teamsFiller) users(ctx context.Context, model *fakeapi.Graph, res teams
 		}
 	}
 	fmt.Fprintf(f.log, "teams fill: managers set\n")
+	return nil
+}
+
+// license assigns sku to the user. Assigning a license the user already holds
+// changes nothing.
+func (f *teamsFiller) license(ctx context.Context, user, sku string) error {
+	_, err := f.call(ctx, http.MethodPost, "/users/"+user+"/assignLicense", map[string]any{
+		"addLicenses":    []any{map[string]any{"skuId": sku, "disabledPlans": []string{}}},
+		"removeLicenses": []string{},
+	}, nil, http.StatusOK)
+	return err
+}
+
+// completeChannel takes one channel out of migration mode. Microsoft answers
+// 400 for a channel already taken out, which counts as done, so finishing a
+// team again carries on past its finished channels.
+func (f *teamsFiller) completeChannel(ctx context.Context, team, channel string) error {
+	path := "/teams/" + team + "/channels/" + channel + "/completeMigration"
+	var answer struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	resp, err := f.call(ctx, http.MethodPost, path, nil, &answer, http.StatusNoContent, http.StatusOK,
+		http.StatusBadRequest)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode == http.StatusBadRequest && !strings.Contains(answer.Error.Message, "already been finalized") {
+		return fmt.Errorf("%w: POST %s: status 400: %s", ErrFill, path, answer.Error.Message)
+	}
 	return nil
 }
 
@@ -510,10 +593,11 @@ func teamsPassword() (string, error) {
 	return s, nil
 }
 
-// team creates one team in migration mode with the admin as owner, then its
-// channels in migration mode, waiting out the team's provisioning.
-func (f *teamsFiller) team(ctx context.Context, t fakeapi.GraphTeam, admin string, earliest time.Time,
-	res teamsFillResult,
+// team creates one team in migration mode, then its channels in migration
+// mode, waiting out the team's provisioning. Microsoft refuses members on a
+// team created in migration mode, so the admin becomes its owner when the
+// migration completes.
+func (f *teamsFiller) team(ctx context.Context, t fakeapi.GraphTeam, earliest time.Time, res teamsFillResult,
 ) error {
 	body := map[string]any{
 		"@microsoft.graph.teamCreationMode": "migration",
@@ -521,11 +605,6 @@ func (f *teamsFiller) team(ctx context.Context, t fakeapi.GraphTeam, admin strin
 		"displayName":                       t.DisplayName,
 		"description":                       t.DisplayName,
 		"createdDateTime":                   earliest.Add(-48 * time.Hour).UTC().Format(teamsFillTime),
-		"members": []any{map[string]any{
-			"@odata.type":     "#microsoft.graph.aadUserConversationMember",
-			"roles":           []string{"owner"},
-			"user@odata.bind": f.userBind(admin),
-		}},
 	}
 	resp, err := f.call(ctx, http.MethodPost, "/teams", body, nil, http.StatusAccepted, http.StatusCreated)
 	if err != nil {
@@ -681,18 +760,27 @@ func (f *teamsFiller) messageBody(m fakeapi.GraphMessage, res teamsFillResult, b
 	return body
 }
 
-// complete takes one team's channels and then the team out of migration mode,
-// where a 404 for the team means Microsoft needs no team step, then adds the
-// admin as owner again and everyone else as a member. A 409 means the person
-// is already on the team.
+// complete takes one team's channels, its General channel last, and then the
+// team out of migration mode, where a 404 for the team means Microsoft needs no
+// team step, then adds the admin as owner and everyone else as a member. A 409
+// means the person is already on the team.
 func (f *teamsFiller) complete(ctx context.Context, t fakeapi.GraphTeam, admin string, model *fakeapi.Graph,
 	res teamsFillResult,
 ) error {
 	team := res.Teams[t.ID]
+	var general struct {
+		ID string `json:"id"`
+	}
+	if _, err := f.call(ctx, http.MethodGet, "/teams/"+team+"/primaryChannel", nil, &general,
+		http.StatusOK); err != nil {
+		return err
+	}
+	channels := make([]string, 0, len(t.Channels)+1)
 	for _, ch := range t.Channels {
-		_, err := f.call(ctx, http.MethodPost, "/teams/"+team+"/channels/"+res.Channels[ch.ID]+"/completeMigration",
-			nil, nil, http.StatusNoContent, http.StatusOK)
-		if err != nil {
+		channels = append(channels, res.Channels[ch.ID])
+	}
+	for _, ch := range append(channels, general.ID) {
+		if err := f.completeChannel(ctx, team, ch); err != nil {
 			return err
 		}
 	}

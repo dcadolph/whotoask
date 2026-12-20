@@ -317,6 +317,76 @@ func TestTeamsFillMatchesFake(t *testing.T) {
 	}
 }
 
+// TestTeamsFillResumesAfterUsers checks a fill that stopped after writing its
+// people carries on with them: it finds each one by sign-in name, needs no new
+// seats for them, and creates nobody twice.
+func TestTeamsFillResumesAfterUsers(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("imports the trial company at Microsoft's pace")
+	}
+	_, model := teamsTrialModel()
+	tenant := testTrialTenant()
+	for i, u := range model.Users {
+		local, _, _ := strings.Cut(u.UserPrincipalName, "@")
+		tenant.Users = append(tenant.Users, fakeapi.GraphUser{
+			ID: fmt.Sprintf("earlier-%d", i), DisplayName: u.DisplayName,
+			Mail: local + "@trialco.onmicrosoft.com", UserPrincipalName: local + "@trialco.onmicrosoft.com",
+			UsageLocation: "US", Licenses: []string{"sku-basic"},
+		})
+	}
+	tenant.Skus[0].Consumed += len(model.Users)
+	res, err := testFill(t, tenant, model)
+	if err != nil {
+		t.Fatalf("fill: %v", err)
+	}
+	if got, want := len(tenant.Users), 1+len(model.Users); got != want {
+		t.Errorf("tenant holds %d users, want %d", got, want)
+	}
+	for i, u := range model.Users {
+		if got, want := res.Users[u.ID], fmt.Sprintf("earlier-%d", i); got != want {
+			t.Errorf("%s maps to %q, want the earlier user %q", u.ID, got, want)
+		}
+	}
+	checkFilledTenant(t, tenant, model, res)
+}
+
+// TestTeamsFinishAgain checks finishing a filled tenant a second time counts
+// its finished channels as done instead of failing on them.
+func TestTeamsFinishAgain(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("imports the trial company at Microsoft's pace")
+	}
+	_, model := teamsTrialModel()
+	tenant := testTrialTenant()
+	res, err := testFill(t, tenant, model)
+	if err != nil {
+		t.Fatalf("fill: %v", err)
+	}
+	tenant.Teams[0].Migrating = true
+	srv := tenant.Server()
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+	secret := tenant.AppSecret
+	token, err := teamsAppToken(ctx, srv.Client(), srv.URL, tenant.Tenant, tenant.ClientID, &secret)
+	if err != nil {
+		t.Fatalf("app token: %v", err)
+	}
+	f := newTeamsFiller(srv.URL, graph.TokenSourceFunc(func(context.Context) (string, error) {
+		return token, nil
+	}), srv.Client(), "admin@trialco.onmicrosoft.com", testLogWriter{t})
+	first := slices.IndexFunc(model.Teams, func(m fakeapi.GraphTeam) bool {
+		return res.Teams[m.ID] == tenant.Teams[0].ID
+	})
+	if err := f.complete(ctx, model.Teams[first], "admin-0", model, res); err != nil {
+		t.Fatalf("finish again: %v", err)
+	}
+	if tenant.Teams[0].Migrating {
+		t.Error("the team is still migrating")
+	}
+}
+
 // checkFilledTenant checks what the fill left in the tenant: every person
 // under the tenant's domain, licensed, under their manager, and on every team,
 // every team and channel out of migration with the admin owning each team.

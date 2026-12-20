@@ -90,6 +90,40 @@ func TestLiveFill(t *testing.T) {
 		len(res.Teams), len(res.Channels), env[liveMapEnv])
 }
 
+// TestLiveFinish carries on a live fill that stopped while finishing its
+// teams, from the result it saved: it completes each team's migration and adds
+// its people, signing in as the test filler.
+func TestLiveFinish(t *testing.T) {
+	env := liveEnv(t, liveTenantEnv, liveClientIDEnv, liveSecretEnv, liveAdminEnv, liveMapEnv)
+	secret := env[liveSecretEnv]
+	delete(env, liveSecretEnv)
+	if err := os.Unsetenv(liveSecretEnv); err != nil {
+		t.Fatalf("clear %s: %v", liveSecretEnv, err)
+	}
+	res, err := loadTeamsFill(env[liveMapEnv])
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	ctx := context.Background()
+	doer := httputil.NewClient(time.Minute)
+	token, err := teamsAppToken(ctx, doer, liveAuthority, env[liveTenantEnv], env[liveClientIDEnv], &secret)
+	if err != nil {
+		t.Fatalf("app token: %v", err)
+	}
+	f := newTeamsFiller(liveGraph, graph.TokenSourceFunc(func(context.Context) (string, error) {
+		return token, nil
+	}), doer, env[liveAdminEnv], testLogWriter{t})
+	admin, err := f.adminID(ctx)
+	if err == nil {
+		err = f.finish(ctx, res.fake(), res, admin)
+	}
+	token = ""
+	if err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	t.Logf("finished %d teams in %s", len(res.Teams), res.Domain)
+}
+
 // TestLiveTeamsMatchesFake reads the filled tenant with the Teams connector,
 // signed in as the admin through the delegated sign-in WhoToAsk keeps, and
 // compares it with the company the fill saved, served by the fake: the

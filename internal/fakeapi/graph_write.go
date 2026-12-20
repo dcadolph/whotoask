@@ -265,7 +265,8 @@ func (g *Graph) handleManager(w http.ResponseWriter, r *http.Request) {
 
 // handleCreateTeam creates a team in migration mode from the standard
 // template, with a General channel of its own, and answers 202 with the team
-// in Content-Location, as Microsoft does. Only migration mode is modeled.
+// in Content-Location, as Microsoft does. Only migration mode is modeled, and
+// like Microsoft it refuses members at creation in that mode.
 func (g *Graph) handleCreateTeam(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Mode        string            `json:"@microsoft.graph.teamCreationMode"`
@@ -290,22 +291,17 @@ func (g *Graph) handleCreateTeam(w http.ResponseWriter, r *http.Request) {
 	case body.DisplayName == "" || body.Created.IsZero() || !body.Created.Before(time.Now()):
 		graphError(w, http.StatusBadRequest, "BadRequest", "displayName and a past createdDateTime are required")
 		return
+	case len(body.Members) > 0:
+		graphError(w, http.StatusBadRequest, "BadRequest", "Members cannot be specified for creationMode 'migration'")
+		return
 	}
 	team := GraphTeam{
 		ID: g.guid(), DisplayName: body.DisplayName, Created: body.Created, Migrating: true,
 		provisioning: g.ProvisionDelay,
 	}
-	for _, m := range body.Members {
-		i := g.userIndex(bindID(m.User))
-		if m.Type != "#microsoft.graph.aadUserConversationMember" || i < 0 || !slices.Contains(m.Roles, "owner") {
-			graphError(w, http.StatusBadRequest, "BadRequest", "a member at creation must be an existing owner")
-			return
-		}
-		team.Owners = append(team.Owners, g.Users[i].ID)
-	}
 	team.Channels = []GraphChannel{{
 		ID: "19:general-" + team.ID + "@thread.tacv2", DisplayName: "General", MembershipType: "standard",
-		Created: body.Created,
+		Created: body.Created, Migrating: true,
 	}}
 	g.Teams = append(g.Teams, team)
 	w.Header().Set("Location", "/teams('"+team.ID+"')/operations('"+g.guid()+"')")
@@ -467,6 +463,24 @@ func (g *Graph) handleImportMessage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"id": m.ID, "createdDateTime": m.Created.Format(time.RFC3339Nano)})
 }
 
+// handlePrimaryChannel answers a team's General channel.
+func (g *Graph) handlePrimaryChannel(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	team := g.team(r.PathValue("team"))
+	if team == nil {
+		graphError(w, http.StatusNotFound, "NotFound", "no such team")
+		return
+	}
+	for _, ch := range team.Channels {
+		if ch.DisplayName == "General" {
+			writeJSON(w, map[string]any{"id": ch.ID, "displayName": ch.DisplayName, "membershipType": "standard"})
+			return
+		}
+	}
+	graphError(w, http.StatusNotFound, "NotFound", "the team has no General channel")
+}
+
 // handleCompleteChannel takes a channel out of migration mode.
 func (g *Graph) handleCompleteChannel(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
@@ -476,7 +490,7 @@ func (g *Graph) handleCompleteChannel(w http.ResponseWriter, r *http.Request) {
 	case ch == nil:
 		graphError(w, http.StatusNotFound, "NotFound", "no such channel")
 	case !ch.Migrating:
-		graphError(w, http.StatusBadRequest, "BadRequest", "the channel is not in migration mode")
+		graphError(w, http.StatusBadRequest, "BadRequest", "Channel has already been finalized.")
 	default:
 		ch.Migrating = false
 		w.WriteHeader(http.StatusNoContent)
@@ -484,7 +498,8 @@ func (g *Graph) handleCompleteChannel(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleCompleteTeam takes a team out of migration mode once none of its
-// channels is still migrating.
+// channels is still migrating, refusing first over the General channel, as
+// Microsoft does.
 func (g *Graph) handleCompleteTeam(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -494,6 +509,8 @@ func (g *Graph) handleCompleteTeam(w http.ResponseWriter, r *http.Request) {
 		graphError(w, http.StatusNotFound, "NotFound", "no such team")
 	case !team.Migrating:
 		graphError(w, http.StatusBadRequest, "BadRequest", "the team is not in migration mode")
+	case slices.ContainsFunc(team.Channels, func(c GraphChannel) bool { return c.Migrating && c.DisplayName == "General" }):
+		graphError(w, http.StatusBadRequest, "BadRequest", "General channel must be finalized before team.")
 	case slices.ContainsFunc(team.Channels, func(c GraphChannel) bool { return c.Migrating }):
 		graphError(w, http.StatusBadRequest, "BadRequest", "complete every channel before the team")
 	default:
