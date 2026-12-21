@@ -100,12 +100,23 @@ func SignInCode(err error) string {
 	return code
 }
 
-// explainSignInError turns a refused Microsoft sign-in into the fix: sign in
-// again from the command line or the app.
+// explainSignInError turns a refused Microsoft sign-in into the fix: the right
+// ids when Microsoft does not know one of them, an admin's consent when that is
+// missing, and signing in again for anything else.
 func explainSignInError(err error) error {
-	return fmt.Errorf(
-		"%w: Microsoft refused the Teams sign-in (%s). Sign in again with whotoask connect teams, "+
-			"or with Sign In on the Microsoft Teams card", ErrAuth, SignInCode(err))
+	code := SignInCode(err)
+	fix := "Sign in again with whotoask connect teams, or with Sign In on the Microsoft Teams card"
+	switch {
+	case strings.Contains(code, "AADSTS90002"):
+		fix = "It knows no organization by that directory ID. " +
+			"Copy the ID from the app registration's Overview and connect Teams again"
+	case strings.Contains(code, "AADSTS700016"):
+		fix = "It knows no app by that application ID in your organization. " +
+			"Copy the ID from the app registration's Overview and connect Teams again"
+	case strings.Contains(code, "AADSTS65001"):
+		fix = "An admin has to grant consent for the app registration in Microsoft Entra first"
+	}
+	return fmt.Errorf("%w: Microsoft refused the Teams sign-in (%s). %s", ErrAuth, code, fix)
 }
 
 // explainFetchError explains a fetch failure in the vocabulary of the source

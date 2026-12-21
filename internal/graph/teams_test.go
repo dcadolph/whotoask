@@ -102,33 +102,33 @@ func TestTeamsAndChannels(t *testing.T) {
 }
 
 // TestMessagesFollowsReplyLink verifies a root whose replies did not all come
-// inline reaches the caller with every reply and no link left.
+// inline reaches the caller with every reply and no link left, read in the
+// largest pages allowed.
 func TestMessagesFollowsReplyLink(t *testing.T) {
 	t.Parallel()
 	root := fakeapi.GraphMessage{ID: "r", Created: testT0, FromUserID: "u1", HTML: "root"}
-	for i := range 7 {
+	for i := range 107 {
 		root.Replies = append(root.Replies, fakeapi.GraphMessage{
 			ID: fmt.Sprintf("x%d", i), Created: testT0.Add(time.Duration(i+1) * time.Minute), FromUserID: "u1",
 		})
 	}
 	fake := testTeamsFake([]fakeapi.GraphMessage{root})
 	fake.InlineReplies = 2
-	fake.PageSize = 3
 	c := newTestTeamsClient(t, fake)
 	got := testVisitAll(t, c)
 	if len(got) != 1 {
 		t.Fatalf("roots = %d, want 1", len(got))
 	}
-	if n := len(got[0].Replies); n != 7 {
-		t.Errorf("replies = %d, want 7", n)
+	if n := len(got[0].Replies); n != 107 {
+		t.Errorf("replies = %d, want 107", n)
 	}
 	if got[0].RepliesNext != "" {
 		t.Error("the replies link reached the caller")
 	}
-	if fake.Calls("/replies") < 2 {
-		t.Errorf("replies calls = %d, want paging past the inline cap", fake.Calls("/replies"))
+	if n := fake.Calls("/replies"); n != 3 {
+		t.Errorf("replies calls = %d, want 3 pages of up to 50", n)
 	}
-	if want := testT0.Add(7 * time.Minute); !got[0].ChainTime().Equal(want) {
+	if want := testT0.Add(107 * time.Minute); !got[0].ChainTime().Equal(want) {
 		t.Errorf("chain time = %v, want the newest reply %v", got[0].ChainTime(), want)
 	}
 }
