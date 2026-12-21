@@ -37,9 +37,9 @@ public enum TeamsSetup {
         The steps, in the Microsoft Entra admin center:
 
         1. App registrations, New registration. Name it WhoToAsk. Under Supported account types \
-        choose Accounts in this organizational directory only.
+        choose Single tenant only.
 
-        2. Authentication, Add a platform, Mobile and desktop applications. Add this redirect \
+        2. Authentication, Add Redirect URI, Mobile and desktop applications. Add this redirect \
         URI, spelled exactly:
 
             \(redirect)

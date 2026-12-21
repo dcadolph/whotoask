@@ -153,9 +153,9 @@ func teamsSpecWith(l *teamsLoopback) sourceSpec {
 		steps: slices.Concat([]string{
 			"An admin of your Microsoft 365 organization does steps 1 to 5 once.",
 			"1. In the Microsoft Entra admin center, open App registrations, then New registration.",
-			"   Name it WhoToAsk and choose Accounts in this organizational directory only.",
-			"2. Open Authentication, Add a platform, Mobile and desktop applications, and add",
-			"   http://localhost and msauth.com.dcadolph.whotoask://auth as redirect URIs.",
+			"   Name it WhoToAsk and choose Single tenant only.",
+			"2. Open Authentication, Add Redirect URI, Mobile and desktop applications, and add",
+			"   http://localhost and msauth.com.dcadolph.whotoask://auth, one at a time.",
 			"3. Open API permissions, Add a permission, Microsoft Graph, Delegated permissions, and add:",
 		}, scopeLines(graph.Scopes), []string{
 			"4. Select Grant admin consent for your organization.",
