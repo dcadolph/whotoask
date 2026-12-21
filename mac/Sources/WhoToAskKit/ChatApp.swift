@@ -10,6 +10,7 @@ public enum ChatApp {
     static let known: [(String, String)] = [
         ("slack.com", "Slack"),
         ("teams.microsoft.com", "Teams"),
+        ("teams.cloud.microsoft", "Teams"),
         ("teams.live.com", "Teams"),
         ("discord.com", "Discord"),
         ("chat.google.com", "Google Chat"),

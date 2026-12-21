@@ -538,7 +538,8 @@ func TestChannelsSayWhereTheyLive(t *testing.T) {
 	if !strings.Contains(apps, `host === domain || host.endsWith("." + domain)`) {
 		t.Error("chatAppName no longer matches a host or its parent domain")
 	}
-	for _, want := range []string{`["teams.microsoft.com", "Teams"]`, `["teams.live.com", "Teams"]`, `["slack.com", "Slack"]`} {
+	for _, want := range []string{`["teams.microsoft.com", "Teams"]`,
+		`["teams.cloud.microsoft", "Teams"]`, `["teams.live.com", "Teams"]`, `["slack.com", "Slack"]`} {
 		if !strings.Contains(src, want) {
 			t.Errorf("CHAT_APPS lost %s", want)
 		}

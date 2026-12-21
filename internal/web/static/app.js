@@ -486,6 +486,7 @@ function messageApp(url) {
 const CHAT_APPS = [
   ["slack.com", "Slack"],
   ["teams.microsoft.com", "Teams"],
+  ["teams.cloud.microsoft", "Teams"],
   ["teams.live.com", "Teams"],
   ["discord.com", "Discord"],
   ["chat.google.com", "Google Chat"],
