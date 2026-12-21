@@ -426,6 +426,36 @@ func TestTeamsSignInErrorIsExplained(t *testing.T) {
 	}
 }
 
+// TestExplainSignInErrorFix verifies the fix fits why Microsoft refused, and
+// that the code stays the only thing in parentheses, which the Mac app reads.
+func TestExplainSignInErrorFix(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Code    string
+		WantFix string
+	}{{ // Test 0: An unknown directory.
+		Code: "invalid_request AADSTS90002", WantFix: "no organization by that directory ID",
+	}, { // Test 1: An unknown app.
+		Code: "unauthorized_client AADSTS700016", WantFix: "no app by that application ID",
+	}, { // Test 2: No admin consent.
+		Code: "invalid_grant AADSTS65001", WantFix: "An admin has to grant consent",
+	}, { // Test 3: A sign-in that ran out.
+		Code: "invalid_grant AADSTS700082", WantFix: "Sign in again with whotoask connect teams",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			got := explainSignInError(fmt.Errorf("%w: %s", graph.ErrSignIn, test.Code)).Error()
+			if !strings.Contains(got, "("+test.Code+"). ") || !strings.Contains(got, test.WantFix) {
+				t.Errorf("message = %q, want the code and %q", got, test.WantFix)
+			}
+			if strings.Count(got, ")") != 1 {
+				t.Errorf("message = %q, want one closing parenthesis", got)
+			}
+		})
+	}
+}
+
 // TestSignInCode verifies the code read from a refused sign-in.
 func TestSignInCode(t *testing.T) {
 	t.Parallel()

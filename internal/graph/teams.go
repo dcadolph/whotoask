@@ -23,6 +23,9 @@ const (
 	// for fifty, so small pages read a channel sooner even at the pace, and a
 	// catch-up with nothing new costs one quick call.
 	messagesPage = "10"
+	// repliesPage is how many replies one request past the inline ones asks for,
+	// the most Microsoft allows. The link it hands out serves 20 at a time.
+	repliesPage = "50"
 	// deltaTime is the time layout of a change feed filter.
 	deltaTime = "2006-01-02T15:04:05.000Z"
 	// maxListPages bounds how many pages one teams, channels, messages, or
@@ -297,7 +300,7 @@ func (c *Client) roots(ctx context.Context, first string, visit func(Message) bo
 
 // moreReplies follows a root's replies link to the end and adds what it finds.
 func (c *Client) moreReplies(ctx context.Context, root *Message, last *time.Time) error {
-	next := root.RepliesNext
+	next := withTop(root.RepliesNext, repliesPage)
 	root.RepliesNext = ""
 	seen := make(map[string]bool, len(root.Replies))
 	for _, r := range root.Replies {
@@ -312,6 +315,16 @@ func (c *Client) moreReplies(ctx context.Context, root *Message, last *time.Time
 		}
 		return true
 	})
+}
+
+// withTop adds a page size to a next link that names none. The rest of the link
+// is kept byte for byte, since its token is opaque.
+func withTop(link, top string) string {
+	u, err := url.Parse(link)
+	if err != nil || u.RawQuery == "" || u.Query().Has("$top") {
+		return link
+	}
+	return link + "&$top=" + top
 }
 
 // Person reads one user's basic profile. A user the directory does not list
