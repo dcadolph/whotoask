@@ -414,14 +414,54 @@ func TestTeamsUncountedMessagesMoveCursor(t *testing.T) {
 		t.Fatalf("Fetch: %v", err)
 	}
 	positions := first.Positions()
-	if got, want := positions["c-general"].Cursor, roots[39].Created; !got.Equal(want) {
-		t.Errorf("cursor = %v, want the newest message at %v", got, want)
+	if got, want := positions["c-general"].Cursor, testAgo(teamsQuiet); !got.Equal(want) {
+		t.Errorf("cursor = %v, want a quiet channel's %v", got, want)
 	}
 	if _, err := newTestTeams(t, fake, TeamsOptions{Resume: positions}).Fetch(context.Background()); err != nil {
 		t.Fatalf("second Fetch: %v", err)
 	}
 	if n, feed := fake.Calls("/messages"), fake.Calls("/delta"); n != 0 || feed != 2 {
 		t.Errorf("second read made %d messages calls and %d feed calls, want 0 and 2", n, feed)
+	}
+}
+
+// TestTeamsQuietThreadStaysUnread verifies a long thread that gained nothing is
+// not paged again on the next read, and still counts a reply that comes later.
+func TestTeamsQuietThreadStaysUnread(t *testing.T) {
+	t.Parallel()
+	fake := testTeamsCompany()
+	fake.InlineReplies = 1
+	root := &fake.Teams[0].Channels[0].Messages[0]
+	root.Replies = append(root.Replies, fakeapi.GraphMessage{ID: "x2", Created: testAgo(46 * time.Hour),
+		FromUserID: "u1", HTML: "second"})
+	first := newTestTeams(t, fake, TeamsOptions{})
+	if _, err := first.Fetch(context.Background()); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	second := newTestTeams(t, fake, TeamsOptions{Resume: first.Positions()})
+	if _, err := second.Fetch(context.Background()); err != nil {
+		t.Fatalf("second Fetch: %v", err)
+	}
+	if n := fake.Calls("/replies"); n != 0 {
+		t.Errorf("replies calls on a quiet read = %d, want 0", n)
+	}
+	later := testTeamsNow.Add(24 * time.Hour)
+	root.Replies = append(root.Replies, fakeapi.GraphMessage{ID: "x3", Created: testAgo(-time.Minute),
+		FromUserID: "u2", HTML: "third"})
+	third := newTestTeams(t, fake, TeamsOptions{Resume: second.Positions()})
+	third.now = func() time.Time { return later }
+	recs, err := third.Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("third Fetch: %v", err)
+	}
+	var texts []string
+	for _, r := range recs {
+		if r.Kind == KindPerson && r.Text != "" {
+			texts = append(texts, strings.TrimSpace(r.Text))
+		}
+	}
+	if diff := cmp.Diff([]string{"third"}, texts); diff != "" {
+		t.Errorf("third read texts mismatch (-want +got):\n%s", diff)
 	}
 }
 

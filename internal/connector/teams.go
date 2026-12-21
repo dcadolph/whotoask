@@ -27,6 +27,10 @@ const (
 	// teamsFeedMonths is how far back a channel's change feed is trusted. Microsoft
 	// keeps eight months, so this stays a month inside it.
 	teamsFeedMonths = 7
+	// teamsQuiet is how far behind its own start a read places the cursor of a
+	// channel with nothing newer. A cursor left on the newest message would bring
+	// that message's whole thread back on every read.
+	teamsQuiet = time.Hour
 )
 
 // TeamsOptions configures the Microsoft Teams connector.
@@ -388,8 +392,8 @@ func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string,
 			ch.name, t.opts.MaxMessages)
 	}
 	pos := b.position()
-	if pos.Cursor.IsZero() {
-		pos = Position{Cursor: bound}
+	if quiet := start.Add(-teamsQuiet); pos.Cursor.Before(quiet) {
+		pos = Position{Cursor: quiet}
 	}
 	return posts, threads, pos, nil
 }
