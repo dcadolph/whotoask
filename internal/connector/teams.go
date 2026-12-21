@@ -410,10 +410,10 @@ func (t *Teams) wanted(ch graph.Channel, tenant string) bool {
 // change feed. Any other pages the listing, newest first, and stops at the first
 // root whose chain is older than the bound. A new reply does not move an old root
 // up the listing, so a read that stopped there asks the change feed for the older
-// roots that changed since. Every message moves the position, counted or not, so a channel of app alerts is not
-// read whole each time. A channel that lists oldest first is read whole. When
-// episodes are asked for it also returns each root that gained a counted reply,
-// with its whole reply chain oldest first.
+// roots that changed since. Every message moves the position, counted or not, so
+// a channel of app alerts is not read whole each time. A channel that lists
+// oldest first is read whole. When episodes are asked for it also returns each
+// root that gained a counted reply, with its whole reply chain oldest first.
 func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string, window, start time.Time,
 	drops *teamsDrops,
 ) ([]teamsPost, []graph.Message, Position, error) {
