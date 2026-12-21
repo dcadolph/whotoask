@@ -79,6 +79,9 @@ type Channel struct {
 	MembershipType string `json:"membershipType"`
 	// WebURL opens the channel in Teams.
 	WebURL string `json:"webUrl"`
+	// IsArchived reports whether the channel takes no new posts, because it or
+	// its team was archived.
+	IsArchived bool `json:"isArchived"`
 	// TenantID is the directory the channel lives in.
 	TenantID string `json:"tenantId"`
 }
@@ -220,7 +223,7 @@ func (c *Client) JoinedTeams(ctx context.Context) ([]Team, error) {
 
 // Channels lists the channels of a team that the signed-in person can see.
 func (c *Client) Channels(ctx context.Context, teamID string) ([]Channel, error) {
-	q := url.Values{"$select": {"id,displayName,description,membershipType,webUrl,tenantId"}}
+	q := url.Values{"$select": {"id,displayName,description,membershipType,webUrl,isArchived,tenantId"}}
 	first := c.baseURL + "/v1.0/teams/" + url.PathEscape(teamID) + "/channels?" + q.Encode()
 	var channels []Channel
 	err := listAll(ctx, c, first, c.maxRetries, nil, func(p listPage[Channel]) bool {

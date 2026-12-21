@@ -431,7 +431,8 @@ func (ix *Index) semanticMatches(ranked []scoredID, limit int, median float64, h
 }
 
 // SemanticChannels ranks channels by cosine similarity to the query vector and
-// attaches the members most similar to the query.
+// attaches the members most similar to the query. An archived channel is left
+// out, since nobody can ask there.
 func (ix *Index) SemanticChannels(query []float32, limit int) []model.ChannelMatch {
 	// Field statistics before the limit, as in SemanticPeople, and strength as
 	// standout rather than raw cosine: an embedding model puts two unrelated
@@ -442,6 +443,10 @@ func (ix *Index) SemanticChannels(query []float32, limit int) []model.ChannelMat
 		return nil
 	}
 	median, haveField := fieldMedian(ranked)
+	ranked = slices.DeleteFunc(ranked, func(r scoredID) bool {
+		ch := ix.Graph.Channels[r.id]
+		return ch == nil || ch.Archived
+	})
 	if limit > 0 && len(ranked) > limit {
 		ranked = ranked[:limit]
 	}
@@ -449,9 +454,6 @@ func (ix *Index) SemanticChannels(query []float32, limit int) []model.ChannelMat
 	out := make([]model.ChannelMatch, 0, len(ranked))
 	for _, r := range ranked {
 		ch := ix.Graph.Channels[r.id]
-		if ch == nil {
-			continue
-		}
 		strength := standout(r.score, median, haveField)
 		if strength < minStandout {
 			continue

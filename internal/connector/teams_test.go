@@ -373,6 +373,43 @@ func TestTeamsReplyOnOldThread(t *testing.T) {
 	}
 }
 
+// TestTeamsArchivedChannel verifies a channel archived on its own or with its
+// team is still read, and its record says it takes no new posts.
+func TestTeamsArchivedChannel(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Team         bool
+		Channel      bool
+		WantArchived bool
+	}{{  // Test 0: An open channel.
+	}, { // Test 1: The team is archived.
+		Team: true, WantArchived: true,
+	}, { // Test 2: The channel alone is archived.
+		Channel: true, WantArchived: true,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			fake := testTeamsCompany()
+			fake.Teams[0].Archived, fake.Teams[0].Channels[0].Archived = test.Team, test.Channel
+			recs, err := newTestTeams(t, fake, TeamsOptions{}).Fetch(context.Background())
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			i := slices.IndexFunc(recs, func(r Record) bool { return r.Kind == KindChannel })
+			if i < 0 {
+				t.Fatal("no channel record")
+			}
+			if recs[i].Archived != test.WantArchived {
+				t.Errorf("archived = %v, want %v", recs[i].Archived, test.WantArchived)
+			}
+			if len(recs[i].Members) != 2 {
+				t.Errorf("members = %v, want both authors", recs[i].Members)
+			}
+		})
+	}
+}
+
 // TestTeamsStopsAtBound verifies a channel with nothing new since its cursor
 // costs only the change feed's two requests.
 func TestTeamsStopsAtBound(t *testing.T) {

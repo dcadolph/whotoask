@@ -2725,6 +2725,51 @@ func TestHandleSubject(t *testing.T) {
 	}
 }
 
+// TestSubjectLeavesOutArchivedChannels verifies a subject names no archived channel
+// as a place to ask, while the list of every channel keeps it.
+func TestSubjectLeavesOutArchivedChannels(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	channel := func(id, name string, archived bool) connector.Record {
+		return connector.Record{Kind: connector.KindChannel, Source: connector.SourceTeams, ChannelID: id,
+			Name: name, Archived: archived}
+	}
+	ix.Build([]connector.Record{
+		{Kind: connector.KindPerson, Source: "org-csv", Name: "Kim Doe", Email: "kim@corp.com", Topics: []string{"kafka"}},
+		channel("19:A", "Growth / kafka", true), channel("19:B", "Payments / kafka", false),
+	})
+	dir := t.TempDir()
+	if err := engine.NewStore(engine.Dir(dir), nil).SaveIndex(ix); err != nil {
+		t.Fatalf("SaveIndex: %v", err)
+	}
+	h, err := Open(dir, "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	raw, err := h.Subject("kafka")
+	if err != nil {
+		t.Fatalf("Subject: %v", err)
+	}
+	var subject subjectView
+	decodeStrict(t, raw, &subject)
+	var offered []string
+	for _, c := range subject.Channels {
+		offered = append(offered, c.Name)
+	}
+	if diff := cmp.Diff([]string{"Payments / kafka"}, offered); diff != "" {
+		t.Errorf("offered channels mismatch (-want +got):\n%s", diff)
+	}
+	raw, err = h.Channels()
+	if err != nil {
+		t.Fatalf("Channels: %v", err)
+	}
+	var all channelsView
+	decodeStrict(t, raw, &all)
+	if len(all.Channels) != 2 {
+		t.Errorf("listed channels = %d, want both", len(all.Channels))
+	}
+}
+
 // TestHandleMarkSubject verifies a mark shows on its subject's answer by any of its names, keeps
 // its first time, comes off with Undo, survives a second handle on the same directory, refuses
 // a name the index does not hold, and changes no other answer.

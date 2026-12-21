@@ -71,6 +71,9 @@ type Record struct {
 	// when the source's channel names are not unique once reduced to a slug.
 	// Empty files the channel under the slug of its name.
 	ChannelID string `json:",omitempty"`
+	// Archived marks a KindChannel record whose channel takes no new posts. Its
+	// people and history count, and it is never offered as a place to ask.
+	Archived bool `json:",omitempty"`
 	// Members lists person references active in a KindChannel record.
 	Members []string
 	// Link opens the record's subject in its source tool: the web URL of a

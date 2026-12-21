@@ -296,6 +296,9 @@ type Channel struct {
 	Topic string
 	// URL opens the channel in its source tool, empty when unknown.
 	URL string
+	// Archived reports that the channel takes no new posts, so it is never
+	// offered as a place to ask.
+	Archived bool `json:",omitempty"`
 	// Members lists the people active in the channel, by person ID.
 	Members []ID
 	// Topics maps a topic ID to the channel's affinity weight for it.

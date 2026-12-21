@@ -129,6 +129,8 @@ type teamsChannel struct {
 	name string
 	// channel is the channel itself.
 	channel graph.Channel
+	// archived reports that the channel or its team takes no new posts.
+	archived bool
 }
 
 // teamsPost is one counted message.
@@ -369,7 +371,8 @@ func (t *Teams) channels(ctx context.Context, tenant string) (out []teamsChannel
 			if !t.wanted(ch, tenant) {
 				continue
 			}
-			out = append(out, teamsChannel{teamID: tm.ID, name: teamName + " / " + ch.DisplayName, channel: ch})
+			out = append(out, teamsChannel{teamID: tm.ID, name: teamName + " / " + ch.DisplayName, channel: ch,
+				archived: tm.IsArchived || ch.IsArchived})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b teamsChannel) int {
@@ -596,6 +599,7 @@ func teamsChannelRecord(ch teamsChannel, posts []teamsPost) (Record, map[string]
 		ChannelID: ch.channel.ID,
 		Name:      ch.name,
 		Link:      ch.channel.WebURL,
+		Archived:  ch.archived,
 		Text:      strings.TrimSpace(ch.channel.Description + " " + sample.String()),
 		Members:   members,
 		Time:      latest,

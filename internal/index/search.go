@@ -382,7 +382,7 @@ func (ix *Index) SearchChannels(query string, limit int) []model.ChannelMatch {
 	return matches
 }
 
-// RankChannels ranks channels for query and returns up to limit matches
+// RankChannels ranks the channels open to posts for query and returns up to limit matches
 // without their members, for a caller that filters the list before it shows
 // it and fills the members of what is left with FillTopMembers. A non-positive
 // limit returns all.
@@ -414,7 +414,7 @@ func (ix *Index) channelTerms(query string) (terms []string, covers map[string][
 }
 
 // rankChannels ranks channels for query and cuts them to limit, without their
-// members. It also returns the terms it ranked by, so a caller fills the
+// members. An archived channel is left out, since nobody can ask there. It also returns the terms it ranked by, so a caller fills the
 // members from the same terms without building them again.
 func (ix *Index) rankChannels(query string, limit int) ([]model.ChannelMatch, []string) {
 	terms, covers, asked := ix.channelTerms(query)
@@ -438,7 +438,7 @@ func (ix *Index) rankChannels(query string, limit int) ([]model.ChannelMatch, []
 	matches := make([]model.ChannelMatch, 0, len(scores))
 	for cid, sc := range scores {
 		ch := ix.Graph.Channels[cid]
-		if ch == nil {
+		if ch == nil || ch.Archived {
 			continue
 		}
 		reasons, evidence, shown := ix.channelReasons(cid, matched[cid], resolved, asked)

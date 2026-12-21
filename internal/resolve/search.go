@@ -36,6 +36,8 @@ type SearchResult struct {
 	// Deactivated reports a person whose account is deactivated, somebody who
 	// may have known the subject but is no longer there to ask.
 	Deactivated bool `json:"deactivated,omitempty"`
+	// Archived reports a channel that takes no new posts.
+	Archived bool `json:"archived,omitempty"`
 }
 
 // Search finds people and channels whose name, email, title, team, or topics
@@ -75,7 +77,7 @@ func Search(ix *index.Index, query string, limit int) []SearchResult {
 		}
 		out = append(out, SearchResult{
 			Kind: "channel", ID: ch.Name, Name: ch.Name, Team: ch.Topic,
-			Score: score, Matched: matched,
+			Score: score, Matched: matched, Archived: ch.Archived,
 		})
 	}
 	SortSearchResults(out)

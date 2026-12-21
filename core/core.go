@@ -671,6 +671,9 @@ func (h *Handle) Subject(name string) (out string, err error) {
 		v.Marked = at.UTC().Format(time.RFC3339)
 	}
 	for _, ch := range sortedChannels(ix) {
+		if ch.Archived {
+			continue
+		}
 		if reasons := channelHits(newChannelTerms(ch), t); len(reasons) > 0 {
 			v.Channels = append(v.Channels, placeRow{
 				ID: string(ch.ID), Name: ch.Name, Topic: ch.Topic, URL: ch.URL, Reasons: reasons,

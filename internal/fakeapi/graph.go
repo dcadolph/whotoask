@@ -360,6 +360,9 @@ type GraphChannel struct {
 	// Hidden keeps the channel out of the list and refuses its messages, as a
 	// private channel does for a non-member.
 	Hidden bool
+	// Archived marks a channel archived on its own. An archived team's channels
+	// all count as archived.
+	Archived bool
 	// Messages are the channel's roots.
 	Messages []GraphMessage
 	// Created is when the channel says it was made.
@@ -547,7 +550,7 @@ func (g *Graph) handleChannels(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, map[string]any{
 			"id": c.ID, "displayName": c.DisplayName, "description": c.Description,
-			"membershipType": kind, "tenantId": g.tenant(),
+			"membershipType": kind, "tenantId": g.tenant(), "isArchived": c.Archived || team.Archived,
 			"webUrl": "https://teams.example/l/channel/" + url.PathEscape(c.ID),
 		})
 	}
