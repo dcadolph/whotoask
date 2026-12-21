@@ -143,7 +143,8 @@ func (s *SignIn) endpoint(name string) string {
 
 // AuthorizeURL returns the URL to open in a browser, the state to check on the
 // way back, and the verifier the exchange must send. Each call draws a fresh
-// state and verifier.
+// state and verifier. The page always asks which account to use, so a browser
+// already signed in to another Microsoft account cannot pick it silently.
 func (s *SignIn) AuthorizeURL(redirect string) (authURL, state, verifier string, err error) {
 	if redirect == "" {
 		return "", "", "", fmt.Errorf("graph: %w: redirect required", ErrSignIn)
@@ -163,6 +164,7 @@ func (s *SignIn) AuthorizeURL(redirect string) (authURL, state, verifier string,
 	q.Set("state", state)
 	q.Set("code_challenge", Challenge(verifier))
 	q.Set("code_challenge_method", "S256")
+	q.Set("prompt", "select_account")
 	return s.endpoint("authorize") + "?" + q.Encode(), state, verifier, nil
 }
 

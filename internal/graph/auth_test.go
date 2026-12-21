@@ -184,8 +184,8 @@ func TestCallback(t *testing.T) {
 }
 
 // TestAuthorizeURL verifies the authorize URL names the tenant, the app, the
-// redirect, the scope string, and an S256 challenge of the returned verifier,
-// and that two calls draw different states and verifiers.
+// redirect, the scope string, an S256 challenge of the returned verifier, and
+// the account picker prompt, and that two calls draw different states and verifiers.
 func TestAuthorizeURL(t *testing.T) {
 	t.Parallel()
 	s, err := NewSignIn("tenant-1", "client-1", WithAuthority("https://login.example/"))
@@ -217,6 +217,7 @@ func TestAuthorizeURL(t *testing.T) {
 		"state":                 state1,
 		"code_challenge":        Challenge(verifier1),
 		"code_challenge_method": "S256",
+		"prompt":                "select_account",
 	}
 	got := map[string]string{}
 	for k := range q {
