@@ -18,6 +18,11 @@ const (
 	defaultPace = 1250 * time.Millisecond
 	// defaultMessageRetries bounds retries on HTTP 429 for message and reply calls.
 	defaultMessageRetries = 10
+	// messagesPage is how many roots one messages request asks for. Microsoft answers
+	// ten with their replies in about half a second and takes ten seconds or more
+	// for fifty, so small pages read a channel sooner even at the pace, and a
+	// catch-up with nothing new costs one quick call.
+	messagesPage = "10"
 	// maxListPages bounds how many pages one teams, channels, messages, or
 	// replies listing may follow before it counts as a looping cursor.
 	maxListPages = 10000
@@ -228,7 +233,7 @@ func (c *Client) Messages(ctx context.Context, teamID, channelID string, visit f
 	if visit == nil {
 		panic("graph: Messages requires a visit function")
 	}
-	q := url.Values{"$top": {"50"}, "$expand": {"replies"}}
+	q := url.Values{"$top": {messagesPage}, "$expand": {"replies"}}
 	first := c.baseURL + "/v1.0/teams/" + url.PathEscape(teamID) + "/channels/" +
 		url.PathEscape(channelID) + "/messages?" + q.Encode()
 	var last time.Time

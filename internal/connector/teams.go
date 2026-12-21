@@ -294,9 +294,10 @@ func (t *Teams) wanted(ch graph.Channel, tenant string) bool {
 // the window and the channel's previous cursor, and returns them with the
 // position the next read resumes from. Graph lists roots newest reply chain
 // first, so the read stops at the first root whose chain is older than the
-// bound. A channel that lists oldest first is read whole. When episodes are
-// asked for it also returns each root that gained a counted reply, with its
-// whole reply chain oldest first.
+// bound. Every message moves the position, counted or not, so a channel of app
+// alerts is not read whole each time. A channel that lists oldest first is read
+// whole. When episodes are asked for it also returns each root that gained a
+// counted reply, with its whole reply chain oldest first.
 func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string, window, start time.Time,
 	drops *teamsDrops,
 ) ([]teamsPost, []graph.Message, Position, error) {
@@ -314,11 +315,11 @@ func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string,
 		if m.CreatedDateTime.Before(bound) {
 			return true
 		}
-		author, ok := teamsAuthor(m, tenant, drops)
-		if !ok {
+		if b.counted(key, m.CreatedDateTime) {
 			return true
 		}
-		if b.counted(key, m.CreatedDateTime) {
+		author, ok := teamsAuthor(m, tenant, drops)
+		if !ok {
 			return true
 		}
 		posts = append(posts, teamsPost{

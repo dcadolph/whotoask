@@ -253,7 +253,7 @@ func TestThrottledThenRead(t *testing.T) {
 // between requests for one channel, and not before the first.
 func TestPaceBetweenPagesOfOneChannel(t *testing.T) {
 	t.Parallel()
-	fake := testTeamsFake(testRoots(120))
+	fake := testTeamsFake(testRoots(25))
 	c := newTestTeamsClient(t, fake, WithPace(1250*time.Millisecond))
 	var mu sync.Mutex
 	now := testT0
@@ -270,8 +270,8 @@ func TestPaceBetweenPagesOfOneChannel(t *testing.T) {
 		now = now.Add(d)
 		return nil
 	}
-	if got := len(testVisitAll(t, c)); got != 120 {
-		t.Fatalf("roots = %d, want 120", got)
+	if got := len(testVisitAll(t, c)); got != 25 {
+		t.Fatalf("roots = %d, want 25", got)
 	}
 	want := []time.Duration{1250 * time.Millisecond, 1250 * time.Millisecond}
 	if diff := cmp.Diff(want, waits); diff != "" {

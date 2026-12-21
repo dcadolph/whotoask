@@ -333,6 +333,36 @@ func TestTeamsStopsAtBound(t *testing.T) {
 	}
 }
 
+// TestTeamsUncountedMessagesMoveCursor verifies a channel holding only app
+// alerts and system messages is read whole once, and costs one request after.
+func TestTeamsUncountedMessagesMoveCursor(t *testing.T) {
+	t.Parallel()
+	fake := testTeamsCompany()
+	var roots []fakeapi.GraphMessage
+	for i := range 40 {
+		m := fakeapi.GraphMessage{ID: fmt.Sprintf("m%03d", i), Created: testAgo(time.Duration(200-i) * time.Hour)}
+		if i%2 == 0 {
+			m.Type, m.FromUserID = "systemEventMessage", "u1"
+		}
+		roots = append(roots, m)
+	}
+	fake.Teams[0].Channels[0].Messages = roots
+	first := newTestTeams(t, fake, TeamsOptions{})
+	if _, err := first.Fetch(context.Background()); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	positions := first.Positions()
+	if got, want := positions["c-general"].Cursor, roots[39].Created; !got.Equal(want) {
+		t.Errorf("cursor = %v, want the newest message at %v", got, want)
+	}
+	if _, err := newTestTeams(t, fake, TeamsOptions{Resume: positions}).Fetch(context.Background()); err != nil {
+		t.Fatalf("second Fetch: %v", err)
+	}
+	if n := fake.Calls("/messages"); n != 1 {
+		t.Errorf("messages calls on the second read = %d, want 1", n)
+	}
+}
+
 // TestTeamsOldestFirstReadsWhole verifies a channel listing oldest first is
 // read whole, so a new message behind an old root is not missed.
 func TestTeamsOldestFirstReadsWhole(t *testing.T) {
