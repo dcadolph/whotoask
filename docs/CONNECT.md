@@ -364,8 +364,6 @@ What you get: the channels of the teams you belong to, what they are about, and
 who is active on each topic, read the way Slack is read. Chats, files, and who
 belongs to a team are never read.
 
-Built from Microsoft's published reference and not yet run against a live tenant.
-
 WhoToAsk reads Teams as you, through an app registration your own organization
 makes. No client secret is created, and nothing goes through a WhoToAsk server.
 
