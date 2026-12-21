@@ -2001,6 +2001,17 @@ func (e signInError) Error() string { return "core: " + e.text }
 // Microsoft.
 func (e signInError) Unwrap() error { return graph.ErrSignIn }
 
+// teamsRedirected reports whether back is TeamsRedirect. The scheme and host match in any case,
+// and a path of one slash counts as none, because Microsoft sends the answer to auth/.
+func teamsRedirected(back *url.URL) bool {
+	want, err := url.Parse(TeamsRedirect)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(back.Scheme, want.Scheme) && strings.EqualFold(back.Host, want.Host) &&
+		strings.TrimSuffix(back.Path, "/") == want.Path && back.User == nil && back.Port() == ""
+}
+
 // unfinished says the sign-in stopped on this side for why, before or without Microsoft refusing.
 func unfinished(why string) error {
 	return signInError{text: "the Teams sign-in did not finish: " + why}
@@ -2062,7 +2073,7 @@ func (h *Handle) TeamsSignInFinish(callbackURL string, nowUnix int64) (err error
 		return unfinished("no sign-in was waiting, so sign in again")
 	}
 	back, err := url.Parse(strings.TrimSpace(callbackURL))
-	if err != nil || back.Scheme+"://"+back.Host+back.Path != TeamsRedirect {
+	if err != nil || !teamsRedirected(back) {
 		return unfinished("the answer did not come back to WhoToAsk")
 	}
 	q := back.Query()
