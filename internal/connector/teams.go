@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dcadolph/whotoask/internal/episode"
@@ -24,6 +25,10 @@ const (
 	// teamsMaxConsecFailed stops a run only when many channels in a row could not
 	// be read, which means the tenant is throttling or out of reach, not one channel.
 	teamsMaxConsecFailed = 5
+	// teamsWorkers is how many channels are read at once. Microsoft allows an app
+	// 20 message requests a second in one tenant, and four channels at the pace
+	// stay far below it.
+	teamsWorkers = 4
 	// teamsFeedMonths is how far back a channel's change feed is trusted. Microsoft
 	// keeps eight months, so this stays a month inside it.
 	teamsFeedMonths = 7
@@ -72,6 +77,7 @@ func (o TeamsOptions) withDefaults() TeamsOptions {
 	if o.Log == nil {
 		o.Log = io.Discard
 	}
+	o.Log = &lockedWriter{w: o.Log}
 	return o
 }
 
@@ -159,54 +165,38 @@ func (t *Teams) Fetch(ctx context.Context) ([]Record, error) {
 		return nil, err
 	}
 	start := t.now()
-	window := start.AddDate(0, 0, -t.opts.SinceDays)
+	reads, failure, err := t.readChannels(ctx, channels, tenant, start)
+	if err != nil {
+		return nil, err
+	}
+	if failure != nil {
+		lastFailure = failure
+	}
 	t.positions = make(map[string]Position)
 	t.episodes = nil
 	var records []Record
 	authors := map[string]string{}
 	var drops teamsDrops
-	read, consecFailed := 0, 0
-	for i, ch := range channels {
-		posts, threads, pos, err := t.readChannel(ctx, ch, tenant, window, start, &drops)
-		if err != nil && ctx.Err() != nil {
-			return nil, fmt.Errorf("teams messages for %s: %w", ch.name, err)
-		}
-		if err != nil && teamsUnreadable(err) {
-			fmt.Fprintf(t.opts.Log, "teams: skipping %s: %v\n", ch.name, err)
-			consecFailed = 0
+	read := 0
+	for i, r := range reads {
+		switch r.outcome {
+		case teamsUnread:
+			t.skipped = append(t.skipped, channels[i].name)
 			continue
-		}
-		if err != nil {
-			t.skipped = append(t.skipped, ch.name)
-			consecFailed++
-			lastFailure = err
-			fmt.Fprintf(t.opts.Log, "teams: could not read %s, skipping it: %v\n", ch.name, err)
-			if consecFailed >= teamsMaxConsecFailed {
-				for _, rest := range channels[i+1:] {
-					t.skipped = append(t.skipped, rest.name)
-				}
-				fmt.Fprintf(t.opts.Log,
-					"teams: %d channels in a row could not be read; stopping with %d read and %d left\n",
-					consecFailed, read, len(t.skipped))
-				break
-			}
+		case teamsNoAccess:
 			continue
-		}
-		consecFailed = 0
-		t.positions[ch.channel.ID] = pos
-		for _, p := range posts {
-			if _, ok := authors[p.author]; !ok {
-				authors[p.author] = p.authorName
-			}
-		}
-		chRec, authorText, authorLatest := teamsChannelRecord(ch, posts)
-		records = append(records, chRec)
-		records = append(records, teamsAuthorRecords(authorText, authorLatest)...)
-		if t.opts.Episodes {
-			t.episodes = append(t.episodes, t.threadEpisodes(ch, threads, tenant)...)
 		}
 		read++
-		fmt.Fprintf(t.opts.Log, "teams: indexed %s (%d messages)\n", ch.name, len(posts))
+		t.positions[channels[i].channel.ID] = r.position
+		for id, name := range r.authors {
+			if _, ok := authors[id]; !ok {
+				authors[id] = name
+			}
+		}
+		records = append(records, r.records...)
+		t.episodes = append(t.episodes, r.episodes...)
+		drops.apps += r.drops.apps
+		drops.outsiders += r.drops.outsiders
 	}
 	if drops.apps > 0 || drops.outsiders > 0 {
 		fmt.Fprintf(t.opts.Log, "teams: left out %d messages from apps and %d from guests or other tenants\n",
@@ -221,6 +211,120 @@ func (t *Teams) Fetch(ctx context.Context) ([]Record, error) {
 				"each one up where it stopped\n", len(t.skipped))
 	}
 	return append(t.people(ctx, tenant, authors), records...), nil
+}
+
+// teamsOutcome is how the read of one channel ended.
+type teamsOutcome int
+
+const (
+	// teamsUnread is a channel that failed or was never reached, kept for a retry.
+	teamsUnread teamsOutcome = iota
+	// teamsNoAccess is a channel the signed-in person cannot read.
+	teamsNoAccess
+	// teamsRead is a channel read to its end.
+	teamsRead
+)
+
+// teamsResult is what reading one channel gave. It holds the records made from
+// the messages and not the messages, so a long read keeps little in memory.
+type teamsResult struct {
+	// outcome is how the read ended. The rest is set only for teamsRead.
+	outcome teamsOutcome
+	// records are the channel's record and its authors' text records.
+	records []Record
+	// episodes are the channel's threads.
+	episodes []episode.Episode
+	// authors maps each author's id to the name their first message gave.
+	authors map[string]string
+	// position is where the next read of the channel resumes.
+	position Position
+	// drops counts the messages left out.
+	drops teamsDrops
+}
+
+// readChannels reads channels, a few at a time, and returns one result for each
+// in the same order, with the last failure that was not a matter of access.
+// Microsoft limits how fast one channel is read, and the client keeps that pace
+// within each, so reading several at once fills the waits. Too many failures
+// with no channel read between them stop the run and leave the rest unread.
+func (t *Teams) readChannels(ctx context.Context, channels []teamsChannel, tenant string, start time.Time,
+) ([]teamsResult, error, error) {
+	window := start.AddDate(0, 0, -t.opts.SinceDays)
+	results := make([]teamsResult, len(channels))
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	var lastFailure error
+	consecFailed := 0
+	stopped := false
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, teamsWorkers)
+	for i, ch := range channels {
+		select {
+		case sem <- struct{}{}:
+		case <-runCtx.Done():
+			continue
+		}
+		wg.Add(1)
+		go func(i int, ch teamsChannel) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			res, n, err := t.readOne(runCtx, ch, tenant, window, start)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				consecFailed = 0
+				results[i] = res
+				fmt.Fprintf(t.opts.Log, "teams: indexed %s (%d messages)\n", ch.name, n)
+			case runCtx.Err() != nil:
+			case teamsUnreadable(err):
+				consecFailed = 0
+				results[i].outcome = teamsNoAccess
+				fmt.Fprintf(t.opts.Log, "teams: skipping %s: %v\n", ch.name, err)
+			default:
+				consecFailed++
+				lastFailure = err
+				fmt.Fprintf(t.opts.Log, "teams: could not read %s, skipping it: %v\n", ch.name, err)
+				if consecFailed >= teamsMaxConsecFailed {
+					stopped = true
+					stop()
+				}
+			}
+		}(i, ch)
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, fmt.Errorf("teams messages: %w", err)
+	}
+	if stopped {
+		fmt.Fprintf(t.opts.Log, "teams: %d channels in a row could not be read, so the read stopped early\n",
+			consecFailed)
+	}
+	return results, lastFailure, nil
+}
+
+// readOne reads one channel and turns its messages into records and episodes.
+// It also returns how many messages counted.
+func (t *Teams) readOne(ctx context.Context, ch teamsChannel, tenant string, window, start time.Time,
+) (teamsResult, int, error) {
+	res := teamsResult{outcome: teamsRead, authors: map[string]string{}}
+	posts, threads, pos, err := t.readChannel(ctx, ch, tenant, window, start, &res.drops)
+	if err != nil {
+		return teamsResult{}, 0, err
+	}
+	res.position = pos
+	for _, p := range posts {
+		if _, ok := res.authors[p.author]; !ok {
+			res.authors[p.author] = p.authorName
+		}
+	}
+	chRec, authorText, authorLatest := teamsChannelRecord(ch, posts)
+	res.records = append([]Record{chRec}, teamsAuthorRecords(authorText, authorLatest)...)
+	if t.opts.Episodes {
+		res.episodes = t.threadEpisodes(ch, threads, tenant)
+	}
+	return res, len(posts), nil
 }
 
 // channels lists the channels to read in team then channel name order. Teams
@@ -303,8 +407,9 @@ func (t *Teams) wanted(ch graph.Channel, tenant string) bool {
 // change feed. Any other pages the listing, which Graph sorts newest reply chain
 // first, and stops at the first root whose chain is older than the bound. Every
 // message moves the position, counted or not, so a channel of app alerts is not
-// read whole each time. A channel that lists oldest first is read whole. When episodes are asked for it also returns each root that gained a
-// counted reply, with its whole reply chain oldest first.
+// read whole each time. A channel that lists oldest first is read whole. When
+// episodes are asked for it also returns each root that gained a counted reply,
+// with its whole reply chain oldest first.
 func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string, window, start time.Time,
 	drops *teamsDrops,
 ) ([]teamsPost, []graph.Message, Position, error) {

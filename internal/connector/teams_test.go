@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -501,38 +503,129 @@ func TestTeamsThrottledChannelKeepsPosition(t *testing.T) {
 	if _, err := c.Fetch(context.Background()); err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
-	if diff := cmp.Diff([]string{"Payments / General"}, c.Skipped()); diff != "" {
+	// Channels are read at once, so either of the two can meet the one 429.
+	throttled, other := "c-general", "c-ops"
+	if slices.Equal(c.Skipped(), []string{"Payments / Ops"}) {
+		throttled, other = other, throttled
+	} else if diff := cmp.Diff([]string{"Payments / General"}, c.Skipped()); diff != "" {
 		t.Errorf("skipped mismatch (-want +got):\n%s", diff)
 	}
-	if _, ok := c.Positions()["c-general"]; ok {
+	if _, ok := c.Positions()[throttled]; ok {
 		t.Error("the throttled channel got a position")
 	}
-	if _, ok := c.Positions()["c-ops"]; !ok {
-		t.Error("the channel after it was not read")
+	if _, ok := c.Positions()[other]; !ok {
+		t.Error("the other channel was not read")
 	}
 }
 
 // TestTeamsFiveFailuresStop verifies five channels in a row that cannot be
-// read stop the run, and a run that read nothing fails.
+// read stop the run, with only the reads already under way beyond them, and a
+// run that read nothing fails.
 func TestTeamsFiveFailuresStop(t *testing.T) {
 	t.Parallel()
 	fake := testTeamsCompany()
 	fake.ThrottleFirst = 1000
-	for i := range 6 {
+	for i := range 29 {
 		fake.Teams[0].Channels = append(fake.Teams[0].Channels, fakeapi.GraphChannel{
-			ID: fmt.Sprintf("c%d", i), DisplayName: fmt.Sprintf("Z%d", i)})
+			ID: fmt.Sprintf("c%d", i), DisplayName: fmt.Sprintf("Z%02d", i)})
 	}
 	c := newTestTeams(t, fake, TeamsOptions{}, graph.WithMessageRetries(0))
 	_, err := c.Fetch(context.Background())
 	if !errors.Is(err, graph.ErrRateLimited) {
 		t.Errorf("err = %v, want ErrRateLimited", err)
 	}
-	if n := fake.Calls("/messages"); n != teamsMaxConsecFailed {
-		t.Errorf("messages calls = %d, want %d", n, teamsMaxConsecFailed)
+	if n := fake.Calls("/messages"); n < teamsMaxConsecFailed || n >= teamsMaxConsecFailed+teamsWorkers {
+		t.Errorf("messages calls = %d, want %d and at most %d more", n, teamsMaxConsecFailed, teamsWorkers-1)
 	}
-	if n := len(c.Skipped()); n != 7 {
-		t.Errorf("skipped = %d, want all 7", n)
+	skipped := c.Skipped()
+	if len(skipped) != 30 || !slices.IsSorted(skipped) {
+		t.Errorf("skipped = %d in order %v, want all 30 in channel order", len(skipped), skipped)
 	}
+}
+
+// testGate is a transport that holds each message request until as many as there
+// are workers wait at once, or gives up and marks the read as one at a time.
+type testGate struct {
+	// next performs the request once it is let through.
+	next http.RoundTripper
+	// arrived counts the requests that reached the gate.
+	arrived *atomic.Int32
+	// open is closed when enough requests are waiting.
+	open chan struct{}
+	// late records a request that waited in vain.
+	late *atomic.Bool
+}
+
+// RoundTrip waits at the gate, then performs the request.
+func (g testGate) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/messages") {
+		if g.arrived.Add(1) == teamsWorkers {
+			close(g.open)
+		}
+		select {
+		case <-g.open:
+		case <-time.After(5 * time.Second):
+			g.late.Store(true)
+		}
+	}
+	return g.next.RoundTrip(r)
+}
+
+// TestTeamsReadsChannelsAtOnce verifies several channels are read at the same
+// time, and the records come out in channel order all the same.
+func TestTeamsReadsChannelsAtOnce(t *testing.T) {
+	t.Parallel()
+	fake := testTeamsCompany()
+	want := []string{"Payments / General"}
+	for i := range 9 {
+		fake.Teams[0].Channels = append(fake.Teams[0].Channels, fakeapi.GraphChannel{
+			ID: fmt.Sprintf("c%d", i), DisplayName: fmt.Sprintf("Z%d", i),
+			Messages: []fakeapi.GraphMessage{{ID: "m", Created: testAgo(time.Hour), FromUserID: "u1", HTML: "ops"}}})
+		want = append(want, fmt.Sprintf("Payments / Z%d", i))
+	}
+	gate := testGate{next: http.DefaultTransport, arrived: new(atomic.Int32),
+		open: make(chan struct{}), late: new(atomic.Bool)}
+	c := newTestTeams(t, fake, TeamsOptions{}, graph.WithHTTPClient(&http.Client{Transport: gate}))
+	recs, err := c.Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if gate.late.Load() {
+		t.Errorf("never saw %d channels read at once", teamsWorkers)
+	}
+	if diff := cmp.Diff(want, testChannelNames(recs)); diff != "" {
+		t.Errorf("channel order mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestTeamsCanceledRead verifies a canceled read fails and is not taken for a
+// partial one.
+func TestTeamsCanceledRead(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	fake := testTeamsCompany()
+	c := newTestTeams(t, fake, TeamsOptions{}, graph.WithHTTPClient(&http.Client{
+		Transport: testCancelOnMessages{next: http.DefaultTransport, cancel: cancel}}))
+	if _, err := c.Fetch(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+}
+
+// testCancelOnMessages is a transport that cancels the read at its first
+// message request.
+type testCancelOnMessages struct {
+	// next performs the request.
+	next http.RoundTripper
+	// cancel ends the read's context.
+	cancel context.CancelFunc
+}
+
+// RoundTrip cancels on a message request, then performs the request.
+func (c testCancelOnMessages) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/messages") {
+		c.cancel()
+	}
+	return c.next.RoundTrip(r)
 }
 
 // TestTeamsUnreadableChannelSkipped verifies a channel answering 403 is skipped
