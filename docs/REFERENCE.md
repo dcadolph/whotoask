@@ -133,8 +133,11 @@ keeping everyone it did not re-read. Where each read stopped is kept in
   a full run.
 - Microsoft Teams keeps a position for each channel, as Slack does: a time and the
   ids of the messages near it. The next read asks Microsoft which threads changed
-  since then, so a new reply on an old thread is counted. An edit or a deletion of
-  an older message is missed until a full run. Four channels are read at once.
+  since then, so a new reply on an old thread is counted. A first read does the same
+  for threads older than its window, as far back as seven months. An edit or a
+  deletion of an older message is missed until a full run. Four channels are read at
+  once. An archived channel is read for its people and history, and is never offered
+  as a place to ask.
 - Git resumes from the last commit it read, per repository, rather than from a
   time. A pull request branched three weeks ago and merged today carries
   three-week-old dates, so a time would step straight over it. Reading two years

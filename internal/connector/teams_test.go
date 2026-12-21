@@ -373,6 +373,77 @@ func TestTeamsReplyOnOldThread(t *testing.T) {
 	}
 }
 
+// TestTeamsFirstReadFindsRevivedThreads verifies a first read counts a new reply
+// on a thread older than its window, which the listing leaves below the point
+// where the read stops, and asks the change feed only when it stopped there.
+func TestTeamsFirstReadFindsRevivedThreads(t *testing.T) {
+	t.Parallel()
+	const day = 24 * time.Hour
+	tests := []struct {
+		WantTexts []string
+		RootAge   time.Duration
+		SinceDays int
+		NoFeed    bool
+		WantFeed  bool
+	}{{ // Test 0: The old thread's new reply counts, its old root does not, and nothing counts twice.
+		RootAge: 200 * day, WantFeed: true,
+		WantTexts: []string{"u1:new root", "u2:in the window late answer"},
+	}, { // Test 1: With no change feed the listing is all there is.
+		RootAge: 200 * day, NoFeed: true, WantFeed: true,
+		WantTexts: []string{"u1:new root", "u2:in the window"},
+	}, { // Test 2: A window longer than the feed keeps asks for what the feed has.
+		RootAge: 400 * day, SinceDays: 365, WantFeed: true,
+		WantTexts: []string{"u1:new root", "u2:in the window late answer"},
+	}, { // Test 3: A channel younger than the window is listed whole, with no second read.
+		RootAge:   100 * day,
+		WantTexts: []string{"u1:new root old root", "u2:in the window late answer"},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			fake := testTeamsCompany()
+			fake.RootOrder, fake.NoFeed = true, test.NoFeed
+			old := fakeapi.GraphMessage{ID: "old", FromUserID: "u1", Created: testAgo(test.RootAge), HTML: "old root",
+				Replies: []fakeapi.GraphMessage{{ID: "late", FromUserID: "u2",
+					Created: testAgo(2 * time.Hour), HTML: "late answer"}}}
+			quiet := fakeapi.GraphMessage{ID: "quiet", FromUserID: "u1",
+				Created: testAgo(test.RootAge - time.Hour), HTML: "quiet"}
+			roots := []fakeapi.GraphMessage{old, {ID: "new", FromUserID: "u1", Created: testAgo(3 * day), HTML: "new root",
+				Replies: []fakeapi.GraphMessage{{ID: "in", FromUserID: "u2",
+					Created: testAgo(2 * day), HTML: "in the window"}}}}
+			if test.RootAge > 180*day {
+				// A quiet root above the old one is where the listing read stops.
+				roots = append(roots, quiet)
+			}
+			fake.Teams[0].Channels[0].Messages = roots
+			c := newTestTeams(t, fake, TeamsOptions{SinceDays: test.SinceDays, Episodes: true})
+			recs, err := c.Fetch(context.Background())
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			var texts []string
+			for _, r := range recs {
+				if r.Kind == KindPerson && r.Text != "" {
+					texts = append(texts, r.PersonID+":"+strings.TrimSpace(r.Text))
+				}
+			}
+			if diff := cmp.Diff(test.WantTexts, texts); diff != "" {
+				t.Errorf("texts mismatch (-want +got):\n%s", diff)
+			}
+			if got := fake.Calls("/delta") > 0; got != test.WantFeed {
+				t.Errorf("change feed asked = %v, want %v", got, test.WantFeed)
+			}
+			wantThreads := 2
+			if test.NoFeed {
+				wantThreads = 1
+			}
+			if eps := c.Episodes(); len(eps) != wantThreads {
+				t.Errorf("episodes = %d, want %d", len(eps), wantThreads)
+			}
+		})
+	}
+}
+
 // TestTeamsArchivedChannel verifies a channel archived on its own or with its
 // team is still read, and its record says it takes no new posts.
 func TestTeamsArchivedChannel(t *testing.T) {

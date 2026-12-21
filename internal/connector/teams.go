@@ -407,9 +407,10 @@ func (t *Teams) wanted(ch graph.Channel, tenant string) bool {
 // readChannel reads one channel's messages created at or after the later of
 // the window and the channel's previous cursor, and returns them with the
 // position the next read resumes from. A read that resumes asks the channel's
-// change feed. Any other pages the listing, which Graph sorts newest reply chain
-// first, and stops at the first root whose chain is older than the bound. Every
-// message moves the position, counted or not, so a channel of app alerts is not
+// change feed. Any other pages the listing, newest first, and stops at the first
+// root whose chain is older than the bound. A new reply does not move an old root
+// up the listing, so a read that stopped there asks the change feed for the older
+// roots that changed since. Every message moves the position, counted or not, so a channel of app alerts is not
 // read whole each time. A channel that lists oldest first is read whole. When
 // episodes are asked for it also returns each root that gained a counted reply,
 // with its whole reply chain oldest first.
@@ -426,6 +427,7 @@ func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string,
 	var threads []graph.Message
 	var firstChain time.Time
 	roots, whole, capped := 0, false, false
+	listed, stopped := map[string]bool{}, false
 	count := func(m graph.Message, key string) bool {
 		if m.CreatedDateTime.Before(bound) {
 			return true
@@ -467,17 +469,27 @@ func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string,
 		}
 		return more
 	}
-	changed, fed, err := t.changed(ctx, ch, prev, bound, start)
-	if err != nil {
-		return nil, nil, Position{}, err
+	// fromFeed takes the roots that changed since a time and were not listed.
+	hasFeed := true
+	fromFeed := func(since time.Time) error {
+		changed, ok, err := t.changed(ctx, ch, since)
+		hasFeed = ok
+		for _, root := range changed {
+			if !listed[root.ID] && !take(root) {
+				break
+			}
+		}
+		return err
 	}
-	for _, root := range changed {
-		if !take(root) {
-			break
+	reach := start.AddDate(0, -teamsFeedMonths, 0)
+	resumed := !prev.Cursor.IsZero() && !bound.Before(reach)
+	if resumed {
+		if err := fromFeed(bound); err != nil {
+			return nil, nil, Position{}, err
 		}
 	}
-	if !fed {
-		err = t.client.Messages(ctx, ch.teamID, ch.channel.ID, func(root graph.Message) bool {
+	if !resumed || !hasFeed {
+		err := t.client.Messages(ctx, ch.teamID, ch.channel.ID, func(root graph.Message) bool {
 			chain := root.ChainTime()
 			roots++
 			switch {
@@ -487,13 +499,24 @@ func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string,
 				whole = true
 				fmt.Fprintf(t.opts.Log, "teams: %s lists oldest first, reading it whole\n", ch.name)
 			case !whole && chain.Before(bound):
+				stopped = true
 				return false
 			}
+			listed[root.ID] = true
 			return take(root)
 		})
+		if err != nil {
+			return nil, nil, Position{}, err
+		}
 	}
-	if err != nil {
-		return nil, nil, Position{}, err
+	if stopped && hasFeed {
+		since := bound
+		if since.Before(reach) {
+			since = reach
+		}
+		if err := fromFeed(since); err != nil {
+			return nil, nil, Position{}, err
+		}
 	}
 	if capped {
 		fmt.Fprintf(t.opts.Log, "teams: %s hit the %d message cap; older messages skipped\n",
@@ -506,22 +529,18 @@ func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string,
 	return posts, threads, pos, nil
 }
 
-// changed returns the roots that changed since bound, newest reply chain first,
-// and whether the change feed answered. A first read, a bound older than the
-// feed keeps, and a feed the server refuses all report false, and the caller
-// pages the listing instead.
-func (t *Teams) changed(ctx context.Context, ch teamsChannel, prev Position, bound, start time.Time,
-) ([]graph.Message, bool, error) {
-	if prev.Cursor.IsZero() || bound.Before(start.AddDate(0, -teamsFeedMonths, 0)) {
-		return nil, false, nil
-	}
-	roots, err := t.client.Changed(ctx, ch.teamID, ch.channel.ID, bound)
+// changed returns the roots that changed since a time, newest reply chain first,
+// and whether the channel has a change feed. One the server refuses reports
+// false, and the caller has the listing alone.
+func (t *Teams) changed(ctx context.Context, ch teamsChannel, since time.Time) ([]graph.Message, bool, error) {
+	roots, err := t.client.Changed(ctx, ch.teamID, ch.channel.ID, since)
 	if feedRefused(err) {
-		fmt.Fprintf(t.opts.Log, "teams: %s has no change feed, paging its messages: %v\n", ch.name, err)
+		fmt.Fprintf(t.opts.Log,
+			"teams: %s has no change feed, so a new reply on an old thread may be missed: %v\n", ch.name, err)
 		return nil, false, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, true, err
 	}
 	slices.SortStableFunc(roots, func(a, b graph.Message) int {
 		return cmp.Or(b.ChainTime().Compare(a.ChainTime()), strings.Compare(a.ID, b.ID))
