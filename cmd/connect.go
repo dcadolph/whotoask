@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/engine"
@@ -620,12 +621,13 @@ func printExports(ui *prompt.IO, spec sourceSpec, creds map[string]string) {
 }
 
 // runFirstIndex loads the freshly collected typed credentials into the
-// environment for this run, prompts for any source-specific scope, then reuses
-// the same fetch and index path as the index command. A minted value stays out
+// environment for this run, prompts for any source-specific scope, then runs
+// the index command's own path, which also records the run for a refresh and
+// saves where the read stopped. A minted value stays out
 // of the environment, so a renewal can be saved: to the keychain when saved
 // reports the user kept the credentials there, and nowhere otherwise.
-// Credentials stay in memory; nothing is written to disk beyond the local index
-// the index command already writes, the hosts the fetch contacted, and a
+// Credentials stay in memory; nothing is written to disk beyond what the index
+// command already writes, the hosts the fetch contacted, and a
 // renewed sign-in the user chose to keep.
 func runFirstIndex(
 	cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpec, creds map[string]string, saved bool,
@@ -643,154 +645,144 @@ func runFirstIndex(
 		}
 	}
 
-	merge := indexExists(opts)
-	o, err := firstIndexOptions(opts, ui, spec.id)
-	if err != nil {
+	req := engine.IndexRequest{Source: spec.id}
+	fs := pflag.NewFlagSet("connect", pflag.ContinueOnError)
+	engine.RegisterIndexFlags(fs, &req.IndexArgs)
+	if err := firstIndexFlags(opts, ui, spec.id, fs); err != nil {
 		return err
 	}
-	src, ok := engine.SourceByName(spec.id)
-	if !ok {
-		return fmt.Errorf("%w: %q", ErrUnknownSource, spec.id)
-	}
-	o.Log = cmd.ErrOrStderr()
-	o.AllowPrivateChannels = opts.pol.AllowPrivateChannels()
-	o.Creds = opts.resolveCreds(src)
-	for k, v := range creds {
-		if v != "" {
-			o.Creds[k] = v
+	req.Merge = indexExists(opts)
+	x := opts.indexer(cmd)
+	x.Creds = func(name string) string {
+		if v := creds[name]; v != "" {
+			return v
 		}
+		return opts.secrets().Resolve(name)
 	}
-	if saved {
-		o.SaveCred = opts.saveCred
+	if !saved {
+		x.SaveCred = nil
 	}
-	ctx, saveHosts := opts.indexer(cmd).TrackHosts(cmd.Context(), spec.id)
-	defer saveHosts()
-	recs, eps, _, err := fetchSource(ctx, src, o)
-	if err != nil {
-		return err
-	}
-	return indexRecords(cmd, opts, recs, indexParams{merge: merge, halfLifeDays: 180, episodes: eps})
+	return recordedIndex(cmd.Context(), opts, x, fs, &req)
 }
 
-// firstIndexOptions prompts for the scope a first index of the source needs and
-// returns it as registry options, with the defaults the index command uses.
-// Merged changes, resolved tickets, and resolved incidents are recorded as a
-// matter of course: they are the same metadata already being indexed, and they
-// are what recall points back at.
-func firstIndexOptions(opts *options, ui *prompt.IO, id string) (engine.SourceOptions, error) {
-	var o engine.SourceOptions
+// firstIndexFlags prompts for the scope a first index of the source needs and
+// sets it on fs as the flags the index command takes, so a refresh replays the
+// same read. Everything not asked keeps the index command's default. Merged
+// changes, resolved tickets, and resolved incidents are recorded as a matter of
+// course: they are the same metadata already being indexed, and they are what
+// recall points back at.
+func firstIndexFlags(opts *options, ui *prompt.IO, id string, fs *pflag.FlagSet) error {
 	switch id {
 	case "slack":
-		includePrivate := false
-		if opts.pol.AllowPrivateChannels() {
-			var err error
-			if includePrivate, err = ui.Confirm("Include private channels the bot can read?", false); err != nil {
-				return o, err
-			}
-		}
-		remember, err := ui.Confirm(
-			"Remember conversations, so whotoask recall can find who helped you and when?", true)
-		if err != nil {
-			return o, err
-		}
-		o.Slack = connector.SlackOptions{
-			IncludePrivate: includePrivate, SinceDays: 180, MaxMessages: 5000,
-			Episodes: remember, MaxEpisodesPerChannel: 200,
-		}
+		return chatFlags(opts, ui, "Include private channels the bot can read?", fs)
 	case "teams":
-		includePrivate := false
-		if opts.pol.AllowPrivateChannels() {
-			var err error
-			if includePrivate, err = ui.Confirm(
-				"Include private and shared channels you belong to?", false); err != nil {
-				return o, err
-			}
-		}
-		remember, err := ui.Confirm(
-			"Remember conversations, so whotoask recall can find who helped you and when?", true)
-		if err != nil {
-			return o, err
-		}
-		o.Teams = connector.TeamsOptions{
-			IncludePrivate: includePrivate, SinceDays: 180, MaxMessages: 5000,
-			Episodes: remember, MaxEpisodesPerChannel: 200,
-		}
+		return chatFlags(opts, ui, "Include private and shared channels you belong to?", fs)
 	case "github":
-		gho, err := promptGitHubScope(ui)
-		if err != nil {
-			return o, err
-		}
-		gho.Episodes = true
-		o.GitHub = gho
+		return gitHubFlags(ui, fs)
 	case "jira":
-		projects, err := promptList(ui, "Jira project keys to index (space-separated, blank for all)")
-		if err != nil {
-			return o, err
+		if err := listFlag(ui, "Jira project keys to index (space-separated, blank for all)",
+			"jira-project", fs); err != nil {
+			return err
 		}
-		o.Jira = connector.JiraOptions{Projects: projects, MaxIssues: 1000, Episodes: true}
+		return fs.Set("episodes", "true")
 	case "confluence":
-		spaces, err := promptList(ui, "Confluence space keys to index (space-separated, blank for all)")
-		if err != nil {
-			return o, err
-		}
-		o.Confluence = connector.ConfluenceOptions{Spaces: spaces, MaxPages: 2000}
+		return listFlag(ui, "Confluence space keys to index (space-separated, blank for all)",
+			"confluence-space", fs)
 	case "pagerduty":
-		o.PagerDuty = connector.PagerDutyOptions{Episodes: true}
-	case "org-csv", "codeowners":
-		return localFileOptions(ui, id)
+		return fs.Set("episodes", "true")
+	case "org-csv":
+		return fileFlag(ui, "Path to the org chart CSV", fs)
+	case "codeowners":
+		return fileFlag(ui, "Path to a CODEOWNERS file or a repo root", fs)
 	case "git":
-		paths, err := promptList(ui, "Local repo paths (space-separated)")
-		if err != nil {
-			return o, err
+		if err := listFlag(ui, "Local repo paths (space-separated)", "repo-path", fs); err != nil {
+			return err
 		}
-		if len(paths) == 0 {
-			return o, fmt.Errorf("%w: at least one repo path is required for git", ErrBadArgs)
+		if !fs.Changed("repo-path") {
+			return fmt.Errorf("%w: at least one repo path is required for git", ErrBadArgs)
 		}
-		o.Git = connector.GitOptions{Paths: paths, SinceDays: 365, MaxCommits: 2000}
+		return nil
 	default:
-		return o, fmt.Errorf("%w: %q", ErrUnknownSource, id)
+		return fmt.Errorf("%w: %q", ErrUnknownSource, id)
 	}
-	return o, nil
 }
 
-// localFileOptions prompts for the required path of a file source.
-func localFileOptions(ui *prompt.IO, id string) (engine.SourceOptions, error) {
-	label := "Path to the org chart CSV"
-	if id == "codeowners" {
-		label = "Path to a CODEOWNERS file or a repo root"
+// chatFlags asks whether to read private channels, in the words of private and
+// only when policy allows it, and whether to remember conversations.
+func chatFlags(opts *options, ui *prompt.IO, private string, fs *pflag.FlagSet) error {
+	if opts.pol.AllowPrivateChannels() {
+		include, err := ui.Confirm(private, false)
+		if err != nil {
+			return err
+		}
+		if err := setTrue(fs, "include-private", include); err != nil {
+			return err
+		}
 	}
+	remember, err := ui.Confirm(
+		"Remember conversations, so whotoask recall can find who helped you and when?", true)
+	if err != nil {
+		return err
+	}
+	return setTrue(fs, "episodes", remember)
+}
+
+// setTrue turns the flag called name on when on is true and leaves it alone
+// otherwise, so a no is recorded as the default.
+func setTrue(fs *pflag.FlagSet, name string, on bool) error {
+	if !on {
+		return nil
+	}
+	return fs.Set(name, "true")
+}
+
+// fileFlag prompts for the required path of a file source.
+func fileFlag(ui *prompt.IO, label string, fs *pflag.FlagSet) error {
 	path, err := ui.Line(label)
 	if err != nil {
-		return engine.SourceOptions{}, err
+		return err
 	}
 	if path == "" {
-		return engine.SourceOptions{}, fmt.Errorf("%w: a path is required", ErrBadArgs)
+		return fmt.Errorf("%w: a path is required", ErrBadArgs)
 	}
-	return engine.SourceOptions{File: path}, nil
+	return fs.Set("file", path)
 }
 
-// promptGitHubScope asks whether to index a single repo or a whole org and
-// returns the matching fetch arguments, resolving emails so people join sources.
-func promptGitHubScope(ui *prompt.IO) (connector.GitHubOptions, error) {
+// gitHubFlags asks whether to index a single repo or a whole org, resolving
+// emails so people join sources.
+func gitHubFlags(ui *prompt.IO, fs *pflag.FlagSet) error {
 	ui.Detail("Index a single repo (owner/name) or a whole org.")
 	repo, err := ui.Line("GitHub repo owner/name, or blank to index an org")
 	if err != nil {
-		return connector.GitHubOptions{}, err
+		return err
 	}
-	gho := connector.GitHubOptions{ResolveEmails: true}
-	if repo != "" {
-		gho.Repos = []string{repo}
-		return gho, nil
+	name, value := "repo", repo
+	if repo == "" {
+		org, err := ui.Line("GitHub org to index")
+		if err != nil {
+			return err
+		}
+		if org == "" {
+			return fmt.Errorf("%w: a repo or an org is required for github", ErrBadArgs)
+		}
+		name, value = "github-org", org
 	}
-	org, err := ui.Line("GitHub org to index")
+	return errors.Join(fs.Set(name, value), fs.Set("github-emails", "true"), fs.Set("episodes", "true"))
+}
+
+// listFlag prompts for a whitespace-separated list and adds each value to the
+// repeatable flag called name, which stays unset when the answer is blank.
+func listFlag(ui *prompt.IO, label, name string, fs *pflag.FlagSet) error {
+	values, err := promptList(ui, label)
 	if err != nil {
-		return connector.GitHubOptions{}, err
+		return err
 	}
-	if org == "" {
-		return connector.GitHubOptions{}, fmt.Errorf("%w: a repo or an org is required for github", ErrBadArgs)
+	for _, v := range values {
+		if err := fs.Set(name, v); err != nil {
+			return err
+		}
 	}
-	gho.Org = org
-	return gho, nil
+	return nil
 }
 
 // promptList reads a whitespace-separated list, returning nil when left blank.

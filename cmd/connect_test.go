@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,7 +18,9 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/fakeapi"
@@ -424,6 +428,16 @@ func TestConnectTeams(t *testing.T) {
 	if eps.Len() == 0 {
 		t.Error("the first index remembered no conversations")
 	}
+	inv, err := st.LoadInvocations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"--episodes=true"}, inv["teams"]["standard"].Flags); diff != "" {
+		t.Errorf("flags recorded for a refresh mismatch (-want +got):\n%s", diff)
+	}
+	if _, err := os.Stat(engine.Dir(dir).State()); err != nil {
+		t.Errorf("the first index saved no read positions: %v", err)
+	}
 	hosts, err := st.LoadHosts()
 	if err != nil {
 		t.Fatal(err)
@@ -449,5 +463,97 @@ func TestTeamsStepsListEveryScope(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"     a  b  c  d", "     e"}, scopeLines("a b c d e")); diff != "" {
 		t.Errorf("scope lines mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestFirstIndexFlags verifies each source's prompts end as the index command's
+// own flags, which is what a refresh replays.
+func TestFirstIndexFlags(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Want      error
+		ID        string
+		In        string
+		WantFlags []string
+	}{{ // Test 0: Slack with private channels and conversations.
+		ID: "slack", In: "y\ny\n", WantFlags: []string{"--episodes=true", "--include-private=true"},
+	}, { // Test 1: Teams with neither.
+		ID: "teams", In: "n\nn\n",
+	}, { // Test 2: One GitHub repository.
+		ID: "github", In: "acme/pay\n",
+		WantFlags: []string{"--episodes=true", "--github-emails=true", "--repo", "acme/pay"},
+	}, { // Test 3: A GitHub organization.
+		ID: "github", In: "\nacme\n",
+		WantFlags: []string{"--episodes=true", "--github-emails=true", "--github-org=acme"},
+	}, { // Test 4: GitHub with neither.
+		ID: "github", In: "\n\n", Want: ErrBadArgs,
+	}, { // Test 5: Two Jira projects.
+		ID: "jira", In: "PAY OPS\n",
+		WantFlags: []string{"--episodes=true", "--jira-project", "PAY", "--jira-project", "OPS"},
+	}, { // Test 6: Every Confluence space.
+		ID: "confluence", In: "\n",
+	}, { // Test 7: PagerDuty asks nothing.
+		ID: "pagerduty", WantFlags: []string{"--episodes=true"},
+	}, { // Test 8: An org chart file.
+		ID: "org-csv", In: "people.csv\n", WantFlags: []string{"--file=people.csv"},
+	}, { // Test 9: CODEOWNERS with no path.
+		ID: "codeowners", In: "\n", Want: ErrBadArgs,
+	}, { // Test 10: Two repositories.
+		ID: "git", In: "/a /b\n", WantFlags: []string{"--repo-path", "/a", "--repo-path", "/b"},
+	}, { // Test 11: Git with no repository.
+		ID: "git", In: "\n", Want: ErrBadArgs,
+	}, { // Test 12: A source connect does not know.
+		ID: "nope", Want: ErrUnknownSource,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			var args engine.IndexArgs
+			fs := pflag.NewFlagSet("connect", pflag.ContinueOnError)
+			engine.RegisterIndexFlags(fs, &args)
+			ui := prompt.New(strings.NewReader(test.In), io.Discard, io.Discard)
+			err := firstIndexFlags(&options{pol: policy.Default()}, ui, test.ID, fs)
+			if !errors.Is(err, test.Want) {
+				t.Fatalf("err = %v, want %v", err, test.Want)
+			}
+			if test.Want != nil {
+				return
+			}
+			if diff := cmp.Diff(test.WantFlags, engine.ReplayFlags(fs), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("flags mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestConnectThenRefresh verifies a source added through connect is one a
+// refresh knows, and a second file connected later leaves the first in place.
+func TestConnectThenRefresh(t *testing.T) {
+	src, dir := t.TempDir(), t.TempDir()
+	opts := &options{dataDir: dir, keychain: secret.NewWith(&testKeychain{data: map[string]string{}}),
+		pol: policy.Default()}
+	for i, person := range []string{"Ada Lane,ada@example.com", "Bo Reyes,bo@example.com"} {
+		file := filepath.Join(src, fmt.Sprintf("org%d.csv", i))
+		if err := os.WriteFile(file, []byte("name,email\n"+person+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := &cobra.Command{}
+		cmd.SetContext(context.Background())
+		cmd.SetErr(io.Discard)
+		ui := prompt.New(strings.NewReader("y\n"+file+"\n"), io.Discard, io.Discard)
+		if err := runConnect(cmd, opts, ui, sourceSpec{id: "org-csv", title: "Org chart"}); err != nil {
+			t.Fatalf("connect %s: %v", file, err)
+		}
+	}
+	out, errOut, err := runCmd(t, "refresh", "--data-dir", dir)
+	if err != nil {
+		t.Fatalf("refresh: %v\n%s\n%s", err, out, errOut)
+	}
+	ix, err := opts.loadIndex(&cobra.Command{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(ix.Graph.People); n != 2 {
+		t.Errorf("people = %d, want both files' 2", n)
 	}
 }
