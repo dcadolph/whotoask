@@ -7,10 +7,9 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
-	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/engine"
-	"github.com/dcadolph/whotoask/internal/episode"
 	"github.com/dcadolph/whotoask/internal/vault"
 )
 
@@ -91,10 +90,18 @@ Start with the org chart, then merge everything else onto it:
 // whatever directory a refresh starts in. A run reading standard input is not
 // recorded, since a refresh could not supply it.
 func runIndex(cmd *cobra.Command, opts *options, req *engine.IndexRequest) error {
-	if err := engine.AbsPathFlags(cmd.Flags()); err != nil {
+	return recordedIndex(cmd.Context(), opts, opts.indexer(cmd), cmd.Flags(), req)
+}
+
+// recordedIndex runs req through x and records the flags set on fs, which are
+// bound to req, for a refresh to replay. The index and connect commands share
+// it, so a source added either way is refreshed the same way.
+func recordedIndex(
+	ctx context.Context, opts *options, x *engine.Indexer, fs *pflag.FlagSet, req *engine.IndexRequest,
+) error {
+	if err := engine.AbsPathFlags(fs); err != nil {
 		return fmt.Errorf("index: %w", err)
 	}
-	x := opts.indexer(cmd)
 	x.Record = func(source, scope string) error {
 		if engine.ReadsStdin(source, req.File) {
 			return nil
@@ -103,9 +110,9 @@ func runIndex(cmd *cobra.Command, opts *options, req *engine.IndexRequest) error
 		if err != nil {
 			return err
 		}
-		return st.RecordInvocation(source, scope, engine.ReplayFlags(cmd.Flags()), opts.now())
+		return st.RecordInvocation(source, scope, engine.ReplayFlags(fs), opts.now())
 	}
-	return x.Index(cmd.Context(), *req)
+	return x.Index(ctx, *req)
 }
 
 // indexer returns the engine indexer over the data directory, wired to the
@@ -161,63 +168,6 @@ func (o *options) saveCred(name, value string) error {
 		return engine.ErrCredFromEnv
 	}
 	return o.secrets().Save(name, value)
-}
-
-// resolveCreds reads the credentials the source names, and only those, so
-// indexing one source never touches another's keychain entry.
-func (o *options) resolveCreds(spec engine.SourceSpec) map[string]string {
-	creds := make(map[string]string, len(spec.Creds))
-	for _, env := range spec.Creds {
-		creds[env] = o.secrets().Resolve(env)
-	}
-	return creds
-}
-
-// fetchSource builds the source from the registry and reads it. It is the
-// engine's FetchSource, named here for the commands that share it.
-func fetchSource(
-	ctx context.Context, spec engine.SourceSpec, o engine.SourceOptions,
-) ([]connector.Record, []episode.Episode, connector.Source, error) {
-	return engine.FetchSource(ctx, spec, o)
-}
-
-// indexParams holds the index-build knobs shared by the index and connect
-// commands: how records fold into the existing graph and how the result decays,
-// embeds, and reports.
-type indexParams struct {
-	// merge adds records onto the existing index instead of replacing it.
-	merge bool
-	// incremental folds a since-limited fetch into the source's existing
-	// records instead of replacing them, so a partial re-read keeps the people
-	// and topics it did not re-fetch. It always runs inside a merge.
-	incremental bool
-	// allowShrink accepts a source that returned far less than it did last
-	// time, which is otherwise refused as a truncated read.
-	allowShrink bool
-	// halfLifeDays halves a dated record's weight after this many days; 0 disables decay.
-	halfLifeDays int
-	// aliasesFile joins one person across sources by canonical id when set.
-	aliasesFile string
-	// embed generates embeddings via Ollama when true.
-	embed bool
-	// embedModel names the Ollama embedding model; empty uses the default.
-	embedModel string
-	// ollamaURL is the Ollama base URL for embedding.
-	ollamaURL string
-	// changesFile writes the index diff as JSON to this path when set.
-	changesFile string
-	// episodes are the conversations a source observed, stored beside the
-	// index so recall can point back at them.
-	episodes []episode.Episode
-}
-
-// indexRecords folds recs into the on-disk index through the engine's Fold.
-func indexRecords(cmd *cobra.Command, opts *options, recs []connector.Record, p indexParams) error {
-	return opts.indexer(cmd).Fold(cmd.Context(), recs, engine.FoldParams{
-		Merge: p.merge, Incremental: p.incremental, AllowShrink: p.allowShrink, HalfLifeDays: p.halfLifeDays,
-		AliasesFile: p.aliasesFile, Embed: p.embed, EmbedModel: p.embedModel, OllamaURL: p.ollamaURL,
-		ChangesFile: p.changesFile, Episodes: p.episodes,
-	})
 }
 
 // jsonInput opens the JSON import source: stdin when file is empty or "-",
