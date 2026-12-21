@@ -309,8 +309,70 @@ func TestTeamsIncremental(t *testing.T) {
 	}
 }
 
+// TestTeamsReplyOnOldThread verifies a resumed read finds a new reply on an old
+// root the listing left at the bottom, and falls back to the listing when the
+// change feed is refused or the cursor is older than the feed keeps.
+func TestTeamsReplyOnOldThread(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		WantTexts []string
+		Cursor    time.Time
+		SinceDays int
+		RootOrder bool
+		NoFeed    bool
+		WantFeed  bool
+	}{{ // Test 0: The feed finds the reply wherever the listing puts its root.
+		Cursor: testAgo(2 * time.Hour), RootOrder: true, WantFeed: true,
+		WantTexts: []string{"u1:new root", "u2:late answer"},
+	}, { // Test 1: A refused feed falls back to the listing, sorted as documented.
+		Cursor: testAgo(2 * time.Hour), NoFeed: true, WantFeed: true,
+		WantTexts: []string{"u1:new root", "u2:late answer"},
+	}, { // Test 2: A cursor older than the feed keeps pages the listing.
+		Cursor: testAgo(300 * 24 * time.Hour), SinceDays: 365,
+		WantTexts: []string{"u1:new root old m00 old m02 old m01", "u2:late answer"},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			fake := testTeamsCompany()
+			fake.RootOrder, fake.NoFeed = test.RootOrder, test.NoFeed
+			var roots []fakeapi.GraphMessage
+			for i := range 3 {
+				roots = append(roots, fakeapi.GraphMessage{ID: fmt.Sprintf("m%02d", i), FromUserID: "u1",
+					Created: testAgo(time.Duration(200-i) * time.Hour), HTML: fmt.Sprintf("old m%02d", i)})
+			}
+			roots[0].Replies = []fakeapi.GraphMessage{{ID: "late", FromUserID: "u2",
+				Created: testAgo(time.Hour), HTML: "late answer"}}
+			roots = append(roots, fakeapi.GraphMessage{ID: "new", FromUserID: "u1",
+				Created: testAgo(30 * time.Minute), HTML: "new root"})
+			fake.Teams[0].Channels[0].Messages = roots
+			c := newTestTeams(t, fake, TeamsOptions{SinceDays: test.SinceDays, Episodes: true,
+				Resume: map[string]Position{"c-general": {Cursor: test.Cursor}}})
+			recs, err := c.Fetch(context.Background())
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			var texts []string
+			for _, r := range recs {
+				if r.Kind == KindPerson && r.Text != "" {
+					texts = append(texts, r.PersonID+":"+strings.TrimSpace(r.Text))
+				}
+			}
+			if diff := cmp.Diff(test.WantTexts, texts); diff != "" {
+				t.Errorf("texts mismatch (-want +got):\n%s", diff)
+			}
+			if got := fake.Calls("/delta") > 0; got != test.WantFeed {
+				t.Errorf("change feed asked = %v, want %v", got, test.WantFeed)
+			}
+			if eps := c.Episodes(); len(eps) != 1 || eps[0].Messages != 2 {
+				t.Errorf("episodes = %+v, want the old thread with both messages", eps)
+			}
+		})
+	}
+}
+
 // TestTeamsStopsAtBound verifies a channel with nothing new since its cursor
-// costs one request.
+// costs only the change feed's two requests.
 func TestTeamsStopsAtBound(t *testing.T) {
 	t.Parallel()
 	fake := testTeamsCompany()
@@ -325,8 +387,8 @@ func TestTeamsStopsAtBound(t *testing.T) {
 	if _, err := c.Fetch(context.Background()); err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
-	if n := fake.Calls("/messages"); n != 1 {
-		t.Errorf("messages calls = %d, want 1", n)
+	if n, feed := fake.Calls("/messages"), fake.Calls("/delta"); n != 0 || feed != 2 {
+		t.Errorf("messages calls = %d and feed calls = %d, want 0 and 2", n, feed)
 	}
 	if got := c.Positions()["c-general"].Cursor; !got.Equal(testAgo(time.Hour)) {
 		t.Errorf("cursor = %v, want it kept at %v", got, testAgo(time.Hour))
@@ -334,7 +396,7 @@ func TestTeamsStopsAtBound(t *testing.T) {
 }
 
 // TestTeamsUncountedMessagesMoveCursor verifies a channel holding only app
-// alerts and system messages is read whole once, and costs one request after.
+// alerts and system messages is read whole once, and is not paged again after.
 func TestTeamsUncountedMessagesMoveCursor(t *testing.T) {
 	t.Parallel()
 	fake := testTeamsCompany()
@@ -358,8 +420,8 @@ func TestTeamsUncountedMessagesMoveCursor(t *testing.T) {
 	if _, err := newTestTeams(t, fake, TeamsOptions{Resume: positions}).Fetch(context.Background()); err != nil {
 		t.Fatalf("second Fetch: %v", err)
 	}
-	if n := fake.Calls("/messages"); n != 1 {
-		t.Errorf("messages calls on the second read = %d, want 1", n)
+	if n, feed := fake.Calls("/messages"), fake.Calls("/delta"); n != 0 || feed != 2 {
+		t.Errorf("second read made %d messages calls and %d feed calls, want 0 and 2", n, feed)
 	}
 }
 
@@ -374,8 +436,7 @@ func TestTeamsOldestFirstReadsWhole(t *testing.T) {
 		{ID: "old2", Created: testAgo(90 * time.Hour), FromUserID: "u1", HTML: "old two"},
 		{ID: "new", Created: testAgo(time.Hour), FromUserID: "u2", HTML: "fresh words"},
 	}
-	resume := map[string]Position{"c-general": {Cursor: testAgo(2 * time.Hour)}}
-	recs, err := newTestTeams(t, fake, TeamsOptions{Resume: resume}).Fetch(context.Background())
+	recs, err := newTestTeams(t, fake, TeamsOptions{SinceDays: 3}).Fetch(context.Background())
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
@@ -468,7 +529,10 @@ func TestTeamsText(t *testing.T) {
 		Type: "text", Body: "plain <b>words</b>", WantText: "plain <b>words</b>",
 	}, { // Test 5: The subject leads.
 		Subject: "Cutover", Type: "html", Body: "<p>Friday</p>", WantText: "Cutover Friday",
-	}, { // Test 6: Empty.
+	}, { // Test 6: Microsoft stores a code block in its own tag, which separates words.
+		Type: "html", Body: "run this<codeblock><code>make test</code></codeblock>then push",
+		WantText: "run this make test then push",
+	}, { // Test 7: Empty.
 		Type: "html",
 	}}
 	for testNum, test := range tests {

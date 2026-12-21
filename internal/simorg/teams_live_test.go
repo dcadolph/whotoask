@@ -4,7 +4,12 @@ package simorg
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,6 +129,45 @@ func TestLiveFinish(t *testing.T) {
 	t.Logf("finished %d teams in %s", len(res.Teams), res.Domain)
 }
 
+// onlyFilledTeams hides every team the fill did not make from the joined teams
+// listing, so teams added to the tenant since do not count against the match.
+type onlyFilledTeams struct {
+	// next performs the request.
+	next httputil.Doer
+	// res is the saved fill.
+	res teamsFillResult
+}
+
+// Do performs req, dropping unknown teams from a joined teams page.
+func (d onlyFilledTeams) Do(req *http.Request) (*http.Response, error) {
+	resp, err := d.next.Do(req)
+	if err != nil || !strings.HasSuffix(req.URL.Path, "/me/joinedTeams") || resp.StatusCode != http.StatusOK {
+		return resp, err
+	}
+	defer resp.Body.Close()
+	var page map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
+		return nil, err
+	}
+	filled := map[string]bool{}
+	for _, id := range d.res.Teams {
+		filled[id] = true
+	}
+	teams, _ := page["value"].([]any)
+	page["value"] = slices.DeleteFunc(teams, func(v any) bool {
+		team, _ := v.(map[string]any)
+		id, _ := team["id"].(string)
+		return !filled[id]
+	})
+	body, err := json.Marshal(page)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = io.NopCloser(strings.NewReader(string(body)))
+	resp.ContentLength = int64(len(body))
+	return resp, nil
+}
+
 // TestLiveTeamsMatchesFake reads the filled tenant with the Teams connector,
 // signed in as the admin through the delegated sign-in WhoToAsk keeps, and
 // compares it with the company the fill saved, served by the fake: the
@@ -140,7 +184,8 @@ func TestLiveTeamsMatchesFake(t *testing.T) {
 		t.Fatalf("sign-in: %v", err)
 	}
 	client := graph.NewWithTokens(graph.NewRefresher(signIn, env[engine.TeamsRefreshTokenEnv], nil),
-		graph.WithBaseURL(os.Getenv(engine.GraphURLEnv)))
+		graph.WithBaseURL(os.Getenv(engine.GraphURLEnv)),
+		graph.WithHTTPClient(onlyFilledTeams{next: httputil.NewClient(time.Minute), res: res}))
 	got, err := connector.NewTeams(client, connector.TeamsOptions{Log: testLogWriter{t}}).
 		Fetch(context.Background())
 	if err != nil {
