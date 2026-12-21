@@ -24,6 +24,9 @@ const (
 	// teamsMaxConsecFailed stops a run only when many channels in a row could not
 	// be read, which means the tenant is throttling or out of reach, not one channel.
 	teamsMaxConsecFailed = 5
+	// teamsFeedMonths is how far back a channel's change feed is trusted. Microsoft
+	// keeps eight months, so this stays a month inside it.
+	teamsFeedMonths = 7
 )
 
 // TeamsOptions configures the Microsoft Teams connector.
@@ -292,11 +295,11 @@ func (t *Teams) wanted(ch graph.Channel, tenant string) bool {
 
 // readChannel reads one channel's messages created at or after the later of
 // the window and the channel's previous cursor, and returns them with the
-// position the next read resumes from. Graph lists roots newest reply chain
-// first, so the read stops at the first root whose chain is older than the
-// bound. Every message moves the position, counted or not, so a channel of app
-// alerts is not read whole each time. A channel that lists oldest first is read
-// whole. When episodes are asked for it also returns each root that gained a
+// position the next read resumes from. A read that resumes asks the channel's
+// change feed. Any other pages the listing, which Graph sorts newest reply chain
+// first, and stops at the first root whose chain is older than the bound. Every
+// message moves the position, counted or not, so a channel of app alerts is not
+// read whole each time. A channel that lists oldest first is read whole. When episodes are asked for it also returns each root that gained a
 // counted reply, with its whole reply chain oldest first.
 func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string, window, start time.Time,
 	drops *teamsDrops,
@@ -332,18 +335,7 @@ func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string,
 		}
 		return true
 	}
-	err := t.client.Messages(ctx, ch.teamID, ch.channel.ID, func(root graph.Message) bool {
-		chain := root.ChainTime()
-		roots++
-		switch {
-		case roots == 1:
-			firstChain = chain
-		case roots == 2 && chain.After(firstChain):
-			whole = true
-			fmt.Fprintf(t.opts.Log, "teams: %s lists oldest first, reading it whole\n", ch.name)
-		case !whole && chain.Before(bound):
-			return false
-		}
+	take := func(root graph.Message) bool {
 		if !count(root, root.ID) {
 			return false
 		}
@@ -362,7 +354,32 @@ func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string,
 			threads = append(threads, root)
 		}
 		return more
-	})
+	}
+	changed, fed, err := t.changed(ctx, ch, prev, bound, start)
+	if err != nil {
+		return nil, nil, Position{}, err
+	}
+	for _, root := range changed {
+		if !take(root) {
+			break
+		}
+	}
+	if !fed {
+		err = t.client.Messages(ctx, ch.teamID, ch.channel.ID, func(root graph.Message) bool {
+			chain := root.ChainTime()
+			roots++
+			switch {
+			case roots == 1:
+				firstChain = chain
+			case roots == 2 && chain.After(firstChain):
+				whole = true
+				fmt.Fprintf(t.opts.Log, "teams: %s lists oldest first, reading it whole\n", ch.name)
+			case !whole && chain.Before(bound):
+				return false
+			}
+			return take(root)
+		})
+	}
 	if err != nil {
 		return nil, nil, Position{}, err
 	}
@@ -375,6 +392,37 @@ func (t *Teams) readChannel(ctx context.Context, ch teamsChannel, tenant string,
 		pos = Position{Cursor: bound}
 	}
 	return posts, threads, pos, nil
+}
+
+// changed returns the roots that changed since bound, newest reply chain first,
+// and whether the change feed answered. A first read, a bound older than the
+// feed keeps, and a feed the server refuses all report false, and the caller
+// pages the listing instead.
+func (t *Teams) changed(ctx context.Context, ch teamsChannel, prev Position, bound, start time.Time,
+) ([]graph.Message, bool, error) {
+	if prev.Cursor.IsZero() || bound.Before(start.AddDate(0, -teamsFeedMonths, 0)) {
+		return nil, false, nil
+	}
+	roots, err := t.client.Changed(ctx, ch.teamID, ch.channel.ID, bound)
+	if feedRefused(err) {
+		fmt.Fprintf(t.opts.Log, "teams: %s has no change feed, paging its messages: %v\n", ch.name, err)
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	slices.SortStableFunc(roots, func(a, b graph.Message) int {
+		return cmp.Or(b.ChainTime().Compare(a.ChainTime()), strings.Compare(a.ID, b.ID))
+	})
+	return roots, true, nil
+}
+
+// feedRefused reports a change feed the server does not offer for a channel, as
+// opposed to a sign-in it refuses or a passing failure.
+func feedRefused(err error) bool {
+	var status *httputil.StatusError
+	return errors.As(err, &status) && (status.Code == http.StatusNotImplemented ||
+		status.Code >= 400 && status.Code < 500 && status.Code != http.StatusUnauthorized)
 }
 
 // teamsAuthor returns a message's sender when the message counts: a live

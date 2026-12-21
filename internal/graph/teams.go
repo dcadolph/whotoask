@@ -23,6 +23,8 @@ const (
 	// for fifty, so small pages read a channel sooner even at the pace, and a
 	// catch-up with nothing new costs one quick call.
 	messagesPage = "10"
+	// deltaTime is the time layout of a change feed filter.
+	deltaTime = "2006-01-02T15:04:05.000Z"
 	// maxListPages bounds how many pages one teams, channels, messages, or
 	// replies listing may follow before it counts as a looping cursor.
 	maxListPages = 10000
@@ -234,8 +236,47 @@ func (c *Client) Messages(ctx context.Context, teamID, channelID string, visit f
 		panic("graph: Messages requires a visit function")
 	}
 	q := url.Values{"$top": {messagesPage}, "$expand": {"replies"}}
-	first := c.baseURL + "/v1.0/teams/" + url.PathEscape(teamID) + "/channels/" +
-		url.PathEscape(channelID) + "/messages?" + q.Encode()
+	return c.roots(ctx, messagesURL(c.baseURL, teamID, channelID)+"?"+q.Encode(), visit)
+}
+
+// Changed returns a channel's roots whose reply chain changed at or after
+// since, each with all its replies, in no useful order. It reads the channel's
+// change feed, which finds a new reply on an old root wherever the listing puts
+// that root. Microsoft keeps about eight months of changes.
+func (c *Client) Changed(ctx context.Context, teamID, channelID string, since time.Time) ([]Message, error) {
+	// The filter takes only gt, to the millisecond, so it asks from just before.
+	from := since.UTC().Truncate(time.Millisecond).Add(-time.Millisecond)
+	q := url.Values{
+		"$top": {messagesPage}, "$expand": {"replies"},
+		"$filter": {"lastModifiedDateTime gt " + from.Format(deltaTime)},
+	}
+	var out []Message
+	at := map[string]int{}
+	err := c.roots(ctx, messagesURL(c.baseURL, teamID, channelID)+"/delta?"+q.Encode(), func(m Message) bool {
+		// A root that changes while the feed is read comes back again, newer.
+		if i, ok := at[m.ID]; ok {
+			out[i] = m
+			return true
+		}
+		at[m.ID] = len(out)
+		out = append(out, m)
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// messagesURL returns the address of a channel's messages under base.
+func messagesURL(base, teamID, channelID string) string {
+	return base + "/v1.0/teams/" + url.PathEscape(teamID) + "/channels/" +
+		url.PathEscape(channelID) + "/messages"
+}
+
+// roots pages roots from first and calls visit with each once all its replies
+// are in, until visit returns false or the pages end.
+func (c *Client) roots(ctx context.Context, first string, visit func(Message) bool) error {
 	var last time.Time
 	var visitErr error
 	err := listAll(ctx, c, first, c.messageRetries, &last, func(p listPage[Message]) bool {

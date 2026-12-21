@@ -50,6 +50,11 @@ type Graph struct {
 	InlineReplies int
 	// OldestFirst lists roots oldest chain first, to test a client's order guard.
 	OldestFirst bool
+	// RootOrder lists roots by their own time, so a new reply does not move an
+	// old root up. The live service lists imported replies this way.
+	RootOrder bool
+	// NoFeed answers a channel's change feed with 400, as a cloud without it would.
+	NoFeed bool
 	// ThrottleFirst answers the first N message and reply calls with 429.
 	ThrottleFirst int
 	// ForeignNextLink points the first next link served at another host.
@@ -396,6 +401,7 @@ var graphScopes = map[string]string{
 	"/joinedTeams":       "Team.ReadBasic.All",
 	"/channels":          "Channel.ReadBasic.All",
 	"/messages":          "ChannelMessage.Read.All",
+	"/delta":             "ChannelMessage.Read.All",
 	"/replies":           "ChannelMessage.Read.All",
 	"/users":             "User.ReadBasic.All User.ReadWrite.All",
 	"/teams":             "Team.ReadBasic.All",
@@ -430,6 +436,8 @@ func (g *Graph) graphRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1.0/teams/{team}/primaryChannel", g.authed("/channels", g.handlePrimaryChannel))
 	mux.HandleFunc("GET /v1.0/teams/{team}/channels/{channel}/messages",
 		g.authed("/messages", g.handleMessages))
+	mux.HandleFunc("GET /v1.0/teams/{team}/channels/{channel}/messages/delta",
+		g.authed("/delta", g.handleDelta))
 	mux.HandleFunc("GET /v1.0/teams/{team}/channels/{channel}/messages/{message}/replies",
 		g.authed("/replies", g.handleReplies))
 	mux.HandleFunc("GET /v1.0/users/{id}", g.authed("/users", g.handleUser))
@@ -453,7 +461,7 @@ func (g *Graph) authed(name string, h http.HandlerFunc) http.HandlerFunc {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		g.mu.Lock()
 		scope, issued := g.access[token]
-		throttle := (name == "/messages" || name == "/replies") && g.throttled < g.ThrottleFirst
+		throttle := (name == "/messages" || name == "/delta" || name == "/replies") && g.throttled < g.ThrottleFirst
 		if throttle {
 			g.throttled++
 		}
@@ -547,7 +555,7 @@ func (g *Graph) handleChannels(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleMessages serves a channel's roots, newest chain first unless
-// OldestFirst, with replies inline only when asked for.
+// OldestFirst or RootOrder, with replies inline only when asked for.
 func (g *Graph) handleMessages(w http.ResponseWriter, r *http.Request) {
 	ch, ok := g.channelFor(w, r)
 	if !ok {
@@ -555,11 +563,56 @@ func (g *Graph) handleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	roots := slices.Clone(ch.Messages)
 	slices.SortStableFunc(roots, func(a, b GraphMessage) int {
-		if g.OldestFirst {
+		switch {
+		case g.OldestFirst:
 			return graphChainTime(a).Compare(graphChainTime(b))
+		case g.RootOrder:
+			return b.Created.Compare(a.Created)
 		}
 		return graphChainTime(b).Compare(graphChainTime(a))
 	})
+	g.servePage(w, r, g.rootObjects(r, roots, r.URL.Path))
+}
+
+// handleDelta serves the roots whose reply chain changed after the filter's
+// time, in the order the channel holds them, which is no useful order. As the
+// live service does, it ends with an empty page that carries a delta link.
+func (g *Graph) handleDelta(w http.ResponseWriter, r *http.Request) {
+	ch, ok := g.channelFor(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	after, err := time.Parse(time.RFC3339, strings.TrimPrefix(q.Get("$filter"), "lastModifiedDateTime gt "))
+	if g.NoFeed || (q.Has("$filter") && err != nil) {
+		graphError(w, http.StatusBadRequest, "BadRequest", "change feed or filter not supported")
+		return
+	}
+	roots := slices.DeleteFunc(slices.Clone(ch.Messages), func(m GraphMessage) bool {
+		return !graphChainTime(m).After(after)
+	})
+	base := strings.TrimSuffix(r.URL.Path, "/delta")
+	items := g.rootObjects(r, roots, base)
+	start, _ := strconv.Atoi(q.Get("$skiptoken"))
+	start = max(0, min(start, len(items)))
+	if start == len(items) && q.Has("$skiptoken") {
+		writeJSON(w, map[string]any{"value": []any{},
+			"@odata.deltaLink": graphBase(r) + r.URL.Path + "?$deltatoken=1"})
+		return
+	}
+	size := 20
+	if top, err := strconv.Atoi(q.Get("$top")); err == nil && top > 0 {
+		size = min(top, 50)
+	}
+	end := min(start+size, len(items))
+	q.Set("$skiptoken", strconv.Itoa(end))
+	writeJSON(w, map[string]any{"value": items[start:end],
+		"@odata.nextLink": graphBase(r) + r.URL.Path + "?" + q.Encode()})
+}
+
+// rootObjects renders roots, with replies inline when the request expands them.
+// The path of the channel's messages is where a link to more replies points.
+func (g *Graph) rootObjects(r *http.Request, roots []GraphMessage, path string) []any {
 	expand := r.URL.Query().Get("$expand") == "replies"
 	prefer := preferUnknown(r)
 	items := make([]any, 0, len(roots))
@@ -578,13 +631,13 @@ func (g *Graph) handleMessages(w http.ResponseWriter, r *http.Request) {
 			}
 			obj["replies"] = list
 			if len(replies) > inline {
-				obj["replies@odata.nextLink"] = graphBase(r) + r.URL.Path + "/" + url.PathEscape(m.ID) +
+				obj["replies@odata.nextLink"] = graphBase(r) + path + "/" + url.PathEscape(m.ID) +
 					"/replies?$skiptoken=0"
 			}
 		}
 		items = append(items, obj)
 	}
-	g.servePage(w, r, items)
+	return items
 }
 
 // handleReplies serves a root's replies, newest first.
