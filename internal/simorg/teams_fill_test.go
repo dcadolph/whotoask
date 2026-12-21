@@ -97,7 +97,8 @@ func teamsFakeChannelLink(id string) string {
 // teamsMapBack rewrites records read from a filled tenant into the model's
 // terms: directory ids back to model ids, the tenant's domain and id back to
 // the model's, and each team's General channel dropped, since the model has
-// none. A channel link is mapped when it is the fake's link for the channel's
+// none. A channel id is mapped when it is the tenant's id for the channel of
+// that name. A channel link is mapped when it is the fake's link for the channel's
 // tenant id, or, live, when it contains that id at all.
 func teamsMapBack(recs []connector.Record, res teamsFillResult, live bool) []connector.Record {
 	users := make(map[string]string, len(res.Users))
@@ -142,6 +143,9 @@ func teamsMapBack(recs []connector.Record, res teamsFillResult, live bool) []con
 		case connector.KindChannel:
 			m, ok := channelOf[r.Name]
 			d := res.Channels[m]
+			if ok && r.ChannelID == d {
+				r.ChannelID = m
+			}
 			if ok && (r.Link == teamsFakeChannelLink(d) ||
 				(live && (strings.Contains(r.Link, d) || strings.Contains(r.Link, url.QueryEscape(d))))) {
 				r.Link = teamsFakeChannelLink(m)

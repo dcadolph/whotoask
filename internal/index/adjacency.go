@@ -258,7 +258,7 @@ func (ix *Index) Near(focal model.ID, limit int) []Adjacent {
 func groupLabel(key string) string {
 	name := strings.TrimPrefix(strings.TrimPrefix(key, "ch:"), "tm:")
 	if strings.HasPrefix(key, "ch:") {
-		return "#" + name
+		return util.ChannelLabel(name)
 	}
 	return "team " + titleName(name)
 }

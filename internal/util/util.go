@@ -296,3 +296,13 @@ func ReadsAsName(s string) bool {
 	}
 	return true
 }
+
+// ChannelLabel returns how a channel name is shown: a Slack channel, whose name
+// holds no space, gets a leading #, and a Teams channel, named "Team / Channel",
+// is shown as it is.
+func ChannelLabel(name string) string {
+	if name == "" || strings.Contains(name, " ") {
+		return name
+	}
+	return "#" + name
+}

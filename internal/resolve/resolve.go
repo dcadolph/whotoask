@@ -454,8 +454,8 @@ func buildPrompt(query string, people []model.Match, channels []model.ChannelMat
 		for _, p := range c.TopMembers {
 			members = append(members, p.Name)
 		}
-		fmt.Fprintf(&b, "%d. #%s - topic: %s; active: %s\n",
-			i+1, c.Channel.Name, c.Channel.Topic, strings.Join(members, ", "))
+		fmt.Fprintf(&b, "%d. %s - topic: %s; active: %s\n",
+			i+1, util.ChannelLabel(c.Channel.Name), c.Channel.Topic, strings.Join(members, ", "))
 	}
 	return b.String()
 }

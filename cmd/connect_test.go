@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -433,5 +434,20 @@ func TestConnectTeams(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"teams", "teams"}, sources); diff != "" {
 		t.Errorf("host runs mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestTeamsStepsListEveryScope verifies the admin steps name each permission
+// the sign-in asks for, so consent covers the whole request.
+func TestTeamsStepsListEveryScope(t *testing.T) {
+	t.Parallel()
+	listed := strings.Fields(strings.Join(teamsSpec().steps, "\n"))
+	for _, scope := range strings.Fields(graph.Scopes) {
+		if !slices.Contains(listed, scope) {
+			t.Errorf("the steps do not list %s", scope)
+		}
+	}
+	if diff := cmp.Diff([]string{"     a  b  c  d", "     e"}, scopeLines("a b c d e")); diff != "" {
+		t.Errorf("scope lines mismatch (-want +got):\n%s", diff)
 	}
 }

@@ -111,6 +111,9 @@ func TestSuggestionLabelMarksTheDeactivated(t *testing.T) {
 	}, { // Test 4: A channel with a topic.
 		In:         resolve.SearchResult{Kind: "channel", Name: "payments", Team: "Payments"},
 		WantResult: "#payments (Payments)",
+	}, { // Test 5: A Teams channel is named without a #.
+		In:         resolve.SearchResult{Kind: "channel", Name: "Payments / General"},
+		WantResult: "Payments / General",
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {

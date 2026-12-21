@@ -67,14 +67,18 @@ type Record struct {
 	// stated this record's subject, on a KindTopic record. An area named as a
 	// folder reads them to take in the subjects of the folders beneath it.
 	Folders []string `json:",omitempty"`
+	// ChannelID is the source's own identifier for a KindChannel record, set
+	// when the source's channel names are not unique once reduced to a slug.
+	// Empty files the channel under the slug of its name.
+	ChannelID string `json:",omitempty"`
 	// Members lists person references active in a KindChannel record.
 	Members []string
 	// Link opens the record's subject in its source tool: the web URL of a
 	// KindChannel record, or a deep link that starts a direct message with the
 	// person on a KindPerson record.
 	Link string
-	// Account is whether the person's account in this source is active or
-	// deactivated, left unknown by sources that do not report it.
+	// Account is whether the person's account in this source is active,
+	// deactivated, or only listed, left unknown by sources that do not report it.
 	Account model.AccountStatus
 	// Text is free-form text attributed to the person or channel, mined for
 	// topics. It is readable message content and is never written to disk: the

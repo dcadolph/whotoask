@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -316,5 +317,37 @@ func TestTeamsCallsNeedScopes(t *testing.T) {
 	err := c.Messages(context.Background(), "t1", "c1", func(Message) bool { return true })
 	if !errors.Is(err, ErrStatus) {
 		t.Errorf("err = %v, want ErrStatus for the missing scope", err)
+	}
+}
+
+// TestCheckNextLink verifies a next link is followed only on the Graph host and
+// scheme, so the token is never sent elsewhere or in the clear.
+func TestCheckNextLink(t *testing.T) {
+	t.Parallel()
+	base, err := url.Parse("https://graph.microsoft.com")
+	if err != nil {
+		t.Fatalf("base: %v", err)
+	}
+	tests := []struct {
+		Want error
+		Link string
+	}{{ // Test 0: The next page on the same address.
+		Link: "https://graph.microsoft.com/v1.0/teams?$skiptoken=x",
+	}, { // Test 1: The same host over plain HTTP.
+		Link: "http://graph.microsoft.com/v1.0/teams?$skiptoken=x", Want: ErrPagination,
+	}, { // Test 2: Another host.
+		Link: "https://graph.example/v1.0/teams", Want: ErrPagination,
+	}, { // Test 3: A link with no scheme or host.
+		Link: "/v1.0/teams", Want: ErrPagination,
+	}, { // Test 4: Not a URL.
+		Link: "https://graph.microsoft.com/%zz", Want: ErrPagination,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if err := checkNextLink(base, test.Link); !errors.Is(err, test.Want) {
+				t.Errorf("err = %v, want %v", err, test.Want)
+			}
+		})
 	}
 }

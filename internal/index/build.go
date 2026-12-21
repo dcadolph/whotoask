@@ -297,7 +297,7 @@ func foldLinks(base, add []connector.TopicLink) []connector.TopicLink {
 }
 
 // foldKey identifies the record a later record accumulates into: a person by
-// their per-source id, a channel by its slug, each within the record's scope,
+// their per-source id, a channel by its id, each within the record's scope,
 // so a delta folds into the slice of the source it was read from.
 func foldKey(rec connector.Record) string {
 	return rec.Scope + "\x00" + identityFoldKey(rec)
@@ -356,7 +356,9 @@ func foldRecord(base, add connector.Record) connector.Record {
 	// Keep the better display name rather than always taking the delta's, so an
 	// incremental record carrying a handle placeholder never overwrites a real
 	// name already held, matching how a full read resolves identity.
-	if betterName(base.Name, add.Name) {
+	// A channel known by its source's id takes the newest name instead, since
+	// the id already says it is the same channel under a new name.
+	if betterName(base.Name, add.Name) || (add.ChannelID != "" && add.Name != "") {
 		base.Name = add.Name
 	}
 	base.Email = firstNonEmpty(base.Email, add.Email)
@@ -608,21 +610,15 @@ func addLinks(p *model.Person, links ...string) {
 	slices.Sort(p.Links)
 }
 
-// teamsChannelPrefix starts the id of every Teams channel.
-const teamsChannelPrefix = "teams:"
-
-// channelID returns the id a channel record is filed under: the slug of its
-// name, with a teams: prefix for a Teams channel, so a Teams channel never
-// merges with a Slack channel whose name slugs the same.
+// channelID returns the id a channel record is filed under: the source's own
+// channel id after the source's name when the record carries one, else the slug
+// of its name. Two Teams channels whose names slug the same therefore stay
+// apart, from each other and from a Slack channel of that slug.
 func channelID(rec connector.Record) model.ID {
-	s := slug(rec.Name)
-	if s == "" {
-		return ""
+	if rec.ChannelID != "" {
+		return model.ID(rec.Source + ":" + rec.ChannelID)
 	}
-	if rec.Source == connector.SourceTeams {
-		return model.ID(teamsChannelPrefix + s)
-	}
-	return model.ID(s)
+	return model.ID(slug(rec.Name))
 }
 
 // buildChannel merges one channel record into the graph and channel postings.

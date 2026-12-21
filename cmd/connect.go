@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -126,6 +127,16 @@ func slackSpec() sourceSpec {
 	}
 }
 
+// scopeLines lays out a space-separated permission list as indented step lines,
+// four permissions to a line.
+func scopeLines(scopes string) []string {
+	var lines []string
+	for some := range slices.Chunk(strings.Fields(scopes), 4) {
+		lines = append(lines, "     "+strings.Join(some, "  "))
+	}
+	return lines
+}
+
 // teamsSpec describes the Microsoft Teams source with the system browser.
 func teamsSpec() sourceSpec { return teamsSpecWith(newTeamsLoopback()) }
 
@@ -138,19 +149,18 @@ func teamsSpecWith(l *teamsLoopback) sourceSpec {
 		title: "Microsoft Teams",
 		summary: "The channels of the teams you belong to, what they are about, and who is active on each " +
 			"topic. Chats are never read.",
-		steps: []string{
+		steps: slices.Concat([]string{
 			"An admin of your Microsoft 365 organization does steps 1 to 5 once.",
 			"1. In the Microsoft Entra admin center, open App registrations, then New registration.",
 			"   Name it WhoToAsk and choose Accounts in this organizational directory only.",
 			"2. Open Authentication, Add a platform, Mobile and desktop applications, and add",
 			"   http://localhost and msauth.com.dcadolph.whotoask://auth as redirect URIs.",
 			"3. Open API permissions, Add a permission, Microsoft Graph, Delegated permissions, and add:",
-			"     offline_access  User.Read  Team.ReadBasic.All  Channel.ReadBasic.All",
-			"     ChannelMessage.Read.All  User.ReadBasic.All",
+		}, scopeLines(graph.Scopes), []string{
 			"4. Select Grant admin consent for your organization.",
 			"5. Copy the Application (client) ID and the Directory (tenant) ID from Overview.",
 			"Then sign in here, on the machine that has your browser.",
-		},
+		}),
 		creds: []credField{
 			{env: teamsTenantEnv, label: "Directory (tenant) ID", hint: "from the app's Overview"},
 			{env: teamsClientIDEnv, label: "Application (client) ID", hint: "from the app's Overview"},

@@ -335,3 +335,18 @@ func TestNewLLMNil(t *testing.T) {
 		})
 	}
 }
+
+// TestBuildPromptChannelLabels verifies the prompt names a Slack channel with a
+// leading # and a Teams channel without one.
+func TestBuildPromptChannelLabels(t *testing.T) {
+	t.Parallel()
+	got := buildPrompt("ledger", nil, []model.ChannelMatch{
+		{Channel: &model.Channel{ID: "payments", Name: "payments"}},
+		{Channel: &model.Channel{ID: "teams:19:A", Name: "Payments / General"}},
+	})
+	for _, want := range []string{"1. #payments - topic", "2. Payments / General - topic"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("prompt does not hold %q:\n%s", want, got)
+		}
+	}
+}

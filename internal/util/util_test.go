@@ -335,3 +335,27 @@ func TestNormalizeEmailKeepsAGitHubUsername(t *testing.T) {
 		})
 	}
 }
+
+// TestChannelLabel checks that a Slack channel gets a leading # and a Teams
+// channel is shown as it is.
+func TestChannelLabel(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		In   string
+		Want string
+	}{{ // Test 0: A Slack name gets a #.
+		In: "eng-general", Want: "#eng-general",
+	}, { // Test 1: A Teams name is shown as it is.
+		In: "Payments / General", Want: "Payments / General",
+	}, { // Test 2: An empty name stays empty.
+		In: "", Want: "",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if diff := cmp.Diff(test.Want, ChannelLabel(test.In)); diff != "" {
+				t.Errorf("ChannelLabel mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
