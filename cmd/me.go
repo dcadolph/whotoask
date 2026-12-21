@@ -32,9 +32,9 @@ func newMeCmd(opts *options) *cobra.Command {
 		Short: "Show which record in the index is yours",
 		Long: `Your own record is the person your GitHub, Jira, or Confluence sign-in names
 when you index, or the one you picked by hand when none does. Recall and near
-answer only for it. Pick yours with whotoask me pick PERSON when no sign-in
-names you. A pick is made once per data directory, and only whotoask wipe takes
-it back.
+answer only for it. When no sign-in names you, pick yours with whotoask me pick
+and your email or id. A pick is made once per data directory, and only whotoask
+wipe takes it back.
 
   whotoask me
   whotoask me pick jane@example.com`,
@@ -50,7 +50,12 @@ it back.
 	cmd.AddCommand(&cobra.Command{
 		Use:   "pick PERSON",
 		Short: "Pick your own record by hand, once",
-		Args:  cobra.ExactArgs(1),
+		Long: `Pick your own record by its email or id, not by name. whotoask search with
+--json shows both. A pick is made once per data directory, and only whotoask
+wipe takes it back.
+
+  whotoask me pick jane@example.com`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ix, err := opts.loadIndex(cmd)
 			if err != nil {
