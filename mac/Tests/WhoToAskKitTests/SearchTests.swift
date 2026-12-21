@@ -501,6 +501,15 @@ struct LinkTests {
         #expect(model.message == (allowed ? nil : "Could not open \(link)."))
     }
 
+    // A Teams channel link as Microsoft writes it reaches the opener with nothing changed.
+    @Test func openLinkKeepsTeamsChannel() {
+        let link = "https://teams.cloud.microsoft/l/channel/19%3Aabc%40thread.tacv2/Ledger"
+            + "?groupId=g1&tenantId=t1&allowXTenantAccess=False"
+        let opened = Opened()
+        SearchModel(core: nil, opener: opened.open).openLink(link)
+        #expect(opened.urls.map(\.absoluteString) == [link])
+    }
+
     // Test 1: Enter on a person whose only link is refused opens nothing and shows the person.
     @Test func enterRefusesUnsafeLink() async throws {
         let dir = try demoDir()

@@ -8,6 +8,8 @@ struct ChatAppTests {
     @Test(arguments: [
         ("https://corp.slack.com/archives/C3", "Slack"),
         ("https://teams.microsoft.com/l/channel/19%3Aabc/General", "Teams"),
+        ("https://teams.cloud.microsoft/l/channel/19%3Aabc/General?groupId=g", "Teams"),
+        ("https://teams.cloud.microsoft.example.org/l/channel/x", "teams.cloud.microsoft.example.org"),
         ("https://discord.com/channels/1/2", "Discord"),
         ("https://www.chat.example.com/room/7", "chat.example.com"),
         ("not a link", "Not known"),
