@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -296,6 +297,88 @@ func TestTeamsChannelIdentity(t *testing.T) {
 			}
 			if diff := cmp.Diff(test.WantNames, got); diff != "" {
 				t.Errorf("channels mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestArchivedChannelIsNotOffered verifies an archived channel is not a place to
+// ask, by words or by meaning, before or after a save, takes no slot from an open
+// one, still says who knows its subject, and is offered again once restored.
+func TestArchivedChannelIsNotOffered(t *testing.T) {
+	t.Parallel()
+	channel := func(id, name string, archived bool) connector.Record {
+		return connector.Record{Kind: connector.KindChannel, Source: connector.SourceTeams, ChannelID: id, Name: name,
+			Members: []string{"0a1b"}, Topics: []string{"kafka"}, Archived: archived}
+	}
+	build := func(archived bool) *Index {
+		ix := New()
+		ix.Build([]connector.Record{
+			{Kind: connector.KindPerson, Source: connector.SourceTeams, PersonID: "0a1b", Name: "Kim Doe",
+				Email: "kim@corp.com", Text: "kafka"},
+			channel("19:A", "Growth / kafka", archived),
+			channel("19:B", "Payments / General", false),
+			{Kind: connector.KindChannel, Source: connector.SourceTeams, ChannelID: "19:C", Name: "Legal / retries",
+				Topics: []string{"retries"}},
+		})
+		return ix
+	}
+	names := func(matches []model.ChannelMatch) []string {
+		var out []string
+		for _, m := range matches {
+			out = append(out, m.Channel.Name)
+		}
+		slices.Sort(out)
+		return out
+	}
+	saved := func(ix *Index) *Index {
+		path := filepath.Join(t.TempDir(), "index.json")
+		if err := ix.Save(path); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		got, err := Load(path)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		return got
+	}
+	both := []string{"Growth / kafka", "Payments / General"}
+	restored := build(true)
+	restored.MergeIncremental([]connector.Record{channel("19:A", "Growth / kafka", false)})
+	closed := build(false)
+	closed.MergeIncremental([]connector.Record{channel("19:A", "Growth / kafka", true)})
+	tests := []struct {
+		Index     *Index
+		WantNames []string
+		Limit     int
+	}{{ // Test 0: Both open, so the fixture ranks the first one at all.
+		Index: build(false), WantNames: both,
+	}, { // Test 1: One archived.
+		Index: build(true), WantNames: both[1:],
+	}, { // Test 2: The archived one takes no slot from the open one.
+		Index: build(true), Limit: 1, WantNames: both[1:],
+	}, { // Test 3: Archived since the last read.
+		Index: closed, WantNames: both[1:],
+	}, { // Test 4: Restored since the last read.
+		Index: restored, WantNames: both,
+	}, { // Test 5: The mark survives a save.
+		Index: saved(build(true)), WantNames: both[1:],
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if err := test.Index.Embed(context.Background(), fakeEmbedder{}); err != nil {
+				t.Fatalf("Embed: %v", err)
+			}
+			if diff := cmp.Diff(test.WantNames, names(test.Index.SearchChannels("kafka", test.Limit))); diff != "" {
+				t.Errorf("by words mismatch (-want +got):\n%s", diff)
+			}
+			vec, _ := fakeEmbedder{}.Embed(context.Background(), "kafka")
+			if diff := cmp.Diff(test.WantNames, names(test.Index.SemanticChannels(vec, test.Limit))); diff != "" {
+				t.Errorf("by meaning mismatch (-want +got):\n%s", diff)
+			}
+			if got := test.Index.Search("kafka", 0); len(got) != 1 || got[0].Person.Name != "Kim Doe" {
+				t.Errorf("people = %v, want Kim Doe", got)
 			}
 		})
 	}

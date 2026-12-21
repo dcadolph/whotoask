@@ -122,7 +122,7 @@ func warnEmptyAsk(cmd *cobra.Command, ix *index.Index, query string, ans resolve
 }
 
 // suggestionLabel is one line of the closest-by-name list: the name, a channel as
-// it is labeled everywhere, then the title or team and a deactivated mark in parentheses.
+// it is labeled everywhere, then the title or team and a deactivated or archived mark in parentheses.
 func suggestionLabel(h resolve.SearchResult) string {
 	label := h.Name
 	if h.Kind == "channel" {
@@ -134,6 +134,9 @@ func suggestionLabel(h resolve.SearchResult) string {
 	}
 	if h.Deactivated {
 		ctx = append(ctx, "deactivated")
+	}
+	if h.Archived {
+		ctx = append(ctx, "archived")
 	}
 	if len(ctx) > 0 {
 		label += " (" + strings.Join(ctx, ", ") + ")"

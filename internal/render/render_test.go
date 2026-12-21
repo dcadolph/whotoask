@@ -95,6 +95,7 @@ func goldenCases() []goldenCase {
 		Channels: []resolve.DirectoryChannel{
 			{Name: "payments", Topic: "Payments chat", Members: 12},
 			{Name: "ops", Members: 1},
+			{Name: "Growth / General", Topic: "Growth chat", Members: 3, Archived: true},
 		},
 		Teams:  []resolve.DirectoryTeam{{Name: "Payments", People: 2}, {Name: "Sales", People: 1}},
 		Topics: []resolve.DirectoryTopic{{Name: "billing", People: 2}, {Name: "kafka", People: 1}},

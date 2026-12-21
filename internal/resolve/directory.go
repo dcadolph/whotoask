@@ -57,6 +57,8 @@ type DirectoryChannel struct {
 	Topic string `json:"topic,omitempty"`
 	// Members is how many people are active in the channel.
 	Members int `json:"members"`
+	// Archived marks a channel that takes no new posts.
+	Archived bool `json:"archived,omitempty"`
 }
 
 // DirectoryTeam is one row of the team directory. It names the team and how
@@ -147,7 +149,7 @@ func BuildDirectory(ix *index.Index) Directory {
 
 	for _, ch := range g.Channels {
 		d.Channels = append(d.Channels, DirectoryChannel{
-			Name: ch.Name, Topic: ch.Topic, Members: len(ch.Members),
+			Name: ch.Name, Topic: ch.Topic, Members: len(ch.Members), Archived: ch.Archived,
 		})
 	}
 	sort.Slice(d.Channels, func(i, j int) bool {

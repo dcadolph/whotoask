@@ -486,6 +486,9 @@ func RenderDirectory(w io.Writer, dir resolve.Directory, section string, s Style
 			if ch.Topic != "" {
 				meta = EscapeControls(ch.Topic) + " · " + meta
 			}
+			if ch.Archived {
+				meta += " · archived"
+			}
 			fmt.Fprintf(w, "  %s  %s\n", s.Bold(util.ChannelLabel(EscapeControls(ch.Name))), s.Dim(meta))
 		}
 	}
@@ -653,13 +656,18 @@ func RenderSearch(w io.Writer, query string, results []resolve.SearchResult, s S
 }
 
 // searchContext is the muted line after a result's name: a person's role or
-// email, marked when the person is deactivated, or a channel's topic.
+// email, marked when the person is deactivated, or a channel's topic, marked
+// when the channel is archived.
 func searchContext(r resolve.SearchResult) string {
 	if r.Kind == "channel" {
+		ctx := "channel"
 		if r.Team != "" {
-			return "channel · " + r.Team
+			ctx += " · " + r.Team
 		}
-		return "channel"
+		if r.Archived {
+			ctx += " · archived"
+		}
+		return ctx
 	}
 	ctx := joinRole(r.Title, r.Team)
 	if ctx == "" {

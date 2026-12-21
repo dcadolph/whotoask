@@ -112,6 +112,9 @@ func TestSuggestionLabelMarksTheDeactivated(t *testing.T) {
 		In:         resolve.SearchResult{Kind: "channel", Name: "payments", Team: "Payments"},
 		WantResult: "#payments (Payments)",
 	}, { // Test 5: A Teams channel is named without a #.
+		In:         resolve.SearchResult{Kind: "channel", Name: "Growth / General", Archived: true},
+		WantResult: "Growth / General (archived)",
+	}, { // Test 6: A Teams channel stands as it is.
 		In:         resolve.SearchResult{Kind: "channel", Name: "Payments / General"},
 		WantResult: "Payments / General",
 	}}

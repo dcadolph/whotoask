@@ -361,6 +361,8 @@ func foldRecord(base, add connector.Record) connector.Record {
 	if betterName(base.Name, add.Name) || (add.ChannelID != "" && add.Name != "") {
 		base.Name = add.Name
 	}
+	// A channel is archived or open as its newest read says.
+	base.Archived = add.Archived
 	base.Email = firstNonEmpty(base.Email, add.Email)
 	base.Title = firstNonEmpty(add.Title, base.Title)
 	base.Team = firstNonEmpty(add.Team, base.Team)
@@ -640,6 +642,7 @@ func (ix *Index) buildChannel(rec connector.Record) {
 	if rec.Title != "" {
 		ch.Topic = rec.Title
 	}
+	ch.Archived = rec.Archived
 	for _, m := range rec.Members {
 		mid := r.Canonical(model.ID(normalizeRef(m)))
 		if !slices.Contains(ch.Members, mid) {
