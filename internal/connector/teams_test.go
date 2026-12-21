@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -67,11 +69,12 @@ func TestTeamsFetch(t *testing.T) {
 	}
 	want := []Record{
 		{Kind: KindPerson, Source: "teams", Weight: 1, PersonID: "u1", Name: "Ada Lane", Email: "ada@example.com",
-			Link: "https://teams.microsoft.com/l/chat/0/0?tenantId=tenant-1&users=ada%40example.com"},
+			Account: model.AccountListed,
+			Link:    "https://teams.microsoft.com/l/chat/0/0?tenantId=tenant-1&users=ada%40example.com"},
 		{Kind: KindPerson, Source: "teams", Weight: 1, PersonID: "u2", Name: "Bo Reyes", Email: "bo@example.com",
-			AltIDs: []string{"breyes@corp.example.com"},
-			Link:   "https://teams.microsoft.com/l/chat/0/0?tenantId=tenant-1&users=breyes%40corp.example.com"},
-		{Kind: KindChannel, Source: "teams", Weight: 1, Name: "Payments / General",
+			AltIDs: []string{"breyes@corp.example.com"}, Account: model.AccountListed,
+			Link: "https://teams.microsoft.com/l/chat/0/0?tenantId=tenant-1&users=breyes%40corp.example.com"},
+		{Kind: KindChannel, Source: "teams", Weight: 1, ChannelID: "c-general", Name: "Payments / General",
 			Link:    "https://teams.example/l/channel/c-general",
 			Text:    "Card settlement  Ledger cutover The ledger cutover is Friday Reconciliation job is ready",
 			Members: []string{"u1", "u2"}, Time: testAgo(47 * time.Hour)},
@@ -458,4 +461,66 @@ func testChannelNames(recs []Record) []string {
 		}
 	}
 	return out
+}
+
+// testListingStatus answers the channel listing of the Payments team with
+// status and sends every other request on.
+type testListingStatus struct {
+	// next sends the other requests.
+	next http.RoundTripper
+	// status is the code the listing answers with.
+	status int
+}
+
+// RoundTrip answers one request.
+func (r testListingStatus) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !strings.HasSuffix(req.URL.Path, "/teams/team-pay/channels") {
+		return r.next.RoundTrip(req)
+	}
+	return &http.Response{StatusCode: r.status, Header: http.Header{}, Request: req,
+		Body: io.NopCloser(strings.NewReader("{}"))}, nil
+}
+
+// TestTeamsUnlistedTeamIsSkipped verifies a team whose channels could not be
+// listed counts as skipped, so the read is not taken for a complete one, and a
+// read that got nothing for that reason fails.
+func TestTeamsUnlistedTeamIsSkipped(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Want        error
+		WantNames   []string
+		WantSkipped []string
+		Status      int
+		OnlyTeam    bool
+	}{{ // Test 0: One team of two fails, and the other is still read.
+		Status: http.StatusInternalServerError, WantNames: []string{"Ops / General"},
+		WantSkipped: []string{"Payments"},
+	}, { // Test 1: The only team fails, so the read fails.
+		Status: http.StatusInternalServerError, OnlyTeam: true, Want: graph.ErrStatus,
+		WantSkipped: []string{"Payments"},
+	}, { // Test 2: A team the person has no access to is not kept for a retry.
+		Status: http.StatusForbidden, WantNames: []string{"Ops / General"},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			fake := testTeamsCompany()
+			if !test.OnlyTeam {
+				fake.Teams = append(fake.Teams, fakeapi.GraphTeam{ID: "team-ops", DisplayName: "Ops",
+					Channels: []fakeapi.GraphChannel{{ID: "c-ops", DisplayName: "General"}}})
+			}
+			c := newTestTeams(t, fake, TeamsOptions{}, graph.WithHTTPClient(&http.Client{
+				Transport: testListingStatus{next: http.DefaultTransport, status: test.Status}}))
+			recs, err := c.Fetch(context.Background())
+			if !errors.Is(err, test.Want) {
+				t.Fatalf("err = %v, want %v", err, test.Want)
+			}
+			if diff := cmp.Diff(test.WantNames, testChannelNames(recs), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("channels mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(test.WantSkipped, c.Skipped(), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("skipped mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
 }

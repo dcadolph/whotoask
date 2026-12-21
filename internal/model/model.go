@@ -104,12 +104,18 @@ const (
 	AccountActive
 	// AccountDeactivated is an account the workspace has deactivated.
 	AccountDeactivated
+	// AccountListed is an account its source still lists without saying whether
+	// it can sign in. A later read that lists an account clears a deactivation
+	// the same source reported before, and it counts as unknown beside what
+	// other sources say.
+	AccountListed
 )
 
 // Join combines the status of two accounts of one person. Any active account
 // makes the person active, since one real person can hold several accounts and
-// only some of them may be closed. Unknown never overrides a known status, so a
-// source that cannot see accounts does not hide a deactivation another reports.
+// only some of them may be closed. Unknown and listed never override a known
+// status, so a source that cannot see whether an account is closed does not hide
+// a deactivation another reports.
 func (s AccountStatus) Join(o AccountStatus) AccountStatus {
 	switch {
 	case s == AccountActive || o == AccountActive:

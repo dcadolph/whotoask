@@ -1,7 +1,9 @@
 package index
 
 import (
+	"maps"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/dcadolph/whotoask/internal/feedback"
@@ -43,6 +45,7 @@ func (ix *Index) SetFeedbackStrength(step float64, maxNet int) {
 // vote on any of a person's identifiers lands on the canonical entry.
 func (ix *Index) SetFeedback(entries []feedback.Entry) {
 	rules := make([]fbRule, 0, len(entries))
+	voted := ix.channelVotes()
 	for _, e := range entries {
 		if !e.Valid() {
 			continue
@@ -59,7 +62,7 @@ func (ix *Index) SetFeedback(entries []feedback.Entry) {
 		if e.Person != "" {
 			r.id = ix.identityResolver().Canonical(model.ID(strings.ToLower(e.Person)))
 		} else {
-			r.id = ix.votedChannel(e.Channel)
+			r.id = voted(e.Channel)
 			r.channel = true
 		}
 		rules = append(rules, r)
@@ -67,18 +70,35 @@ func (ix *Index) SetFeedback(entries []feedback.Entry) {
 	ix.fbRules.Store(&rules)
 }
 
-// votedChannel returns the id of the channel a vote names. A vote carries the
-// channel's name, so a name whose slug files no channel is tried as a Teams
-// channel before it is kept as the bare slug.
-func (ix *Index) votedChannel(name string) model.ID {
-	id := model.ID(slug(name))
-	if ix.Graph == nil || id == "" || ix.Graph.Channels[id] != nil {
-		return id
+// channelVotes returns a lookup from the channel name a vote carries to the id
+// of the channel it names. The name as shown is tried first, so a vote on the
+// Teams channel "Payments / General" never lands on a Slack channel called
+// payments-general. A name typed another way is tried by its slug, first as a
+// channel filed under that slug and then as the one channel whose name slugs to
+// it. A name that finds nothing, or several channels, is kept as the slug.
+func (ix *Index) channelVotes() func(name string) model.ID {
+	exact := make(map[string]model.ID)
+	slugged := make(map[model.ID][]model.ID)
+	if ix.Graph != nil {
+		for _, id := range slices.Sorted(maps.Keys(ix.Graph.Channels)) {
+			name := ix.Graph.Channels[id].Name
+			if key := strings.ToLower(name); exact[key] == "" {
+				exact[key] = id
+			}
+			s := model.ID(slug(name))
+			slugged[s] = append(slugged[s], id)
+		}
 	}
-	if teams := teamsChannelPrefix + id; ix.Graph.Channels[teams] != nil {
-		return teams
+	return func(name string) model.ID {
+		if id := exact[strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "#"))]; id != "" {
+			return id
+		}
+		s := model.ID(slug(name))
+		if ids := slugged[s]; len(ids) == 1 && s != "" && !slices.Contains(ids, s) {
+			return ids[0]
+		}
+		return s
 	}
-	return id
 }
 
 // feedbackNets sums the votes that apply to the current query, per entity,

@@ -163,7 +163,7 @@ func TestPeopleCount(t *testing.T) {
 // and that an unknown status never overrides a known one, in either order.
 func TestAccountStatusJoin(t *testing.T) {
 	t.Parallel()
-	u, a, d := AccountUnknown, AccountActive, AccountDeactivated
+	u, a, d, l := AccountUnknown, AccountActive, AccountDeactivated, AccountListed
 	tests := []struct {
 		WantResult AccountStatus
 		A, B       AccountStatus
@@ -174,6 +174,9 @@ func TestAccountStatusJoin(t *testing.T) {
 		{A: a, B: d, WantResult: a}, // Test 3: One active account keeps them active.
 		{A: d, B: d, WantResult: d}, // Test 4: Every account deactivated.
 		{A: a, B: a, WantResult: a}, // Test 5: Both active.
+		{A: l, B: d, WantResult: d}, // Test 6: Listed never hides a deactivation.
+		{A: l, B: a, WantResult: a}, // Test 7: Listed and active.
+		{A: l, B: l, WantResult: u}, // Test 8: Listed alone says nothing.
 	}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {

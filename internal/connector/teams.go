@@ -81,7 +81,8 @@ type Teams struct {
 	episodes []episode.Episode
 	// positions holds where the last Fetch stopped in each channel it read.
 	positions map[string]Position
-	// skipped names the channels the last Fetch could not read.
+	// skipped names the channels the last Fetch could not read, and the teams
+	// whose channels it could not list.
 	skipped []string
 }
 
@@ -103,8 +104,8 @@ func (t *Teams) Ping(ctx context.Context) error {
 // read to the end, keyed by channel id.
 func (t *Teams) Positions() map[string]Position { return clonePositions(t.positions) }
 
-// Skipped names the channels the most recent Fetch could not read because of
-// throttling or an outage.
+// Skipped names the channels the most recent Fetch could not read, and the teams
+// whose channels it could not list, because of throttling or an outage.
 func (t *Teams) Skipped() []string { return slices.Clone(t.skipped) }
 
 // teamsChannel is one channel to read, with the name it is indexed under.
@@ -145,20 +146,19 @@ func (t *Teams) Fetch(ctx context.Context) ([]Record, error) {
 	if err != nil {
 		return nil, fmt.Errorf("teams tenant: %w", err)
 	}
-	channels, err := t.channels(ctx, tenant)
+	t.skipped = nil
+	channels, lastFailure, err := t.channels(ctx, tenant)
 	if err != nil {
 		return nil, err
 	}
 	start := t.now()
 	window := start.AddDate(0, 0, -t.opts.SinceDays)
 	t.positions = make(map[string]Position)
-	t.skipped = nil
 	t.episodes = nil
 	var records []Record
 	authors := map[string]string{}
 	var drops teamsDrops
 	read, consecFailed := 0, 0
-	var lastFailure error
 	for i, ch := range channels {
 		posts, threads, pos, err := t.readChannel(ctx, ch, tenant, window, start, &drops)
 		if err != nil && ctx.Err() != nil {
@@ -210,8 +210,8 @@ func (t *Teams) Fetch(ctx context.Context) ([]Record, error) {
 	}
 	if len(t.skipped) > 0 {
 		fmt.Fprintf(t.opts.Log,
-			"teams: %d channels could not be read this time; the next refresh picks each one up "+
-				"where it stopped\n", len(t.skipped))
+			"teams: %d channels or whole teams could not be read this time; the next refresh picks "+
+				"each one up where it stopped\n", len(t.skipped))
 	}
 	return append(t.people(ctx, tenant, authors), records...), nil
 }
@@ -219,11 +219,13 @@ func (t *Teams) Fetch(ctx context.Context) ([]Record, error) {
 // channels lists the channels to read in team then channel name order. Teams
 // from another tenant are skipped, a name two teams share carries the first
 // four characters of each team's id, and private and shared channels are read
-// only when asked for.
-func (t *Teams) channels(ctx context.Context, tenant string) ([]teamsChannel, error) {
+// only when asked for. A team whose channels could not be listed counts as
+// skipped unless the person has no access to it, and the last such failure is
+// returned beside the channels.
+func (t *Teams) channels(ctx context.Context, tenant string) (out []teamsChannel, lastFailure, err error) {
 	teams, err := t.client.JoinedTeams(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("teams joined teams: %w", err)
+		return nil, nil, fmt.Errorf("teams joined teams: %w", err)
 	}
 	home := teams[:0:0]
 	names := map[string]int{}
@@ -235,7 +237,6 @@ func (t *Teams) channels(ctx context.Context, tenant string) ([]teamsChannel, er
 		home = append(home, tm)
 		names[strings.ToLower(tm.DisplayName)]++
 	}
-	var out []teamsChannel
 	for _, tm := range home {
 		teamName := tm.DisplayName
 		if names[strings.ToLower(teamName)] > 1 {
@@ -244,7 +245,11 @@ func (t *Teams) channels(ctx context.Context, tenant string) ([]teamsChannel, er
 		chans, err := t.client.Channels(ctx, tm.ID)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, fmt.Errorf("teams channels for %s: %w", teamName, err)
+				return nil, nil, fmt.Errorf("teams channels for %s: %w", teamName, err)
+			}
+			if !teamsUnreadable(err) {
+				t.skipped = append(t.skipped, teamName)
+				lastFailure = err
 			}
 			fmt.Fprintf(t.opts.Log, "teams: could not list the channels of %s: %v\n", teamName, err)
 			continue
@@ -265,7 +270,7 @@ func (t *Teams) channels(ctx context.Context, tenant string) ([]teamsChannel, er
 		fmt.Fprintf(t.opts.Log, "teams: stopping at %d channels (cap)\n", t.opts.MaxChannels)
 		out = out[:t.opts.MaxChannels]
 	}
-	return out, nil
+	return out, lastFailure, nil
 }
 
 // wanted reports whether a channel is read: a standard channel always, a
@@ -390,7 +395,7 @@ func teamsAuthor(m graph.Message, tenant string, drops *teamsDrops) (*graph.From
 	return u, true
 }
 
-// teamsUnreadable reports a channel the signed-in person cannot read, which is
+// teamsUnreadable reports a channel or team the signed-in person cannot read, which is
 // skipped without counting toward the run's stop.
 func teamsUnreadable(err error) bool {
 	var status *httputil.StatusError
@@ -427,14 +432,15 @@ func teamsChannelRecord(ch teamsChannel, posts []teamsPost) (Record, map[string]
 		}
 	}
 	rec := Record{
-		Kind:    KindChannel,
-		Source:  SourceTeams,
-		Weight:  1,
-		Name:    ch.name,
-		Link:    ch.channel.WebURL,
-		Text:    strings.TrimSpace(ch.channel.Description + " " + sample.String()),
-		Members: members,
-		Time:    latest,
+		Kind:      KindChannel,
+		Source:    SourceTeams,
+		Weight:    1,
+		ChannelID: ch.channel.ID,
+		Name:      ch.name,
+		Link:      ch.channel.WebURL,
+		Text:      strings.TrimSpace(ch.channel.Description + " " + sample.String()),
+		Members:   members,
+		Time:      latest,
 	}
 	return rec, authorText, authorLatest
 }
@@ -458,8 +464,10 @@ func teamsAuthorRecords(authorText map[string]string, authorLatest map[string]ti
 }
 
 // people looks up each author once and returns one identity record each, in
-// sorted id order. A user the directory no longer lists is a closed account. A
-// lookup that fails another way keeps the name the message gave.
+// sorted id order. A user the directory no longer lists is a closed account. One
+// it lists is only listed, never active, since a basic profile does not say
+// whether the account is disabled. A lookup that fails another way keeps the
+// name the message gave.
 func (t *Teams) people(ctx context.Context, tenant string, authors map[string]string) []Record {
 	ids := make([]string, 0, len(authors))
 	for id := range authors {
@@ -477,6 +485,7 @@ func (t *Teams) people(ctx context.Context, tenant string, authors map[string]st
 		case err != nil:
 			failed++
 		default:
+			rec.Account = model.AccountListed
 			if p.DisplayName != "" {
 				rec.Name = p.DisplayName
 			}

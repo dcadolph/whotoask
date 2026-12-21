@@ -273,23 +273,18 @@ func (c *Client) moreReplies(ctx context.Context, root *Message, last *time.Time
 func (c *Client) Person(ctx context.Context, id string) (Person, error) {
 	q := url.Values{"$select": {"id,displayName,mail,userPrincipalName"}}
 	endpoint := c.baseURL + "/v1.0/users/" + url.PathEscape(id) + "?" + q.Encode()
-	token, err := c.tokens.Token(ctx)
-	if err != nil {
-		return Person{}, err
-	}
 	var p Person
-	err = httputil.GetJSON(ctx, c.http, c.maxRetries, endpoint, &p,
-		"Authorization", "Bearer "+token, "Accept", "application/json")
+	err := c.getURL(ctx, endpoint, &p)
 	var status *httputil.StatusError
 	if errors.As(err, &status) && status.Code == http.StatusNotFound {
 		return Person{}, fmt.Errorf("graph: %w: user %s", ErrNotFound, id)
 	}
-	return p, failure(err)
+	return p, err
 }
 
 // listAll pages a Graph collection from first, handing each page to visit
 // until visit returns false or the listing ends. A next link is followed only
-// while it stays on the Graph host, since the request carries the bearer token.
+// while it stays on the Graph address, since the request carries the bearer token.
 // When last is set, each request waits until the pace has passed since the one
 // before it.
 func listAll[T any](ctx context.Context, c *Client, first string, retries int, last *time.Time,
@@ -324,7 +319,8 @@ func listAll[T any](ctx context.Context, c *Client, first string, retries int, l
 	return nil
 }
 
-// checkNextLink refuses a link whose host is not the Graph host.
+// checkNextLink refuses a link that leaves the Graph host or its scheme, so the
+// token never goes to another server or over plain HTTP.
 func checkNextLink(base *url.URL, link string) error {
 	u, err := url.Parse(link)
 	if err != nil {
@@ -333,6 +329,10 @@ func checkNextLink(base *url.URL, link string) error {
 	if u.Host != base.Host {
 		return fmt.Errorf("graph: %w: next link points at %s, where the token must not be sent",
 			ErrPagination, u.Host)
+	}
+	if u.Scheme != base.Scheme {
+		return fmt.Errorf("graph: %w: next link uses %q and not %q, so the token is not sent",
+			ErrPagination, u.Scheme, base.Scheme)
 	}
 	return nil
 }

@@ -121,12 +121,12 @@ func warnEmptyAsk(cmd *cobra.Command, ix *index.Index, query string, ans resolve
 			"so try the terms your team would use, or `whotoask directory` to see what is indexed.")
 }
 
-// suggestionLabel is one line of the closest-by-name list: the name, a hash on
-// a channel, then the title or team and a deactivated mark in parentheses.
+// suggestionLabel is one line of the closest-by-name list: the name, a channel as
+// it is labeled everywhere, then the title or team and a deactivated mark in parentheses.
 func suggestionLabel(h resolve.SearchResult) string {
 	label := h.Name
 	if h.Kind == "channel" {
-		label = "#" + h.Name
+		label = util.ChannelLabel(h.Name)
 	}
 	var ctx []string
 	if c := firstNonEmpty(h.Title, h.Team); c != "" {
