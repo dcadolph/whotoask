@@ -3799,3 +3799,41 @@ func TestTeamsIndexStoresRenewedSignIn(t *testing.T) {
 		})
 	}
 }
+
+func TestTeamsRedirected(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		In         string
+		WantResult bool
+	}{{ // Test 0: The address as registered.
+		In: TeamsRedirect + "?code=c&state=s", WantResult: true,
+	}, { // Test 1: The address as Microsoft sends it, with a slash.
+		In: TeamsRedirect + "/?code=c&state=s", WantResult: true,
+	}, { // Test 2: The scheme and host in capitals.
+		In: "MSAUTH.com.dcadolph.whotoask://AUTH/?code=c", WantResult: true,
+	}, { // Test 3: Another path.
+		In: TeamsRedirect + "/other?code=c", WantResult: false,
+	}, { // Test 4: Another host.
+		In: "msauth.com.dcadolph.whotoask://evil?code=c", WantResult: false,
+	}, { // Test 5: Another scheme.
+		In: "https://auth/?code=c", WantResult: false,
+	}, { // Test 6: A port.
+		In: "msauth.com.dcadolph.whotoask://auth:80/?code=c", WantResult: false,
+	}, { // Test 7: A user.
+		In: "msauth.com.dcadolph.whotoask://x@auth/?code=c", WantResult: false,
+	}, { // Test 8: Two slashes.
+		In: TeamsRedirect + "//?code=c", WantResult: false,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			back, err := url.Parse(test.In)
+			if err != nil {
+				t.Fatalf("url.Parse: %v", err)
+			}
+			if diff := cmp.Diff(test.WantResult, teamsRedirected(back)); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
