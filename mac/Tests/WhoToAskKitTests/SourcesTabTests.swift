@@ -1009,7 +1009,11 @@ extension ViewTests {
                 }
                 return (fill, title, light)
             }
-            let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB)!
+            // The row is drawn in light mode whatever the Mac is set to, so the accent is read in it.
+            var accent = NSColor.clear
+            try #require(NSAppearance(named: .aqua)).performAsCurrentDrawingAppearance {
+                accent = NSColor.controlAccentColor.usingColorSpace(.sRGB)!
+            }
             let lit = try row(focused: true, active: .key)
             #expect(lit.fill.alphaComponent > 0.95, "\(lit.fill)")
             #expect(abs(lit.fill.redComponent - accent.redComponent) < 0.05

@@ -19,7 +19,7 @@ var teamsDroppedTags = map[string]bool{ //nolint:gochecknoglobals // Not modifie
 var teamsBreakTags = map[string]bool{ //nolint:gochecknoglobals // Not modified, a lookup table.
 	"br": true, "p": true, "div": true, "li": true, "tr": true, "td": true, "th": true,
 	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
-	"blockquote": true, "pre": true, "ul": true, "ol": true, "table": true,
+	"blockquote": true, "pre": true, "codeblock": true, "ul": true, "ol": true, "table": true,
 }
 
 // teamsText returns a message's plain text: the subject, when set, then the

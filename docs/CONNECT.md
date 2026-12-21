@@ -372,13 +372,15 @@ makes. No client secret is created, and nothing goes through a WhoToAsk server.
 **1. Register the app.** An admin does steps 1 to 5 once per organization, as a
 Cloud Application Administrator or higher. In the Microsoft Entra admin center,
 open **App registrations**, then **New registration**. Name it `WhoToAsk`. Under
-**Supported account types** choose **Accounts in this organizational directory
-only**.
+**Supported account types** choose **Single tenant only**. If you look for the
+registration later, it is under **All applications**.
 
-**2. Add the redirect URIs.** Open **Authentication**, **Add a platform**,
-**Mobile and desktop applications**. Add two redirect URIs, spelled exactly:
-`http://localhost` for the command line, and `msauth.com.dcadolph.whotoask://auth`
-for the Mac app. Leave **Allow public client flows** off.
+**2. Add the redirect URIs.** Open **Authentication**, **Add Redirect URI**,
+**Mobile and desktop applications**. Add two redirect URIs, one at a time, spelled
+exactly: `http://localhost` for the command line, and
+`msauth.com.dcadolph.whotoask://auth` for the Mac app. Microsoft may list the
+second under **iOS / macOS**, which works the same. Leave **Allow public client
+flows** off.
 
 **3. Add the permissions.** Open **API permissions**, **Add a permission**,
 **Microsoft Graph**, **Delegated permissions**. Add these six:
