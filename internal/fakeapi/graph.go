@@ -51,7 +51,7 @@ type Graph struct {
 	// OldestFirst lists roots oldest chain first, to test a client's order guard.
 	OldestFirst bool
 	// RootOrder lists roots by their own time, so a new reply does not move an
-	// old root up. The live service lists imported replies this way.
+	// old root up. The live service lists a channel this way.
 	RootOrder bool
 	// NoFeed answers a channel's change feed with 400, as a cloud without it would.
 	NoFeed bool

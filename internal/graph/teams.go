@@ -157,7 +157,7 @@ func (m Message) Sender() *FromUser {
 }
 
 // ChainTime returns the latest change in the reply chain: the root's or any
-// reply's last modified time. Graph sorts roots by it.
+// reply's last modified time.
 func (m Message) ChainTime() time.Time {
 	t := m.LastModifiedDateTime
 	for _, r := range m.Replies {
@@ -233,10 +233,12 @@ func (c *Client) Channels(ctx context.Context, teamID string) ([]Channel, error)
 	return channels, err
 }
 
-// Messages pages a channel's roots, newest chain first as Graph sorts them,
-// and calls visit with each root once all its replies are in. Paging stops
-// when visit returns false or the listing ends. Two requests for the channel
-// are started at least the pace apart.
+// Messages pages a channel's roots, newest first, and calls visit with each root
+// once all its replies are in. Microsoft documents the order as newest reply
+// chain first, but a new reply leaves an old root where it was, so a caller that
+// stops early asks Changed for the rest. Paging stops when visit returns false
+// or the listing ends. Two requests for the channel are started at least the
+// pace apart.
 func (c *Client) Messages(ctx context.Context, teamID, channelID string, visit func(Message) bool) error {
 	if visit == nil {
 		panic("graph: Messages requires a visit function")
