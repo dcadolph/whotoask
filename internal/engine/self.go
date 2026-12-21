@@ -208,7 +208,7 @@ func (s *Store) OwnRecord(ix *index.Index) (model.ID, error) {
 			"index each of them with your own sign-in", ErrNoIdentity, strings.Join(tie.Conflict, " and "))
 	case tie.Person == "":
 		return "", fmt.Errorf("%w: index GitHub, Jira, or Confluence with your own sign-in, "+
-			"or pick yours once with whotoask me pick or under My record in the Mac app", ErrNoIdentity)
+			"or pick yours once with whotoask me pick EMAIL or under My record in the Mac app", ErrNoIdentity)
 	}
 	return tie.Person, nil
 }
@@ -258,7 +258,7 @@ func (s *Store) ClaimSelf(ix *index.Index, id string, at time.Time) error {
 	}
 	person, ok := live(ix, SelfEntry{Person: strings.TrimSpace(id)})
 	if !ok {
-		return fmt.Errorf("%w: that is not a person in the index", ErrBadArgs)
+		return fmt.Errorf("%w: no person in the index has that email or id", ErrBadArgs)
 	}
 	r.Picked = &SelfEntry{Person: string(person), At: at.UTC()}
 	return s.SaveSelf(r)
