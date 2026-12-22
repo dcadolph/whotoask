@@ -1111,6 +1111,13 @@ public final class SettingsModel: ObservableObject {
     public static let conversations = "For Slack, WhoToAsk stores who took part in each conversation, where and "
         + "when, a link back to it, and words from it so that you can search for it. It doesn't keep the full messages."
 
+    // sampleBlocksPicks says why no folder or file can be picked while the sample company is
+    // loaded, nil when one can.
+    public var sampleBlocksPicks: String? {
+        guard status?.sample == true else { return nil }
+        return "Picking is off while the sample company is loaded. Clear Index on the Privacy tab removes it."
+    }
+
     // sourceAges says how fresh each recorded source is, as of the last status read.
     public var sourceAges: [SourceAge] {
         SourceAge.rows(status?.scopes ?? [], sample: status?.sample == true, now: statusAt)

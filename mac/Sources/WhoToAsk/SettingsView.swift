@@ -205,8 +205,10 @@ struct SettingsView: View {
     }
 
     // footer is the second line under card's rows, nil when it needs none. The Teams card says
-    // its IDs are no secret until a sign-in is stored, and then how the sign-in lasts.
+    // its IDs are no secret until a sign-in is stored, and then how the sign-in lasts. The places
+    // card says why its Pick buttons are off under the sample company.
     private func footer(_ card: SourceCard) -> String? {
+        if !card.slots.isEmpty { return model.sampleBlocksPicks }
         guard card.source == "teams" else { return nil }
         return model.teamsSignedIn
             ? "WhoToAsk renews the sign-in each time it reads Teams. After 90 days without a read, sign in again."
