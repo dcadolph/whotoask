@@ -48,13 +48,14 @@ type SlackOptions struct {
 	// MaxChannels caps channels processed; zero means all.
 	MaxChannels int
 	// Episodes records the conversations behind the messages, so whotoask can
-	// point back at the discussion that solved something.
+	// point back at the discussion that solved something. It also reads each
+	// thread's replies, for the words in them and for who wrote them.
 	Episodes bool
 	// MaxEpisodesPerChannel caps episodes kept per channel; zero uses the
 	// default.
 	MaxEpisodesPerChannel int
 	// Archive retains the content of each conversation, not just a link to
-	// it. It is the only setting that reads thread replies.
+	// it, and reads more replies of each thread.
 	Archive bool
 	// MaxArchiveMessages caps retained messages per conversation; zero uses
 	// the default.

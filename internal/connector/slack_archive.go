@@ -30,6 +30,9 @@ const (
 // because this text is tokenized and discarded, not retained for reading.
 const maxIndexReplies = 20
 
+// threadLogEvery is how many threads are read between progress lines.
+const threadLogEvery = 10
+
 // enrichThreads reads each thread's replies and folds them into the episode: the
 // words into the searchable body, so recall can match how a problem was solved
 // and not only how it was asked, and the authors into the participant list past
@@ -39,7 +42,8 @@ const maxIndexReplies = 20
 // archive. A thread that cannot be read is left with its parent-only body rather
 // than failing the run. It returns the replies it read, without their parents,
 // in the order orderReplies gives them, so the replies' authors can be credited
-// with no further call.
+// with no further call. It logs its place in the channel before the first thread
+// and every threadLogEvery after it, since a busy channel takes minutes.
 func (s *Slack) enrichThreads(
 	ctx context.Context, eps []episode.Episode, byID map[string]slack.User,
 ) []slack.Message {
@@ -51,15 +55,23 @@ func (s *Slack) enrichThreads(
 			limit = defaultMaxArchiveMessages
 		}
 	}
+	total := 0
+	for i := range eps {
+		if threadToRead(&eps[i]) != "" {
+			total++
+		}
+	}
+	read := 0
 	for i := range eps {
 		ep := &eps[i]
-		if ep.Kind != episode.KindThread || ep.PlaceID == "" {
-			continue
-		}
-		threadTS := threadTSOf(ep.ID)
+		threadTS := threadToRead(ep)
 		if threadTS == "" {
 			continue
 		}
+		if read%threadLogEvery == 0 {
+			fmt.Fprintf(s.opts.Log, "slack: reading #%s, thread %d of %d\n", ep.Place, read+1, total)
+		}
+		read++
 		msgs, err := s.client.Replies(ctx, ep.PlaceID, threadTS, limit)
 		if err != nil {
 			if errors.Is(err, slack.ErrRateLimited) {
@@ -86,6 +98,15 @@ func (s *Slack) enrichThreads(
 		}
 	}
 	return orderReplies(replies)
+}
+
+// threadToRead returns the timestamp of the thread behind ep, empty when ep is
+// not a thread whose replies can be read.
+func threadToRead(ep *episode.Episode) string {
+	if ep.Kind != episode.KindThread || ep.PlaceID == "" {
+		return ""
+	}
+	return threadTSOf(ep.ID)
 }
 
 // addParticipants folds the people who spoke into the participant list. Slack

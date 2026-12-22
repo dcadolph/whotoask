@@ -136,11 +136,15 @@ func TestEnrichThreadsFoldsReplies(t *testing.T) {
 	}
 
 	// Under an archive the replies fold into the body and are retained verbatim.
+	var log strings.Builder
 	srv := server()
 	t.Cleanup(srv.Close)
-	arch := NewSlackWithClient(slack.New("t", slack.WithBaseURL(srv.URL)), SlackOptions{Archive: true})
+	arch := NewSlackWithClient(slack.New("t", slack.WithBaseURL(srv.URL)), SlackOptions{Archive: true, Log: &log})
 	eps := newEps()
 	arch.enrichThreads(context.Background(), eps, testUsers)
+	if want := "slack: reading #infra, thread 1 of 2\n"; !strings.Contains(log.String(), want) {
+		t.Errorf("log = %q, want %q", log.String(), want)
+	}
 	if !strings.Contains(eps[0].Body, "certbot") {
 		t.Errorf("body = %q, want the reply folded in", eps[0].Body)
 	}
