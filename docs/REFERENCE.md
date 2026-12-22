@@ -53,6 +53,11 @@ is what [`whotoask recall`](#whotoask-recall) points back at: Slack threads and 
 of channel conversation, Microsoft Teams threads, merged GitHub pull requests, resolved Jira issues, and
 resolved PagerDuty incidents.
 
+Slack also counts a thread reply toward the person who wrote it, but only when it
+reads the replies, which `--episodes` turns on and `whotoask connect` offers by
+default. Without it, a person who only ever answers in threads is missed.
+Microsoft Teams and a Slack export always count replies.
+
 ## whotoask index
 
 Builds or extends the index from one source per run.
@@ -129,8 +134,8 @@ keeping everyone it did not re-read. Where each read stopped is kept in
   re-counting those every time would inflate their weight. A full run reads
   them.
 - Slack keeps a position for each channel and reads only the messages posted
-  after the last one it read there. An edit to an older message is missed until
-  a full run.
+  after the last one it read there. An edit to an older message, or a new reply
+  on an older thread, is missed until a full run.
 - Microsoft Teams keeps a position for each channel, as Slack does: a time and the
   ids of the messages near it. The next read asks Microsoft which threads changed
   since then, so a new reply on an old thread is counted. A first read does the same

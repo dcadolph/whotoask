@@ -37,8 +37,13 @@ const maxIndexReplies = 20
 // for it also retains the verbatim messages for quoting. This is the flagship
 // recall value, so it runs whenever episodes are collected, not only under an
 // archive. A thread that cannot be read is left with its parent-only body rather
-// than failing the run.
-func (s *Slack) enrichThreads(ctx context.Context, eps []episode.Episode, byID map[string]slack.User) {
+// than failing the run. It returns the replies it read, without their parents,
+// in the order orderReplies gives them, so the replies' authors can be credited
+// with no further call.
+func (s *Slack) enrichThreads(
+	ctx context.Context, eps []episode.Episode, byID map[string]slack.User,
+) []slack.Message {
+	var replies []slack.Message
 	limit := maxIndexReplies
 	if s.opts.Archive {
 		limit = s.opts.MaxArchiveMessages
@@ -60,10 +65,17 @@ func (s *Slack) enrichThreads(ctx context.Context, eps []episode.Episode, byID m
 			if errors.Is(err, slack.ErrRateLimited) {
 				fmt.Fprintf(s.opts.Log,
 					"slack: rate limited reading threads in #%s; keeping the rest as links only\n", ep.Place)
-				return
+				return orderReplies(replies)
 			}
 			fmt.Fprintf(s.opts.Log, "slack: could not read a thread in #%s: %v\n", ep.Place, err)
 			continue
+		}
+		// conversations.replies leads with the parent, which the history
+		// already holds.
+		for _, m := range msgs {
+			if m.TS != threadTS {
+				replies = append(replies, m)
+			}
 		}
 		if body := episodeText(msgs); body != "" {
 			ep.Body = body
@@ -73,6 +85,7 @@ func (s *Slack) enrichThreads(ctx context.Context, eps []episode.Episode, byID m
 			ep.Archive = notesFrom(msgs, byID)
 		}
 	}
+	return orderReplies(replies)
 }
 
 // addParticipants folds the people who spoke into the participant list. Slack

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -139,7 +141,7 @@ func (s *SlackExport) Fetch(ctx context.Context) ([]Record, error) {
 			fmt.Fprintf(s.opts.Log, "slack export: skipping #%s: %v\n", ch.Name, err)
 			continue
 		}
-		chRec, authorText, authorLatest := channelRecord(ch, msgs, byID, "")
+		chRec, authorText, authorLatest := channelRecord(ch, msgs, flatReplies(replies), byID, "")
 		records = append(records, chRec)
 		records = append(records, authorTextRecords(authorText, authorLatest, "")...)
 		if s.opts.Episodes {
@@ -329,6 +331,17 @@ func (s *SlackExport) channelMessages(
 		msgs = msgs[len(msgs)-s.opts.MaxMessages:]
 	}
 	return msgs, replies, nil
+}
+
+// flatReplies hands over every thread's replies as one list, in the order
+// orderReplies gives them. The threads are walked in sorted order first, so
+// even replies that share a timestamp keep one order across runs.
+func flatReplies(replies map[string][]slack.Message) []slack.Message {
+	var out []slack.Message
+	for _, ts := range slices.Sorted(maps.Keys(replies)) {
+		out = append(out, replies[ts]...)
+	}
+	return orderReplies(out)
 }
 
 // distinctUsers returns the user IDs in first-seen order without duplicates.

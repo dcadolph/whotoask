@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -274,9 +275,9 @@ func (s *Slack) Fetch(ctx context.Context) ([]Record, error) {
 				"slack: #%s hit the %d message cap; older messages skipped\n", ch.Name, s.opts.MaxMessages)
 		}
 
-		chRec, authorText, authorLatest := channelRecord(ch, msgs, byID, workspaceURL)
-		records = append(records, chRec)
-		records = append(records, authorTextRecords(authorText, authorLatest, auth.TeamID)...)
+		// The replies come only from threads the episodes already read, so they
+		// cost no call of their own, and with episodes off there are none.
+		var replies []slack.Message
 		if s.opts.Episodes {
 			eps := collectEpisodes(ch, msgs, episodeOpts{
 				byID:         byID,
@@ -288,9 +289,12 @@ func (s *Slack) Fetch(ctx context.Context) ([]Record, error) {
 			// Read each thread's replies and fold them into the searchable body
 			// so recall matches the solution, not just the question. Verbatim
 			// retention for quoting stays gated to an archive inside.
-			s.enrichThreads(ctx, eps, byID)
+			replies = s.enrichThreads(ctx, eps, byID)
 			s.episodes = append(s.episodes, eps...)
 		}
+		chRec, authorText, authorLatest := channelRecord(ch, msgs, replies, byID, workspaceURL)
+		records = append(records, chRec)
+		records = append(records, authorTextRecords(authorText, authorLatest, auth.TeamID)...)
 		read++
 		fmt.Fprintf(s.opts.Log, "slack: indexed #%s (%d messages)\n", ch.Name, len(msgs))
 	}
@@ -368,10 +372,15 @@ func dmLink(teamID, userID string) string {
 }
 
 // channelRecord builds a channel record, the per-author message text mined
-// for personal affinity, and each author's latest message time. System and
-// bot messages are skipped.
+// for personal affinity, and each author's latest message time. Only messages
+// a person wrote count, file shares and broadcasts included. Thread replies,
+// in the order orderReplies gives them, are mined after the history for their
+// authors alone: a reply is where an answer is usually given, so it counts as
+// the replier's knowledge, but the channel's own sample and time stay the
+// history's, so channel ranking does not move. A reply already read in the
+// history, as a broadcast is, counts once.
 func channelRecord(
-	ch slack.Channel, msgs []slack.Message, byID map[string]slack.User, workspaceURL string,
+	ch slack.Channel, msgs, replies []slack.Message, byID map[string]slack.User, workspaceURL string,
 ) (Record, map[string]string, map[string]time.Time) {
 	var members []string
 	seen := make(map[string]bool)
@@ -379,14 +388,17 @@ func channelRecord(
 	authorLatest := make(map[string]time.Time)
 	var latest time.Time
 	var sample strings.Builder
+	read := make(map[string]bool, len(msgs))
 
-	for _, m := range msgs {
-		if m.Subtype != "" || m.User == "" || m.BotID != "" {
-			continue
+	// credit records m as its author's words and returns the author, or "" when
+	// nobody is credited.
+	credit := func(m slack.Message) string {
+		if !m.FromPerson() {
+			return ""
 		}
 		pid := slackUserRef(m.User, byID)
 		if pid == "" {
-			continue
+			return ""
 		}
 		if !seen[pid] {
 			seen[pid] = true
@@ -395,18 +407,34 @@ func channelRecord(
 		if len(authorText[pid]) < maxAuthorText {
 			authorText[pid] += " " + m.Text
 		}
-		if ts := slackTime(m.TS); !ts.IsZero() {
-			if ts.After(authorLatest[pid]) {
-				authorLatest[pid] = ts
-			}
-			if ts.After(latest) {
-				latest = ts
-			}
+		if ts := slackTime(m.TS); ts.After(authorLatest[pid]) {
+			authorLatest[pid] = ts
+		}
+		return pid
+	}
+	for _, m := range msgs {
+		if m.TS != "" {
+			read[m.TS] = true
+		}
+		if credit(m) == "" {
+			continue
+		}
+		if ts := slackTime(m.TS); ts.After(latest) {
+			latest = ts
 		}
 		if sample.Len() < sampleBudget {
 			sample.WriteString(" ")
 			sample.WriteString(m.Text)
 		}
+	}
+	for _, m := range replies {
+		if m.TS != "" {
+			if read[m.TS] {
+				continue
+			}
+			read[m.TS] = true
+		}
+		credit(m)
 	}
 
 	link := ""
@@ -425,6 +453,22 @@ func channelRecord(
 		Time:    latest,
 	}
 	return rec, authorText, authorLatest
+}
+
+// orderReplies returns thread replies in thread time order and, inside a
+// thread, in message time order, so mining them gives the same records on
+// every run whatever order they were read in.
+func orderReplies(replies []slack.Message) []slack.Message {
+	out := slices.Clone(replies)
+	slices.SortStableFunc(out, func(a, b slack.Message) int {
+		return cmp.Or(
+			cmp.Compare(slackSeconds(a.ThreadTS), slackSeconds(b.ThreadTS)),
+			strings.Compare(a.ThreadTS, b.ThreadTS),
+			cmp.Compare(slackSeconds(a.TS), slackSeconds(b.TS)),
+			strings.Compare(a.TS, b.TS),
+		)
+	})
+	return out
 }
 
 // authorTextRecords turns per-author mined text into person records, in

@@ -127,6 +127,43 @@ func TestSlackExportChannels(t *testing.T) {
 	}
 }
 
+// TestSlackExportReplies verifies the export credits each inline thread reply
+// to the person who wrote it: Dee, who has left and spoke only in a reply,
+// gets a text record holding that reply's words, and Bob's file share counts
+// as Bob talking. The asker is never given the replies' words.
+func TestSlackExportReplies(t *testing.T) {
+	t.Parallel()
+	recs, _, _ := fetchExport(t, SlackExportOptions{SinceDays: 36500})
+	texts := make(map[string]string)
+	for _, r := range recs {
+		if r.Kind == KindPerson && r.Text != "" {
+			texts[r.PersonID] += r.Text
+		}
+	}
+	tests := []struct {
+		PersonID string
+		Want     string
+		WantHas  bool
+	}{
+		{PersonID: "dee@corp.com", Want: "original webhook handler", WantHas: true},    // Test 0: A reply-only leaver.
+		{PersonID: "slack:U01CCC333", Want: "use the event id", WantHas: true},         // Test 1: A reply by an email-less member.
+		{PersonID: "bob@corp.com", Want: "postmortem draft", WantHas: true},            // Test 2: A file share.
+		{PersonID: "alice@corp.com", Want: "original webhook handler", WantHas: false}, // Test 3: The asker keeps only her own words.
+		{PersonID: "alice@corp.com", Want: "payment webhook retries", WantHas: true},   // Test 4: The asker's own parent.
+	}
+	for testNum, test := range tests {
+		if got := strings.Contains(texts[test.PersonID], test.Want); got != test.WantHas {
+			t.Errorf("test %d: %s text holds %q = %v, want %v; text %q",
+				testNum, test.PersonID, test.Want, got, test.WantHas, texts[test.PersonID])
+		}
+	}
+	for _, r := range recs {
+		if r.Kind == KindChannel && r.Name == "engineering" && strings.Contains(r.Text, "original webhook handler") {
+			t.Errorf("engineering sample holds a reply: %q", r.Text)
+		}
+	}
+}
+
 // TestSlackExportPrivate verifies the flag reads groups.json.
 func TestSlackExportPrivate(t *testing.T) {
 	t.Parallel()

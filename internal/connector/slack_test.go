@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -320,7 +321,7 @@ func TestSlackNoJoinWhenDisabled(t *testing.T) {
 // the workspace URL and channel id, so an answer can open it in Slack.
 func TestChannelRecordLink(t *testing.T) {
 	t.Parallel()
-	rec, _, _ := channelRecord(slack.Channel{ID: "C123", Name: "billing"}, nil, nil, "https://acme.slack.com/")
+	rec, _, _ := channelRecord(slack.Channel{ID: "C123", Name: "billing"}, nil, nil, nil, "https://acme.slack.com/")
 	if want := "https://acme.slack.com/archives/C123"; rec.Link != want {
 		t.Errorf("channel Link = %q, want %q", rec.Link, want)
 	}
@@ -442,5 +443,226 @@ func TestSlackSkipsNonPeople(t *testing.T) {
 	slices.Sort(members)
 	if diff := cmp.Diff([]string{"dee@x.com", "jane@x.com"}, members); diff != "" {
 		t.Errorf("channel members mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestChannelRecordMining verifies whose words a channel read credits: every
+// message a person wrote, file shares and broadcasts included, never channel
+// bookkeeping or a bot, and each thread reply once for its own author, inside
+// the same per-author budget, without touching the channel's own sample.
+func TestChannelRecordMining(t *testing.T) {
+	t.Parallel()
+	byID := map[string]slack.User{
+		"U1": {ID: "U1", Profile: slack.Profile{RealName: "Jane Roe", Email: "jane@x.com"}},
+		"U2": {ID: "U2", Profile: slack.Profile{RealName: "Bob Lee", Email: "bob@x.com"}},
+	}
+	parent := slack.Message{User: "U1", Text: "why do retries double", TS: "1.0", ThreadTS: "1.0", ReplyCount: 1}
+	reply := slack.Message{User: "U2", Text: "use the event id", TS: "2.0", ThreadTS: "1.0"}
+	broadcast := slack.Message{
+		Subtype: "thread_broadcast", User: "U2", Text: "shipped the event id fix", TS: "3.0", ThreadTS: "1.0",
+	}
+	long := strings.Repeat("x", maxAuthorText)
+	tests := []struct {
+		WantText    map[string]string
+		WantMembers []string
+		Msgs        []slack.Message
+		Replies     []slack.Message
+		// WantSample is a word the channel sample must hold, and NotSample one
+		// it must not.
+		WantSample string
+		NotSample  string
+	}{{ // Test 0: A file share is a person talking and counts.
+		Msgs:     []slack.Message{{Subtype: "file_share", User: "U1", Text: "postmortem draft", TS: "1.0"}},
+		WantText: map[string]string{"jane@x.com": " postmortem draft"}, WantMembers: []string{"jane@x.com"},
+		WantSample: "postmortem",
+	}, { // Test 1: A channel join and a bot post count for nobody.
+		Msgs: []slack.Message{
+			{Subtype: "channel_join", User: "U1", Text: "has joined", TS: "1.0"},
+			{BotID: "B1", Text: "deploy done", TS: "2.0"},
+			{Subtype: "bot_message", User: "U2", Text: "reminder", TS: "3.0"},
+		},
+		WantText: map[string]string{}, WantMembers: nil, NotSample: "deploy",
+	}, { // Test 2: A reply counts once for the replier, not in the channel sample.
+		Msgs: []slack.Message{parent}, Replies: []slack.Message{reply, reply},
+		WantText: map[string]string{
+			"jane@x.com": " why do retries double", "bob@x.com": " use the event id",
+		},
+		WantMembers: []string{"jane@x.com", "bob@x.com"},
+		WantSample:  "retries", NotSample: "event",
+	}, { // Test 3: The parent handed back with the live replies is not counted twice.
+		Msgs: []slack.Message{parent}, Replies: []slack.Message{parent, reply},
+		WantText: map[string]string{
+			"jane@x.com": " why do retries double", "bob@x.com": " use the event id",
+		},
+		WantMembers: []string{"jane@x.com", "bob@x.com"},
+	}, { // Test 4: A broadcast read in the history and again as a reply counts once.
+		Msgs: []slack.Message{parent, broadcast}, Replies: []slack.Message{reply, broadcast},
+		WantText: map[string]string{
+			"jane@x.com": " why do retries double",
+			"bob@x.com":  " shipped the event id fix use the event id",
+		},
+		WantMembers: []string{"jane@x.com", "bob@x.com"},
+	}, { // Test 5: A reply past the author's budget adds nothing more.
+		Msgs:     []slack.Message{{User: "U1", Text: long, TS: "1.0", ThreadTS: "1.0", ReplyCount: 1}},
+		Replies:  []slack.Message{{User: "U1", Text: "late words", TS: "2.0", ThreadTS: "1.0"}},
+		WantText: map[string]string{"jane@x.com": " " + long}, WantMembers: []string{"jane@x.com"},
+	}, { // Test 6: A replier who never posted at the top level still joins the channel.
+		Replies:     []slack.Message{reply},
+		WantText:    map[string]string{"bob@x.com": " use the event id"},
+		WantMembers: []string{"bob@x.com"}, NotSample: "event",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			rec, text, _ := channelRecord(slack.Channel{ID: "C1", Name: "billing"}, test.Msgs, test.Replies, byID, "")
+			if diff := cmp.Diff(test.WantText, text); diff != "" {
+				t.Errorf("author text mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(test.WantMembers, rec.Members); diff != "" {
+				t.Errorf("members mismatch (-want +got):\n%s", diff)
+			}
+			if test.WantSample != "" && !strings.Contains(rec.Text, test.WantSample) {
+				t.Errorf("channel sample %q lacks %q", rec.Text, test.WantSample)
+			}
+			if test.NotSample != "" && strings.Contains(rec.Text, test.NotSample) {
+				t.Errorf("channel sample %q holds %q", rec.Text, test.NotSample)
+			}
+		})
+	}
+}
+
+// TestOrderReplies verifies replies come out by thread time, then message
+// time, whatever order they were read in.
+func TestOrderReplies(t *testing.T) {
+	t.Parallel()
+	in := []slack.Message{
+		{TS: "9.0", ThreadTS: "5.0"}, {TS: "3.0", ThreadTS: "1.0"}, {TS: "6.0", ThreadTS: "5.0"},
+		{TS: "2.0", ThreadTS: "1.0"},
+	}
+	var got []string
+	for _, m := range orderReplies(in) {
+		got = append(got, m.ThreadTS+"/"+m.TS)
+	}
+	if diff := cmp.Diff([]string{"1.0/2.0", "1.0/3.0", "5.0/6.0", "5.0/9.0"}, got); diff != "" {
+		t.Errorf("order mismatch (-want +got):\n%s", diff)
+	}
+	if in[0].TS != "9.0" {
+		t.Error("orderReplies reordered its input")
+	}
+}
+
+// threadServer is a fake Slack workspace with one thread: Jane asks, Bob
+// answers in the thread, Dee, who has left, answers too and broadcasts it to
+// the channel. It counts conversations.replies calls.
+func threadServer(t *testing.T, repliesCalls *atomic.Int32) *slack.Client {
+	t.Helper()
+	const (
+		usersJSON = `{"ok":true,"members":[
+			{"id":"U1","profile":{"real_name":"Jane Roe","email":"jane@x.com"}},
+			{"id":"U2","profile":{"real_name":"Bob Lee","email":"bob@x.com"}},
+			{"id":"U3","deleted":true,"profile":{"real_name":"Dee Parted","email":"dee@x.com"}}]}`
+		channelsJSON = `{"ok":true,"channels":[{"id":"C1","name":"payments","topic":{"value":"payments"}}]}`
+		parentJSON   = `{"type":"message","user":"U1","text":"why do webhook retries double charge","ts":"100.0",
+			"thread_ts":"100.0","reply_count":2,"reply_users":["U2","U3"],"latest_reply":"102.0"}`
+		broadcastJSON = `{"type":"message","subtype":"thread_broadcast","user":"U3",
+			"text":"wrote the original handler, idempotency key fixes it","ts":"102.0","thread_ts":"100.0"}`
+		historyJSON = `{"ok":true,"has_more":false,"messages":[` + parentJSON + `,` + broadcastJSON + `]}`
+		repliesJSON = `{"ok":true,"has_more":false,"messages":[` + parentJSON + `,
+			{"type":"message","user":"U2","text":"use the stripe event id","ts":"101.0","thread_ts":"100.0"},
+			` + broadcastJSON + `]}`
+	)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/users.list", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, usersJSON) })
+	mux.HandleFunc("/conversations.list", func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, channelsJSON)
+	})
+	mux.HandleFunc("/conversations.history", func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, historyJSON)
+	})
+	mux.HandleFunc("/conversations.replies", func(w http.ResponseWriter, _ *http.Request) {
+		repliesCalls.Add(1)
+		io.WriteString(w, repliesJSON)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return slack.New("xoxb-test", slack.WithBaseURL(srv.URL))
+}
+
+// personTexts maps each person text record's id to its text.
+func personTexts(recs []Record) map[string]string {
+	out := make(map[string]string)
+	for _, r := range recs {
+		if r.Kind == KindPerson && r.Text != "" {
+			out[r.PersonID] = r.Text
+		}
+	}
+	return out
+}
+
+// TestSlackFetchThreadReplies verifies the live read credits a replier with the
+// words they wrote in a thread when episodes have already read the replies, a
+// broadcast once, and the asker once, and that with episodes off no reply is
+// read at all.
+func TestSlackFetchThreadReplies(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		WantText  map[string]string
+		WantCalls int32
+		Episodes  bool
+	}{{ // Test 0: Episodes on credits each reply's own author, once.
+		Episodes: true, WantCalls: 1,
+		WantText: map[string]string{
+			"jane@x.com": " why do webhook retries double charge",
+			"bob@x.com":  " use the stripe event id",
+			"dee@x.com":  " wrote the original handler, idempotency key fixes it",
+		},
+	}, { // Test 1: Episodes off makes no replies call and credits only the history.
+		Episodes: false, WantCalls: 0,
+		WantText: map[string]string{
+			"jane@x.com": " why do webhook retries double charge",
+			"dee@x.com":  " wrote the original handler, idempotency key fixes it",
+		},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			var calls atomic.Int32
+			recs, err := NewSlackWithClient(threadServer(t, &calls), SlackOptions{Episodes: test.Episodes}).
+				Fetch(context.Background())
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			if diff := cmp.Diff(test.WantText, personTexts(recs)); diff != "" {
+				t.Errorf("person text mismatch (-want +got):\n%s", diff)
+			}
+			if got := calls.Load(); got != test.WantCalls {
+				t.Errorf("conversations.replies calls = %d, want %d", got, test.WantCalls)
+			}
+			for _, r := range recs {
+				if r.Kind == KindChannel && strings.Contains(r.Text, "stripe") {
+					t.Errorf("channel sample holds a reply: %q", r.Text)
+				}
+			}
+		})
+	}
+}
+
+// TestSlackFetchDeterminism is the live twin of TestSlackExportDeterminism: two
+// reads of one workspace with episodes on produce identical records.
+func TestSlackFetchDeterminism(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	client := threadServer(t, &calls)
+	opts := SlackOptions{Episodes: true, Archive: true}
+	recs1, err := NewSlackWithClient(client, opts).Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("first Fetch: %v", err)
+	}
+	recs2, err := NewSlackWithClient(client, opts).Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("second Fetch: %v", err)
+	}
+	if diff := cmp.Diff(recs1, recs2); diff != "" {
+		t.Errorf("records differ between two reads:\n%s", diff)
 	}
 }

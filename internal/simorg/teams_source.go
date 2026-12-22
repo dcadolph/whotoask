@@ -26,9 +26,9 @@ func teamsServerFor(
 // teamsModelFor maps a generated workspace onto the fake Microsoft Graph: one
 // team per org chart team, and each Slack channel as a standard channel of the
 // team of the person who opens its history, the channel's owner when it has
-// one. Thread replies are withheld: Slack never counts a reply as anyone's
-// words and Teams does, so serving them would compare two rules rather than
-// one mapping. Bodies are HTML, every tenth message mentions a coworker by
+// one. Thread replies are withheld: Slack counts a reply as its author's words
+// only when it keeps episodes and Teams always does, so serving them would
+// compare two rules rather than one mapping. Bodies are HTML, every tenth message mentions a coworker by
 // name, and a deactivated person is a removed directory user.
 func teamsModelFor(
 	people []person, channels []map[string]any, history map[string][]map[string]any,

@@ -1,6 +1,7 @@
 package simorg
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -36,6 +37,10 @@ const (
 	// measured here rather than left to regress unseen while the archived floors
 	// hold.
 	minNoArchiveRecallTop3 = 0.90
+	// minThreadOwnerTop1 is the share of who-knows questions that must name the
+	// owner first when owners speak only by answering in threads. Measured at
+	// 0.95 over 160 companies, and at 0.01 when replies credit nobody.
+	minThreadOwnerTop1 = 0.75
 )
 
 // TestChannelRoutingQuality scores where the right channel ranks when a
@@ -153,6 +158,29 @@ func TestRankingQualityAcrossShapes(t *testing.T) {
 			if rec.Precision3() < minRecallTop3 {
 				t.Errorf("recall p@3 = %.2f, want at least %.2f. Missed: %s",
 					rec.Precision3(), minRecallTop3, strings.Join(rec.Missed, "; "))
+			}
+		})
+	}
+}
+
+// TestThreadOwnersAreFound verifies a person who knows a subject and speaks of
+// it only by answering other people's threads is still the one named for it.
+// Every other quality test has its owners post at the top of a channel, so
+// none of them would notice replies crediting nobody.
+func TestThreadOwnersAreFound(t *testing.T) {
+	t.Parallel()
+	for seed := int64(1); seed <= 4; seed++ {
+		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
+			t.Parallel()
+			built, err := Build(Spec{Seed: seed, ThreadOwners: true}, t.TempDir())
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			who := built.ScoreWhoKnows(5)
+			t.Logf("who knows: %s", who)
+			if who.Precision1() < minThreadOwnerTop1 {
+				t.Errorf("who-knows p@1 = %.2f, want at least %.2f. Missed: %s",
+					who.Precision1(), minThreadOwnerTop1, strings.Join(who.Missed, "; "))
 			}
 		})
 	}
