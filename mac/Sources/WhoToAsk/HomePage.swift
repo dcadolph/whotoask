@@ -48,7 +48,8 @@ struct HomePage: View {
             case .firstRun:
                 HomeFirstRun(settings: settings, openSettings: openSettings)
             case .ready:
-                HomeReady(footer: IndexFooter(settings.status), failed: settings.failedSources,
+                HomeReady(footer: IndexFooter(settings.status), sample: settings.status?.sample == true,
+                          failed: settings.failedSources,
                           saved: saved, changes: changes, openSources: openSources,
                           openPin: openPin, ask: ask, sheet: sheet)
             }
@@ -135,6 +136,8 @@ struct HomeTitle: View {
 struct HomeReady: View {
     // footer names the index and says when it was built.
     let footer: IndexFooter
+    // sample says the index holds the sample company, which shows the example questions.
+    var sample = false
     // failed are the sources that failed their last run.
     let failed: [String]
     // saved holds the pins and saved asks.
@@ -160,6 +163,14 @@ struct HomeReady: View {
         HomeFrame { grid in
             HomeTitle(footer: footer)
             FailedSourceNote(sources: failed, open: openSources)
+            if sample {
+                Text(SampleAsks.intro)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.text.swiftUI)
+                    .measured()
+                    .padding(.top, 16)
+                TryAsking(ask: ask).padding(.top, 8)
+            }
             let tracks = grid.homeTracks
             Grid(alignment: .topLeading, horizontalSpacing: PageGrid.gap, verticalSpacing: 0) {
                 GridRow(alignment: .bottom) {

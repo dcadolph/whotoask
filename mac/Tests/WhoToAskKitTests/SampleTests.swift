@@ -74,6 +74,17 @@ struct SampleTests {
             await search.ask(question)
             #expect(search.people.first?.id == person, "\(question)")
         }
+        search.sample = status.sample
+        for question in SampleAsks.questions {
+            search.query = ""
+            #expect(search.offersExamples)
+            await search.askSaved(question)
+            #expect(!search.offersExamples)
+            #expect(!search.people.isEmpty, "\(question)")
+        }
+        search.query = ""
+        search.sample = false
+        #expect(!search.offersExamples)
         await search.select("erin.hale79@example.com")
         #expect(search.detail?.name == "Erin Hale")
 

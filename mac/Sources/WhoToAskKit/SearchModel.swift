@@ -41,6 +41,9 @@ public final class SearchModel: ObservableObject {
     @Published public private(set) var changes: [String] = []
     // sample says the index holds the sample company, so the window can say so.
     @Published public var sample = false
+    // offersExamples says Search shows the example questions: the sample company is loaded and the
+    // field holds nothing.
+    public var offersExamples: Bool { sample && query.isEmpty }
     // empty says the open index holds no one yet, so the window can point to Settings.
     @Published public var empty = false
     // failedSources names the sources that failed their last refresh, empty when none did.

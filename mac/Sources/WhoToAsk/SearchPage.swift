@@ -44,6 +44,9 @@ struct SearchPage: View {
             VStack(alignment: .leading, spacing: 0) {
                 field
                 hint.measured().padding(.top, 8)
+                if model.offersExamples {
+                    TryAsking(ask: askExample).padding(.top, 12)
+                }
                 FailedSourceNote(sources: failed, open: openSources)
                 if let failure = model.failure {
                     FailedLines(error: failure) { Task { await model.ask(model.query) } }
@@ -280,6 +283,13 @@ struct SearchPage: View {
                 .accessibilityAction { open(result.id) }
             }
         }
+    }
+
+    // askExample puts an example question in the field and asks it, as typing it would. The caret
+    // goes back to the field, so Return opens the marked person.
+    private func askExample(_ question: String) {
+        fieldFocused = true
+        Task { await model.askSaved(question) }
     }
 
     // open keeps the question the answer is for, then opens the person's page.
