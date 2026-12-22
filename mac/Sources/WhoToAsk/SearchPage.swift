@@ -105,9 +105,12 @@ struct SearchPage: View {
         .help("Return opens the marked person. Up and Down move the mark (⌘F)")
     }
 
-    // hint says what the field takes, or that the sample company is loaded.
+    // hint says what the field takes, or that the sample company is loaded. An answer that already
+    // says nothing is indexed takes its place.
     @ViewBuilder private var hint: some View {
-        if model.empty {
+        if model.message == SearchModel.noIndex {
+            EmptyView()
+        } else if model.empty {
             Text("Nothing is indexed yet.").font(.system(size: 13)).foregroundStyle(Palette.secondText.swiftUI)
         } else if model.sample {
             Text("Sample company").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.secondText.swiftUI)
