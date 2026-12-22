@@ -39,6 +39,16 @@ public struct Scopes: Equatable, Sendable, Codable {
         try secrets.set(SecretName.scopes, String(decoding: try JSONEncoder().encode(self), as: UTF8.self))
     }
 
+    // server reports whether source reads a site the company runs itself, false for a source with
+    // one kind of site.
+    public func server(_ source: String) -> Bool {
+        switch source {
+        case "jira": jiraServer
+        case "confluence": confluenceServer
+        default: false
+        }
+    }
+
     // need says what source still needs typed in before Index Now reads it, nil when its scope is
     // filled in or the source takes no scope.
     public func need(_ source: String) -> ScopeNeed? {
@@ -321,6 +331,12 @@ public final class SettingsModel: ObservableObject {
     // teamsIDs are the stored Microsoft Teams tenant and client ID, by secret name. Neither is a
     // secret, so the card shows them, and no other name is ever read into it.
     @Published public private(set) var teamsIDs: [String: String] = [:]
+    // addresses are the stored Jira and Confluence site addresses, by secret name. Neither is a
+    // secret, so the cards show them as they were saved.
+    @Published public private(set) var addresses: [String: String] = [:]
+    // slackReadsAsApp reports whether the stored Slack token is an app's, which reads only the
+    // channels the app is in, rather than a person's.
+    @Published public private(set) var slackReadsAsApp = false
     // teamsTrouble is the last Microsoft Teams sign-in that did not go through, nil before any and
     // after one that did.
     @Published public private(set) var teamsTrouble: TeamsTrouble?
@@ -477,7 +493,8 @@ public final class SettingsModel: ObservableObject {
         }
     }
 
-    // saveSecret stores value under name, or deletes the secret when value is empty.
+    // saveSecret stores value under name, or deletes the secret when value is empty. A site address
+    // is tidied first, and a value that could never work is refused with why.
     public func saveSecret(_ name: String, _ value: String) {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
@@ -485,12 +502,43 @@ public final class SettingsModel: ObservableObject {
             readSaved()
             return
         }
+        if let slip = TokenField.slip(name, trimmed), slip.blocks {
+            lines = [slip.line]
+            return
+        }
         do {
-            try secrets.set(name, trimmed)
+            try secrets.set(name, Self.addressNames.contains(name) ? SiteAddress.clean(trimmed).url : trimmed)
         } catch {
             lines = ["Could not save to the Keychain: \(SearchModel.describe(error))"]
         }
         readSaved()
+    }
+
+    // addressNames are the secret names of the site addresses, which the cards show once saved.
+    public static let addressNames = [SecretName.jiraURL, SecretName.confluenceURL]
+
+    // needsSlackInvite reports whether the Slack card says to invite the app to channels: an app's
+    // token is stored and no read of Slack has found a channel yet. A read recorded before runs
+    // kept what they found counts as one that did. It stays quiet under the sample company, where
+    // Index Now is off.
+    public var needsSlackInvite: Bool {
+        guard slackReadsAsApp, status?.sample != true else { return false }
+        return !(status?.scopes ?? []).contains { scope in
+            guard scope.source == "slack", scope.ranAt != nil else { return false }
+            guard let found = scope.found else { return true }
+            return found.channels > 0 && found.inNoChannel != true
+        }
+    }
+
+    // slackInvite says what to do between saving an app's token and the first Index Now.
+    public static let slackInvite = "Next, invite your app to the channels it should read. Then press Index Now."
+
+    // sameTokenWorks reports whether card has no token and the token stored on the other Atlassian
+    // card works on it, which holds only between two Cloud sites.
+    public func sameTokenWorks(on card: SourceCard) -> Bool {
+        let tokens = ["jira": SecretName.jiraToken, "confluence": SecretName.confluenceToken]
+        guard let own = tokens[card.source], !has(own), !scopes.jiraServer, !scopes.confluenceServer else { return false }
+        return tokens.values.contains(where: has)
     }
 
     // forgetSecret deletes the secret stored under name and, when a source requires that secret,
@@ -1307,6 +1355,12 @@ public final class SettingsModel: ObservableObject {
             ids[name] = secrets.get(name)
         }
         teamsIDs = ids
+        var sites: [String: String] = [:]
+        for name in Self.addressNames {
+            sites[name] = secrets.get(name)
+        }
+        addresses = sites
+        slackReadsAsApp = secrets.get(SecretName.slackToken).map { !$0.lowercased().hasPrefix("xoxp-") } ?? false
         var named: [BookmarkSlot: String] = [:]
         for slot in BookmarkSlot.allCases where places.has(slot) {
             if let url = try? places.resolve(slot) {

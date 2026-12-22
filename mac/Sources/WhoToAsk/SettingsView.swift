@@ -216,14 +216,16 @@ struct SettingsView: View {
     }
 
     // kept is where a field that is not secure keeps what is typed in it, nil for a secure field,
-    // which keeps a typed token only while it shows.
+    // which keeps a typed token only while it shows. With nothing typed the field shows the stored
+    // site address, and an emptied field stays empty until it is saved.
     private func kept(_ name: String, secure: Bool) -> Binding<String>? {
         guard !secure else { return nil }
-        return Binding(get: { unsaved[name, default: ""] }, set: { unsaved[name] = $0 })
+        let stored = { model.addresses[name] ?? "" }
+        return Binding(get: { unsaved[name] ?? stored() }, set: { unsaved[name] = $0 == stored() ? nil : $0 })
     }
 
-    // fields are the rows of card: its places, its secrets, then what its source reads. The Teams
-    // card draws its own rows.
+    // fields are the rows of card: its places, its secrets, what its source reads, then how to get
+    // its token. The Teams card draws its own rows.
     @ViewBuilder
     private func fields(_ card: SourceCard) -> some View {
         ForEach(card.slots, id: \.self) { slot in
@@ -232,9 +234,12 @@ struct SettingsView: View {
         if card.source == "teams" {
             teamsRows
         } else {
-            ForEach(card.secrets, id: \.self) { name in
+            ForEach(card.fields(in: model.scopes), id: \.self) { name in
                 let (label, secure) = secretLabel(name)
                 SecretRow(label: label, name: name, model: model, secure: secure,
+                          server: model.scopes.server(card.source),
+                          note: name == SecretName.slackToken && model.needsSlackInvite
+                              ? SettingsModel.slackInvite : nil,
                           kept: kept(name, secure: secure))
             }
         }
@@ -256,6 +261,10 @@ struct SettingsView: View {
                 .help("Turn on for a Confluence site your company runs itself rather than Confluence Cloud")
         default:
             EmptyView()
+        }
+        if let token = card.token, let help = TokenHelp.of(card.source, server: model.scopes.server(card.source)) {
+            TokenHelpBlock(help: help, stored: model.has(token), sameToken: model.sameTokenWorks(on: card),
+                           copied: copied == "scopes") { copy($0, as: "scopes") }
         }
     }
 
@@ -594,7 +603,8 @@ struct PlaceRow: View {
     }
 }
 
-// SecretRow is one token or site field. A stored value never shows; the field only replaces it.
+// SecretRow is one token or site field. A stored token or email never shows and the field only
+// replaces it, while a stored site address shows as it was saved.
 struct SecretRow: View {
     // label names the field.
     let label: String
@@ -604,42 +614,63 @@ struct SecretRow: View {
     @ObservedObject var model: SettingsModel
     // secure hides what is typed.
     var secure = true
-    // kept holds what is typed when the field must keep it past a switch to another card, nil when
+    // server is whether the card is set to a site the company runs itself.
+    var server = false
+    // note is a line under the field, nil when it needs none.
+    var note: String?
+    // kept holds what the field shows when it must keep it past a switch to another card, nil when
     // the row keeps it itself.
     var kept: Binding<String>?
     // typed is what is typed and not yet saved when kept is nil.
     @State private var typed = ""
 
-    // text is what is typed and not yet saved, in kept when given and in typed otherwise.
+    // text is what the field shows, in kept when given and in typed otherwise.
     private var text: Binding<String> { kept ?? $typed }
 
-    // body shows the field with Save and Forget.
+    // stored is what the field shows with nothing typed: a saved site address, else nothing.
+    private var stored: String { model.addresses[name] ?? "" }
+
+    // slip is the clear mistake in what the field shows, nil when there is none.
+    private var slip: TokenField.Slip? { TokenField.slip(name, text.wrappedValue, server: server) }
+
+    // canSave is whether the field holds a change that can be saved.
+    private var canSave: Bool { text.wrappedValue != stored && slip?.blocks != true }
+
+    // body shows the field with Save and Forget, over a line on a slip or what to do next.
     var body: some View {
-        HStack {
-            Group {
-                let prompt = model.has(name)
-                    ? Text("Saved").foregroundStyle(.secondary) : Text("Not set").foregroundStyle(.tertiary)
-                if secure {
-                    SecureField(label, text: text, prompt: prompt)
-                } else {
-                    TextField(label, text: text, prompt: prompt)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Group {
+                    let prompt = model.has(name) && stored.isEmpty
+                        ? Text("Saved").foregroundStyle(.secondary)
+                        : Text(TokenField.placeholder(name, server: server)).foregroundStyle(.tertiary)
+                    if secure {
+                        SecureField(label, text: text, prompt: prompt)
+                    } else {
+                        TextField(label, text: text, prompt: prompt)
+                    }
+                }
+                .onSubmit(save)
+                Button("Save", action: save).disabled(!canSave)
+                    .help("Keep the \(label) in the Keychain on this Mac")
+                if model.has(name) {
+                    Button("Forget") { Task { await model.forgetSecret(name) } }
+                        .help("Delete the \(label) from this Mac. What is already indexed stays.")
                 }
             }
-            .onSubmit(save)
-            Button("Save", action: save).disabled(text.wrappedValue.isEmpty)
-                .help("Keep the \(label) in the Keychain on this Mac")
-            if model.has(name) {
-                Button("Forget") { Task { await model.forgetSecret(name) } }
-                    .help("Delete the \(label) from this Mac. What is already indexed stays.")
+            if let line = slip?.line ?? note {
+                Text(line).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    // save stores the typed value and clears the field. A value of only spaces forgets the secret
-    // the way the Forget button does, so its source stops refreshing too.
+    // save stores the typed value and puts the field back to showing what is stored. An emptied
+    // field, or one of only spaces, forgets the secret the way the Forget button does, so its source
+    // stops refreshing too.
     private func save() {
+        guard canSave else { return }
         let value = text.wrappedValue
-        guard !value.isEmpty else { return }
         if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             if model.has(name) {
                 Task { await model.forgetSecret(name) }
@@ -647,7 +678,76 @@ struct SecretRow: View {
         } else {
             model.saveSecret(name, value)
         }
-        text.wrappedValue = ""
+        text.wrappedValue = stored
+    }
+}
+
+// TokenHelpBlock says how to make the token a card asks for. It is plain while no token is stored
+// and folds to one line once one is.
+struct TokenHelpBlock: View {
+    // help is what to say.
+    let help: TokenHelp
+    // stored is whether the card's token is stored.
+    let stored: Bool
+    // sameToken is whether the token on the other Atlassian card works here too.
+    let sameToken: Bool
+    // copied is true for the moment after the scopes are copied.
+    let copied: Bool
+    // copy copies the scopes it is given, one per line.
+    let copy: (String) -> Void
+    // open is whether the folded block shows its words.
+    @State private var open = false
+    // openURL opens the token page in the person's browser.
+    @Environment(\.openURL) private var openURL
+
+    // body shows the words, under a line that opens them once a token is stored.
+    var body: some View {
+        if stored {
+            DisclosureGroup("How to get a token", isExpanded: $open) { words }
+        } else {
+            words
+        }
+    }
+
+    // words are the lead, the numbered steps, the note, the link, and where the token is kept.
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            line(help.lead)
+            if sameToken { line(TokenHelp.sameToken) }
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(help.steps.enumerated()), id: \.offset) { i, step in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(i + 1).").monospacedDigit().foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        line(step.text).accessibilityLabel("Step \(i + 1). \(step.text)")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let scopes = step.scopes {
+                            CopyButton(title: "Copy Scopes", copied: copied) {
+                                copy(scopes.joined(separator: "\n"))
+                            }
+                            .controlSize(.small)
+                            .help("Copy the \(scopes.count) scope names, one per line")
+                        }
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Steps")
+            if let note = help.note { line(note).foregroundStyle(.secondary) }
+            if let label = help.linkLabel, let page = help.page {
+                Button(label) { openURL(page) }
+                    .help("Opens \(page.absoluteString) in your browser")
+            }
+            line(TokenHelp.kept).foregroundStyle(.secondary)
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 2)
+    }
+
+    // line is text that wraps rather than cutting off.
+    private func line(_ text: String) -> some View {
+        Text(text).fixedSize(horizontal: false, vertical: true)
     }
 }
 

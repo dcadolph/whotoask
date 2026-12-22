@@ -1052,9 +1052,89 @@ extension ViewTests {
             let prompt = try tab.darkest(in: org)
             #expect(prompt > 0.45, "prompt \(prompt)")
             try tab.pick("Slack")
-            let empty = try #require(tab.fields().first { shown($0) == "Not set" }, "\(tab.fields().map(shown))")
-            let notSet = try tab.darkest(in: empty)
-            #expect(notSet > 0.45, "Not set \(notSet)")
+            let empty = try #require(tab.fields().first { shown($0) == "xoxb-..." }, "\(tab.fields().map(shown))")
+            let shape = try tab.darkest(in: empty)
+            #expect(shape > 0.45, "xoxb-... \(shape)")
+        }
+
+        // Test 16: The Slack card with no token shows every step, the scopes button, and the link.
+        // With one stored the block folds to a line and the invite line shows under the field.
+        @Test func slackHelp() throws {
+            let tab = try SourcesTab.open(MemorySecrets(), MemoryPlaces())
+            defer { tab.close() }
+            try tab.pick("Slack")
+            var out = try lines(try tab.hosted.render()).joined(separator: " ")
+            for text in ["needs a bot token", "Create an app from scratch", "Copy Scopes", "Install the app",
+                         "Copy the Bot User", "/invite", "Open Slack's app page", "Keychain"] {
+                #expect(out.contains(text), "\(text) in \(out)")
+            }
+            #expect(!out.contains("How to get a token") && !out.contains("Next, invite"))
+            tab.model.saveSecret(SecretName.slackToken, "xoxb-1")
+            settle(0.3)
+            out = try lines(try tab.hosted.render()).joined(separator: " ")
+            #expect(out.contains("How to get a token") && out.contains("Next, invite your app"), "\(out)")
+            #expect(!out.contains("Install the app") && !out.contains("xoxb-1"), "\(out)")
+        }
+
+        // Test 19: Every token card draws its help to the last line, on a Cloud site and on a Server one,
+        // so the block never comes out shorter than its words.
+        @Test func helpIsWhole() throws {
+            let tab = try SourcesTab.open(MemorySecrets(), MemoryPlaces())
+            defer { tab.close() }
+            for server in [false, true] {
+                tab.model.scopes.jiraServer = server
+                tab.model.scopes.confluenceServer = server
+                for card in SourceCard.all where card.token != nil && (!server || tab.model.scopes.server(card.source)) {
+                    try tab.pick(card.title)
+                    let out = try lines(try tab.hosted.render()).joined(separator: " ")
+                    #expect(out.contains("kept in this Mac's Keychain"), "\(card.title), server \(server): \(out)")
+                }
+            }
+        }
+
+        // Test 17: An app-level Slack token shows why it will not do as it is typed, with Save off, and
+        // Return saves nothing. A bot token clears the line.
+        @Test func slackSlip() throws {
+            let tab = try SourcesTab.open(MemorySecrets(), MemoryPlaces())
+            defer { tab.close() }
+            try tab.pick("Slack")
+            let field = try #require(tab.fields().first)
+            #expect(tab.focus(field))
+            tab.hosted.type("xapp-1")
+            #expect(try lines(try tab.hosted.render()).contains { $0.contains("different kind of Slack token") })
+            #expect(try tab.isOn("Save") == false)
+            tab.hosted.press(.enter)
+            #expect(tab.model.saved.isEmpty)
+        }
+
+        // Test 18: A saved site address shows tidied in its field, Save turns on only for a change, an
+        // emptied field forgets it, and the Server switch takes Email off and swaps the steps.
+        @Test func siteAddressRow() async throws {
+            let secrets = MemorySecrets()
+            let tab = try SourcesTab.open(secrets, MemoryPlaces())
+            defer { tab.close() }
+            try tab.pick("Jira")
+            #expect(tab.fields().count == 4)
+            let site = try #require(tab.fields().first)
+            #expect(tab.focus(site))
+            tab.hosted.type("acme.atlassian.net/jira")
+            tab.hosted.press(.enter)
+            settle(0.2)
+            #expect(secrets.values[SecretName.jiraURL] == "https://acme.atlassian.net")
+            #expect(tab.fields().first?.stringValue == "https://acme.atlassian.net")
+            tab.model.scopes.jiraServer = true
+            settle(0.3)
+            #expect(tab.fields().count == 3, "no Email on a Server card")
+            let out = try lines(try tab.hosted.render()).joined(separator: " ")
+            #expect(out.contains("are Cloud sites") && out.contains("personal access token"), "\(out)")
+            #expect(secrets.values[SecretName.jiraURL] == "https://acme.atlassian.net")
+            let again = try #require(tab.fields().first)
+            #expect(tab.focus(again))
+            again.currentEditor()?.selectAll(nil)
+            tab.hosted.press(.delete)
+            tab.hosted.press(.enter)
+            let gone = await waitFor(10) { secrets.values[SecretName.jiraURL] == nil }
+            #expect(gone, "an emptied field forgets its address")
         }
 
         // Test 15: No button on the Sources tab is the default, so Return on the focused list

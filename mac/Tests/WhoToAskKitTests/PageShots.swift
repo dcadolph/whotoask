@@ -100,6 +100,37 @@ extension ViewTests {
             }
         }
 
+        // drawCards draws every source's card with nothing stored and with its secrets stored, in light
+        // and in dark, and the Atlassian cards on a Server site too.
+        @Test func drawCards() async throws {
+            for stored in [false, true] {
+                let dir = tempDir("whotoask-shots")
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let defaults = try #require(UserDefaults(suiteName: "whotoask-test-\(UUID().uuidString)"))
+                let secrets = MemorySecrets()
+                if stored {
+                    for name in SourceCard.entered { secrets.values[name] = teamsIDs[name] ?? "value" }
+                    for name in SettingsModel.addressNames { secrets.values[name] = "https://acme.atlassian.net" }
+                }
+                let model = SettingsModel(
+                    dir: dir, open: { try Core.open(dir: dir, key: "", secrets: CoreMemorySecrets(secrets)) },
+                    secrets: secrets, places: MemoryPlaces(), defaults: defaults)
+                for card in SourceCard.all {
+                    model.source = card.title
+                    let name = "5-card-\(card.source.isEmpty ? "places" : card.source)-\(stored ? "stored" : "empty")"
+                    let view = SettingsView(model: model, themes: ThemeStore(defaults: defaults), tab: .sources)
+                    let size = NSSize(width: 640, height: 600)
+                    try await shoot(name, view, size: size)
+                    try await shoot("\(name)-dark", view, size: size, dark: true)
+                    guard ["jira", "confluence"].contains(card.source) else { continue }
+                    model.scopes.jiraServer = true
+                    model.scopes.confluenceServer = true
+                    try await shoot("\(name)-server", view, size: size)
+                    model.scopes = Scopes()
+                }
+            }
+        }
+
         // drawNoThreads draws the Index tab for a person whose Slack was read before thread replies.
         @Test func drawNoThreads() async throws {
             let dir = tempDir("whotoask-shots")

@@ -125,6 +125,17 @@ public struct SourceCard: Identifiable, Equatable, Sendable {
     // id names the card.
     public var id: String { title }
 
+    // token is the secret name of the token a person makes and types on the card, nil for the
+    // places card and for a card that signs in.
+    public var token: String? { signedIn.isEmpty ? secrets.last : nil }
+
+    // fields are the secrets the card asks for under scopes. A site the company runs itself signs in
+    // with a token alone, so its card asks for no email.
+    public func fields(in scopes: Scopes) -> [String] {
+        guard scopes.server(source) else { return secrets }
+        return secrets.filter { $0 != SecretName.jiraEmail && $0 != SecretName.confluenceEmail }
+    }
+
     // all lists every card in the order the tab shows them. Folders and files leads because it needs no
     // token, so it is where every first run starts.
     public static let all: [SourceCard] = [

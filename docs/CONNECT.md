@@ -244,7 +244,7 @@ Common fixes:
 
 | Error                    | Fix                                                          |
 | ------------------------ | ------------------------------------------------------------ |
-| `401` / `403`            | Check `WHOTOASK_JIRA_EMAIL` matches the account that owns the token, and the URL has no trailing path. |
+| `401` / `403`            | Check `WHOTOASK_JIRA_EMAIL` matches the account that owns the token, and the URL is the site alone. `whotoask connect` and the Mac app cut a pasted .atlassian.net page address back to the site. |
 | No people returned       | The project key is wrong or you lack access. Confirm the key in Jira and try `--jira-jql`. |
 
 ## Confluence  ·  2 minutes (if Jira is already set up)

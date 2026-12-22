@@ -55,6 +55,22 @@ public final class Core: @unchecked Sendable {
         return try decode(raw)
     }
 
+    // tokenHelp returns how to make the token each typed-token source needs.
+    public static func tokenHelp() throws -> [SourceHelp] {
+        var err: NSError?
+        let raw = CoreTokenHelp(&err)
+        if let err { throw err }
+        return try decode(raw)
+    }
+
+    // siteAddress returns the site address raw the way it is saved.
+    public static func siteAddress(_ raw: String) throws -> SiteAddress {
+        var err: NSError?
+        let out = CoreSiteAddress(raw, &err)
+        if let err { throw err }
+        return try decode(out)
+    }
+
     // observeProgress hands line each line of an Index or Refresh as it runs, off the main thread.
     public func observeProgress(_ line: @escaping @Sendable (String) -> Void) {
         handle.setProgress(ProgressLines(line: line))

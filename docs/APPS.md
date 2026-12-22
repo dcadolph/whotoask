@@ -158,6 +158,14 @@ place for every source, and every row of a card is at least as tall as one with 
 list holds the keyboard focus as the tab opens, its picked row filled with the accent color while
 it does, and Up and Down move through it. A divider sits over the strip at the bottom where the
 running action and the last outcome show.
+Each card that takes a typed token says how to get one, in the words `whotoask connect` prints: who
+can make it, numbered steps, and a button that opens the page it is made on in the browser. The
+Slack steps carry Copy Scopes. Once a token is saved the help folds to How to get a token. A Slack
+card with an app's token also says to invite the app to channels, until a read finds one. Empty
+fields show the shape of what goes in them. A Jira or Confluence address is tidied as it is saved,
+a page on an .atlassian.net site is cut back to the site, and the field then shows what was saved.
+With Server or Data Center on, the card asks for no email and its steps are for a personal access
+token.
 Tokens go to the app's Keychain under the same names the command line reads from the
 environment. Scopes and picked places go there too, since they name what a person reads and the
 preferences file is plain.
