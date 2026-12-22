@@ -28,6 +28,34 @@ struct RecordModelTests {
         #expect(model.headings.count == model.subjects.count)
     }
 
+    // Test 9: Lists read before anything is indexed are empty and not failed, and the same model
+    // holds the company once it is there.
+    @Test func emptyIndexIsNotAFailure() async throws {
+        let dir = tempDir("whotoask-data")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let core = try Core.open(dir: dir, key: "", secrets: CoreMemorySecrets(MemorySecrets()))
+        let model = RecordModel(core: core)
+        await model.loadLists()
+        #expect(model.read && model.listError == nil)
+        #expect(model.subjects.isEmpty && model.channels.isEmpty && model.teams.isEmpty)
+        _ = try await core.importSample(from: try sampleCompany.get())
+        await model.loadLists()
+        #expect(model.listError == nil)
+        #expect(!model.subjects.isEmpty && !model.channels.isEmpty && !model.teams.isEmpty)
+    }
+
+    // Test 10: A list read again stays on the id it showed, or near its place when the id is gone.
+    @Test(arguments: [
+        (1, ["a", "b"], ["x", "a", "b"], 2),
+        (1, ["a", "b", "c"], ["a", "c"], 1),
+        (2, ["a", "b", "c"], ["a", "b"], 1),
+        (0, [], ["a", "b"], 0),
+        (3, ["a", "b", "c", "d"], [], 0),
+    ] as [(Int, [String], [String], Int)])
+    func keptRow(row: Int, old: [String], new: [String], want: Int) {
+        #expect(KeptRow.row(row, old: old, new: new) == want)
+    }
+
     // Test 1: A subject and a team read into the page, and a later read wins over an earlier one.
     @Test func pagesRead() async throws {
         let (core, dir) = try Self.open()

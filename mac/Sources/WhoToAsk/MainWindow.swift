@@ -328,20 +328,23 @@ struct MainWindowView: View {
             Text(saved.problem ?? "")
         }
         .task {
-            person.use(settings.core)
-            search.use(settings.core)
             search.onCommit = { question in Task { await kept.record(question) } }
-            mine.use(settings.core)
-            record.use(settings.core)
-            area.use(settings.core)
-            search.sample = owl.sample
-            search.empty = owl.empty
+            useCore()
             if settings.status == nil { await settings.loadStatus() }
             if !saved.read { await saved.load() }
             await readPeople()
             await readRecord()
             take()
         }
+        .onChange(of: settings.core.map(ObjectIdentifier.init)) {
+            useCore()
+            Task { await reread() }
+        }
+        .onChange(of: settings.busy) { old, new in
+            if old != nil && new == nil { Task { await reread() } }
+        }
+        .onChange(of: owl.sample) { _, sample in search.sample = sample }
+        .onChange(of: owl.empty) { _, empty in search.empty = empty }
         .onChange(of: selected) { _, row in Task { await show(row) } }
         .onChange(of: subjectRow) { _, row in Task { await showSubject(row) } }
         .onChange(of: teamRow) { _, row in Task { await showTeam(row) } }
@@ -568,10 +571,33 @@ struct MainWindowView: View {
         pageRow = PagesList.after(deleting: row, of: count) ?? 0
     }
 
-    // readRecord reads the Subjects, Channels, and Teams lists, then the subject and team their
-    // rows show.
+    // useCore points the window's own models at the core the settings hold now.
+    private func useCore() {
+        person.use(settings.core)
+        search.use(settings.core)
+        mine.use(settings.core)
+        record.use(settings.core)
+        area.use(settings.core)
+        search.sample = owl.sample
+        search.empty = owl.empty
+    }
+
+    // reread reads every list and answer the window holds again, after a run or on a new core.
+    private func reread() async {
+        await readPeople()
+        await readRecord()
+        await area.reread()
+        await search.reask()
+    }
+
+    // readRecord reads the Subjects, Channels, and Teams lists, keeps each section on the item it
+    // showed, then reads the subject and team their rows show.
     private func readRecord() async {
+        let (subjects, channels, teams) = (record.subjects.map(\.id), record.channels.map(\.id), record.teams.map(\.id))
         await record.loadLists()
+        subjectRow = KeptRow.row(subjectRow, old: subjects, new: record.subjects.map(\.id))
+        channelRow = KeptRow.row(channelRow, old: channels, new: record.channels.map(\.id))
+        teamRow = KeptRow.row(teamRow, old: teams, new: record.teams.map(\.id))
         await showSubject(subjectRow)
         await showTeam(teamRow)
     }
@@ -612,11 +638,16 @@ struct MainWindowView: View {
     }
 
     // readPeople reads everyone in the index into the list pane, then the selected person. The
-    // window's first read selects the first person by name who is on record for a subject.
+    // window's first read, and the first after the index was empty, selects the first person by name
+    // who is on record for a subject. Any other keeps the person shown.
     private func readPeople() async {
+        let old = people.map(\.id)
         await settings.loadPeople()
         peopleRead = true
-        if !peopleStarted && !people.isEmpty {
+        selected = KeptRow.row(selected, old: old, new: people.map(\.id))
+        if people.isEmpty {
+            peopleStarted = false
+        } else if !peopleStarted {
             peopleStarted = true
             selected = PeopleStart.row(people)
         }

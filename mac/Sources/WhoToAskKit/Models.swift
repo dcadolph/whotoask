@@ -563,6 +563,16 @@ public enum PeopleStart {
     }
 }
 
+// KeptRow finds the row a list shows after the list is read again.
+public enum KeptRow {
+    // row returns where the id on row of old sits in new. An id that is gone leaves the row at the
+    // same place, or on the last row when the list is now shorter, and an empty list is row 0.
+    public static func row(_ row: Int, old: [String], new: [String]) -> Int {
+        if old.indices.contains(row), let kept = new.firstIndex(of: old[row]) { return kept }
+        return max(0, min(row, new.count - 1))
+    }
+}
+
 // PeopleList is everyone the index holds, sorted by name.
 public struct PeopleList: Codable, Sendable {
     // people are the people, sorted by name.

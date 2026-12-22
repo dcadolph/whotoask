@@ -1145,7 +1145,7 @@ public final class SettingsModel: ObservableObject {
             peopleError = nil
         } catch {
             people = []
-            peopleError = SearchModel.describe(error)
+            peopleError = SearchModel.failure(SearchModel.describe(error))
         }
     }
 

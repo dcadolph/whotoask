@@ -140,7 +140,10 @@ public final class RecordModel: ObservableObject {
             teams = Self.ordered(teamList.teams)
             listError = nil
         } catch {
-            listError = SearchModel.describe(error)
+            listError = SearchModel.failure(SearchModel.describe(error))
+            if listError == nil {
+                (subjects, channels, teams) = ([], [], [])
+            }
         }
         read = true
     }
@@ -247,6 +250,12 @@ public final class AreaModel: ObservableObject {
         names = []
         answer = nil
         error = nil
+    }
+
+    // reread reads what can be named and counts the area again, such as after an index run.
+    public func reread() async {
+        await loadChoices()
+        await count()
     }
 
     // loadChoices reads what can be named.
