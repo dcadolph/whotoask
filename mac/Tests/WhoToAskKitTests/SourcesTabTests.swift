@@ -1076,6 +1076,20 @@ extension ViewTests {
             #expect(!out.contains("Install the app") && !out.contains("xoxb-1"), "\(out)")
         }
 
+        // Test 20: The folded help shows only its line, and opened it shows every step under the line.
+        @Test func foldedHelp() throws {
+            let help = try #require(TokenHelp.of("jira", server: true))
+            for open in [false, true] {
+                let block = TokenHelpBlock(help: help, stored: true, sameToken: false, copied: false,
+                                           copy: { _ in }, open: open)
+                let hosted = host(Form { block }.formStyle(.grouped), size: NSSize(width: 420, height: 500))
+                defer { hosted.window.close() }
+                let out = try lines(try hosted.render()).joined(separator: " ")
+                #expect(out.contains("How to get a token"), "\(out)")
+                #expect(out.contains("kept in this Mac's Keychain") == open, "open \(open): \(out)")
+            }
+        }
+
         // Test 19: Every token card draws its help to the last line, on a Cloud site and on a Server one,
         // so the block never comes out shorter than its words.
         @Test func helpIsWhole() throws {

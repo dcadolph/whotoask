@@ -696,17 +696,39 @@ struct TokenHelpBlock: View {
     // copy copies the scopes it is given, one per line.
     let copy: (String) -> Void
     // open is whether the folded block shows its words.
-    @State private var open = false
+    @State var open = false
     // openURL opens the token page in the person's browser.
     @Environment(\.openURL) private var openURL
 
     // body shows the words, under a line that opens them once a token is stored.
     var body: some View {
         if stored {
-            DisclosureGroup("How to get a token", isExpanded: $open) { words }
+            VStack(alignment: .leading, spacing: 8) {
+                fold
+                if open { words }
+            }
         } else {
             words
         }
+    }
+
+    // fold is the line that shows and hides the words. It is a button over the whole line rather
+    // than a DisclosureGroup, whose line in a grouped form offers VoiceOver nothing to press.
+    private var fold: some View {
+        Button { open.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary).rotationEffect(.degrees(open ? 90 : 0))
+                    .accessibilityHidden(true)
+                Text("How to get a token")
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("How to get a token")
+        .accessibilityValue(open ? "Expanded" : "Collapsed")
+        .help(open ? "Hide the steps" : "Show the steps for making a new token")
     }
 
     // words are the lead, the numbered steps, the note, the link, and where the token is kept.
