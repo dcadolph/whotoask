@@ -1,13 +1,16 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
+	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/state"
 )
 
@@ -76,6 +79,58 @@ func TestGitMarksReadOnceAfterShapeChange(t *testing.T) {
 			second := x.gitMarks(test.Merge, paths)
 			if diff := cmp.Diff(test.WantSecond, second, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("second run marks mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestReplaceForgetsPositions verifies a run that replaces the index drops the
+// positions of the sources it dropped, so adding one back reads it in full, and
+// that a merge keeps them.
+func TestReplaceForgetsPositions(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Merge    bool
+		WantKept bool
+	}{{ // Test 0: A replace drops the other source's position.
+		Merge: false, WantKept: false,
+	}, { // Test 1: A merge keeps it.
+		Merge: true, WantKept: true,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			site := selfJira(t, "bob@x.com", false)
+			x := &Indexer{
+				Dir: Dir(t.TempDir()), Now: func() time.Time { return selfAt },
+				Creds: func(env string) string {
+					if env == JiraTokenEnv {
+						return "good"
+					}
+					return ""
+				},
+			}
+			res := &testResumable{positions: map[string]connector.Position{"": {Cursor: selfAt}}}
+			if err := x.savePositions("confluence", "all", false, false, res); err != nil {
+				t.Fatalf("savePositions: %v", err)
+			}
+			run, err := IndexFromFlags("jira", []string{"--jira-server", "--jira-url=" + site})
+			if err != nil {
+				t.Fatalf("IndexFromFlags: %v", err)
+			}
+			run.Request.Merge = test.Merge
+			if err := x.Index(context.Background(), run.Request); err != nil {
+				t.Fatalf("Index: %v", err)
+			}
+			st, err := NewStore(x.Dir, nil).LoadState()
+			if err != nil {
+				t.Fatalf("LoadState: %v", err)
+			}
+			if _, ok := st.Get("confluence", "all"); ok != test.WantKept {
+				t.Errorf("confluence position kept = %v, want %v", ok, test.WantKept)
+			}
+			if _, ok := st.Get("jira", "all"); !ok {
+				t.Error("the run saved no position of its own")
 			}
 		})
 	}

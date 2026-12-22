@@ -301,6 +301,11 @@ func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 	if err != nil {
 		return err
 	}
+	if !req.Merge {
+		if err := x.forgetPositions(); err != nil {
+			return err
+		}
+	}
 	out.People, out.Channels = countRecords(ix, heldRecords(ix, req.Source, recs))
 	// A source whose sign-in names its holder is asked once per run, after the
 	// fold, so the answer resolves against the index the run just saved.

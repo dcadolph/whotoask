@@ -79,6 +79,30 @@ func (x *Indexer) resume(
 	return positions, true, nil
 }
 
+// forgetPositions drops every saved position after a run that replaced the
+// index. The replace drops what every other source held, so a position kept for
+// one of them would have its next run read only what changed since and leave the
+// rest missing.
+func (x *Indexer) forgetPositions() error {
+	unlock, err := util.LockFile(x.Dir.State() + util.LockSuffix)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	st, err := x.loadState()
+	if err != nil {
+		return err
+	}
+	if len(st.Watermarks) == 0 {
+		return nil
+	}
+	store, err := x.store()
+	if err != nil {
+		return err
+	}
+	return store.SaveState(state.New())
+}
+
 // savePositions records where a source's read stopped in each unit, after a
 // successful index. The source reports its own positions, since only it knows
 // which units it read to the end. An incremental run adds the units it finished
