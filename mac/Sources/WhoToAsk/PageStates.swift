@@ -3,7 +3,8 @@ import WhoToAskKit
 
 // EmptySection is a section's page when the index holds none of what it lists, by section 11.2
 // of the window's design note: the section's symbol, one sentence, and a link, 40 under the top
-// of the page and on the grid's leading edge. Nothing is centered.
+// of the page and on the grid's leading edge. Nothing is centered. It asks for no height of its
+// own, as every page on the grid does, so it never pushes the sidebar out of the window.
 struct EmptySection: View {
     // symbol is the section's SF Symbol.
     let symbol: String
@@ -45,7 +46,7 @@ struct EmptySection: View {
         }
         .padding(.horizontal, 24)
         .padding(.top, 40)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .background(Palette.page.swiftUI)
     }
 }
@@ -165,9 +166,9 @@ struct FailedRead: View {
     var body: some View {
         FailedLines(error: error, retry: retry)
             .padding(.horizontal, 24)
-        .padding(.top, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Palette.page.swiftUI)
+            .padding(.top, 16)
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+            .background(Palette.page.swiftUI)
     }
 }
 
