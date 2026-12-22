@@ -85,6 +85,19 @@ public struct Found: Codable, Equatable, Sendable {
     public var read: Int? = nil
     // skipped is how many channels or repositories the run could not read, nil when none.
     public var skipped: Int? = nil
+    // inNoChannel is true when a Slack run read nothing because the app was in no channel, nil
+    // otherwise.
+    public var inNoChannel: Bool? = nil
+
+    // CodingKeys maps the core's snake case names.
+    enum CodingKeys: String, CodingKey {
+        case repos, people, channels, read, skipped
+        case inNoChannel = "in_no_channel"
+    }
+
+    // uninvited says what to do about a Slack app that is in no channel.
+    public static let uninvited = "Your Slack app isn't in any channel yet, so there was nothing to read. "
+        + "In a channel, type /invite and pick your app. Then press Index Now."
 
     // who says whom source's run found: "found 5 people in 1 channel", "found 1 person", or
     // "found no one". GitHub names the repositories it read, "found 30 people in 12
@@ -133,8 +146,10 @@ public struct Found: Codable, Equatable, Sendable {
     }
 
     // sentence says what source's runs found as a sentence: "Read 58 repositories and found 1
-    // person." for git, "Found 5 people in 1 channel." for the rest.
+    // person." for git, "Found 5 people in 1 channel." for the rest. For a Slack app in no channel it
+    // says what to do instead.
     func sentence(_ source: String) -> String {
+        if inNoChannel == true { return Self.uninvited }
         let who = who(source)
         if source == "git" {
             return "Read \(Count.words(repos, "repository", "repositories")) and \(who)."
@@ -796,6 +811,7 @@ public struct IndexResult: Codable, Sendable {
     // source rows use. Without found it says what the index now holds instead.
     public var finishLine: String {
         if let found {
+            if found.inNoChannel == true { return "\(SourceLabel.of(source)): \(Found.uninvited)" }
             if source == "git" {
                 return "Git: read \(Count.words(found.repos, "repository", "repositories")) and \(found.who(source))."
             }
@@ -836,6 +852,7 @@ public struct RefreshScope: Codable, Sendable {
         let name = SourceLabel.of(source)
         guard ok else { return "\(name): \(error ?? "failed")." }
         guard let found else { return "\(name): refreshed." }
+        if found.inNoChannel == true { return "\(name): \(Found.uninvited)" }
         if source == "git" {
             let repos = Count.words(found.repos, "repository", "repositories")
             return "\(name): read \(repos) again and \(found.who(source))."

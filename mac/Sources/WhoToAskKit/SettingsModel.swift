@@ -185,16 +185,19 @@ public struct SourceAge: Equatable, Sendable, Identifiable {
     // of unknown age when any scope is. A source whose every scope recorded what it found says
     // so, from its newest run with the channels or repositories read added up across its scopes; one with a scope recorded before runs kept that says only
     // when it was indexed, never zeros. A sample source reads as loaded, not indexed. Slack
-    // carries a note while any of its scopes records no conversations. now is the
-    // clock the ages were read at.
+    // carries a note while any of its scopes records no conversations, and one saying what to do
+    // when its app was in no channel, which comes first and stands in for what was found. now is
+    // the clock the ages were read at.
     public static func rows(_ scopes: [IndexScope], sample: Bool = false, now: Date) -> [SourceAge] {
         let verb = sample ? "Loaded" : "Indexed"
         return Dictionary(grouping: scopes, by: \.source).sorted { $0.key < $1.key }.map { source, group in
             let known = group.allSatisfy { $0.ranAt != nil }
             let oldest = group.map(\.ageSeconds).max() ?? 0
+            let newestFirst = group.sorted { $0.ageSeconds < $1.ageSeconds }
             var detail = known ? "\(verb) \(Age.words(oldest))." : "\(verb), time unknown."
-            if !sample, group.allSatisfy({ $0.found != nil }),
-               let found = Found.merged(group.sorted { $0.ageSeconds < $1.ageSeconds }.compactMap(\.found)) {
+            let uninvited = !sample && newestFirst.first?.found?.inNoChannel == true
+            if !sample, !uninvited, group.allSatisfy({ $0.found != nil }),
+               let found = Found.merged(newestFirst.compactMap(\.found)) {
                 let ago = Age.words(oldest)
                 let when = known ? ago.prefix(1).uppercased() + ago.dropFirst() + "." : "Time unknown."
                 detail = "\(found.sentence(source)) \(when)"
@@ -203,7 +206,7 @@ public struct SourceAge: Equatable, Sendable, Identifiable {
                 detail += " \(failure)"
             }
             let lacks = !sample && source == "slack" && group.contains { !$0.conversations }
-            return SourceAge(source: source, detail: detail, note: lacks ? noThreads : nil)
+            return SourceAge(source: source, detail: detail, note: uninvited ? Found.uninvited : lacks ? noThreads : nil)
         }
     }
 
