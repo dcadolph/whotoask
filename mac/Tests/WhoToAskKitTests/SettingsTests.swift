@@ -330,7 +330,7 @@ struct SettingsTests {
         ]
         let got = IndexJob.forTokens(scopes) { all.contains($0) }
         #expect(got == [
-            IndexJob(source: "slack", flags: []),
+            IndexJob(source: "slack", flags: ["--episodes"]),
             IndexJob(source: "teams", flags: []),
             IndexJob(source: "github", flags: ["--repo", "o/a", "--repo", "o/b"]),
             IndexJob(source: "jira", flags: ["--jira-server", "--jira-project", "KAFKA"]),
@@ -339,6 +339,7 @@ struct SettingsTests {
         ])
         #expect(IndexJob.forTokens(Scopes()) { all.contains($0) }.map(\.source) == ["slack", "teams", "pagerduty"])
         #expect(IndexJob.forTokens(scopes) { _ in false }.isEmpty)
+        #expect(got[0].fromStart == IndexJob(source: "slack", flags: ["--episodes", "--full"]))
         scopes.githubRepos = ""
         #expect(IndexJob.forTokens(scopes) { $0 == SecretName.githubToken }
             == [IndexJob(source: "github", flags: ["--github-org", "ignored"])])

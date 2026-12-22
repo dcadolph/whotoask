@@ -26,8 +26,10 @@ guarantees in one place.
   and nowhere else. To take the access away, remove the WhoToAsk app at
   https://myapps.microsoft.com or have an admin delete the registration.
 - Past conversations live beside it at `~/.whotoask/episodes.json`, same permissions,
-  written only when you index with `--episodes`. A conversation record holds who
-  took part, where, when, a link back to it, and the words it matched on. Who spoke
+  written only when you index with `--episodes`. The Mac app always does for Slack,
+  from the first Index Now on. A conversation record holds who
+  took part, where and when, a link back to it, and words from it so that you can
+  search for it. It doesn't hold the full messages. Who spoke
   with whom is information the index alone does not hold, so this is a real
   addition: index without `--episodes` and none of it is written. `WhoToAsk archive
   prune` deletes what is already there.

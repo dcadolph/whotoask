@@ -71,6 +71,10 @@ public struct IndexJob: Equatable, Sendable {
     // flags are the index flags, one argument per element.
     public let flags: [String]
 
+    // fromStart is the job reading everything again rather than what changed since its last run.
+    // The core leaves the flag out of what a refresh replays.
+    public var fromStart: IndexJob { IndexJob(source: source, flags: flags + ["--full"]) }
+
     // forPlace is the job that reads a picked place.
     public static func forPlace(_ slot: BookmarkSlot, _ url: URL) -> IndexJob {
         switch slot {
@@ -95,11 +99,12 @@ public struct IndexJob: Equatable, Sendable {
     }
 
     // forTokens lists the jobs for every token source whose secrets are stored and whose scope
-    // is filled in. has reports whether a secret is stored under a name.
+    // is filled in. has reports whether a secret is stored under a name. Slack records its
+    // conversations, since that is the read that credits the people who answer in threads.
     public static func forTokens(_ scopes: Scopes, has: (String) -> Bool) -> [IndexJob] {
         var jobs: [IndexJob] = []
         if has(SecretName.slackToken) {
-            jobs.append(IndexJob(source: "slack", flags: []))
+            jobs.append(IndexJob(source: "slack", flags: ["--episodes"]))
         }
         if SecretName.required(by: "teams").allSatisfy(has) {
             jobs.append(IndexJob(source: "teams", flags: []))
@@ -775,7 +780,7 @@ public final class SettingsModel: ObservableObject {
                 self.busy = "Indexing \(SourceLabel.of(job.source))"
                 self.progress = nil
                 do {
-                    out.append(try await self.index(core, job))
+                    out.append(try await self.index(core, job.fromStart))
                 } catch {
                     guard !self.canceled else { break }
                     out.append("\(SourceLabel.of(job.source)): \(SearchModel.describe(error))")
@@ -1093,6 +1098,10 @@ public final class SettingsModel: ObservableObject {
         }
         return "The index is encrypted on disk. Its key, your tokens, and your picked folders stay in your Keychain."
     }
+
+    // conversations says what the app keeps about Slack conversations on this Mac.
+    public static let conversations = "For Slack, WhoToAsk stores who took part in each conversation, where and "
+        + "when, a link back to it, and words from it so that you can search for it. It doesn't keep the full messages."
 
     // sourceAges says how fresh each recorded source is, as of the last status read.
     public var sourceAges: [SourceAge] {

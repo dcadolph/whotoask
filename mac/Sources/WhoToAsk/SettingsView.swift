@@ -458,12 +458,23 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
+    // fact is a sentence beside its symbol, the symbols in one width so every sentence starts on
+    // the same edge.
+    private func fact(_ text: String, symbol: String) -> some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: symbol).frame(width: 22)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
     // privacy says how the index is kept and holds the actions that remove what WhoToAsk keeps.
     private var privacy: some View {
         Form {
             Section {
-                Label(model.privacy, systemImage: model.status?.sealed == true ? "lock.fill" : "lock.open")
-                    .fixedSize(horizontal: false, vertical: true)
+                fact(model.privacy, symbol: model.status?.sealed == true ? "lock.fill" : "lock.open")
+                fact(SettingsModel.conversations, symbol: "bubble.left.and.bubble.right")
             }
             Section {
                 HStack {
