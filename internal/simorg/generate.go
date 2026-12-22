@@ -28,6 +28,10 @@ type Spec struct {
 	// ChatterPerChannel is how many loose off-topic messages surround them,
 	// which is the noise ranking has to see past.
 	ChatterPerChannel int
+	// ThreadOwners has each subject's owner speak only by answering other
+	// people's questions in threads, never at the top of a channel, which is how
+	// many of the people who know a subject best are heard at all.
+	ThreadOwners bool
 	// NoArchive builds an index without the archive: thread replies still fold into the
 	// searchable body, but nothing is retained verbatim. It measures the recall
 	// a first-time user gets, which the archived build does not.
@@ -535,14 +539,18 @@ type thread struct {
 	id string
 	// ts is the parent timestamp.
 	ts string
+	// sec is the parent's epoch second, which the answer is timed from.
+	sec int
+	// parent is the opening message as the channel history holds it.
+	parent map[string]any
 	// problem is the question the thread opens with.
 	problem string
 	// asker is the person who raised it.
 	asker person
 	// helper is the person who resolved it.
 	helper person
-	// subject indexes into subjects.
-	subject int
+	// answer is what the helper replied.
+	answer string
 }
 
 // generateHistory fills every channel with threads that resolve and chatter
@@ -575,6 +583,28 @@ func generateHistory(
 		}
 		words := subjects[subject].Words
 		var msgs []map[string]any
+		planted := 0
+
+		// plant opens a thread at the current time that asker raises and helper
+		// answers, and records it as a recall question with a known answer.
+		plant := func(asker, helper person, marker, problem, answer string) {
+			sec := ts
+			parent := slackThreadAt(asker.id, problem, sec, 1, []string{helper.id}, sec+replyDelay)
+			msgs = append(msgs, parent)
+			count += 2
+			planted++
+			parentTS := fmt.Sprintf("%d.000100", sec)
+			threads = append(threads, thread{
+				id:      "slack:" + channelID + ":" + parentTS,
+				ts:      parentTS,
+				sec:     sec,
+				parent:  parent,
+				problem: marker,
+				asker:   asker,
+				helper:  helper,
+				answer:  answer,
+			})
+		}
 
 		// Each owner is fluent in their own subject and says its words often,
 		// which is the signal ranking is supposed to find. They speak their
@@ -588,6 +618,18 @@ func generateHistory(
 			}
 			ownWords := subjects[o.subject].Words
 			for k := range ownerFluency {
+				if spec.ThreadOwners {
+					ts += 3600
+					asker := people[rng.Intn(len(people))]
+					for asker.id == o.who.id {
+						asker = people[rng.Intn(len(people))]
+					}
+					marker := fmt.Sprintf("%s-%03d-%02d", ownWords[0], i, spec.ThreadsPerChannel+planted)
+					plant(asker, o.who, marker,
+						marker+" is acting up again, "+sentence(rng, fillers.Chatter, ownWords),
+						sentenceCovering(rng, fillers.Owner, ownWords, k))
+					continue
+				}
 				ts += 600
 				msgs = append(msgs, slackMessageAt(o.who.id,
 					sentenceCovering(rng, fillers.Owner, ownWords, k), ts))
@@ -623,18 +665,8 @@ func generateHistory(
 			marker := fmt.Sprintf("%s-%03d-%02d", words[0], i, t)
 			problem := fmt.Sprintf("%s is acting up again, %s",
 				marker, sentence(rng, fillers.Owner, words))
-			parentTS := fmt.Sprintf("%d.000100", ts)
-			msgs = append(msgs, slackThreadAt(asker.id, problem, ts, 2,
-				[]string{helper.id}, ts+900))
-			count += 3
-			threads = append(threads, thread{
-				id:      "slack:" + channelID + ":" + parentTS,
-				ts:      parentTS,
-				problem: marker,
-				asker:   asker,
-				helper:  helper,
-				subject: subject,
-			})
+			plant(asker, helper, marker, problem,
+				"try clearing the "+words[1]+" and rerunning, that fixed it last time")
 		}
 		history[channelID] = msgs
 	}
@@ -671,6 +703,9 @@ var fillers = struct {
 		"saw something odd with the %s %s, ignoring it now",
 	},
 }
+
+// replyDelay is how many seconds after a question its answer lands.
+const replyDelay = 900
 
 // ownerFluency is how many messages an owner writes about their own subject.
 const ownerFluency = 12
@@ -783,11 +818,11 @@ func slackServerFor(
 	}
 	replies := make(map[string][]map[string]any, len(threads))
 	for _, t := range threads {
-		replies[t.ts] = []map[string]any{
-			slackMessage(t.asker.id, t.problem+" is failing again", time.Now()),
-			slackMessage(t.helper.id, "try clearing the "+subjects[t.subject].Words[1]+
-				" and rerunning, that fixed it last time", time.Now()),
-		}
+		// Slack leads a thread with its parent exactly as the history holds it,
+		// and gives every message in a channel its own timestamp.
+		answer := slackMessageAt(t.helper.id, t.answer, t.sec+replyDelay)
+		answer["thread_ts"] = t.ts
+		replies[t.ts] = []map[string]any{t.parent, answer}
 	}
 
 	mux := http.NewServeMux()
