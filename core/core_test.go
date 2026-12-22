@@ -1735,7 +1735,7 @@ func TestEveryExportedCallRescues(t *testing.T) {
 	want := []string{"Open", "Ask", "Search", "People", "Person", "Departure", "Subjects", "Subject", "MarkSubject", "UnmarkSubject",
 		"Channels", "Channel", "Teams", "Team", "Coverage", "AreaChoices", "MyRecord", "ClaimSelf",
 		"ForgetPerson", "Recall", "Status", "ChangesSince", "Index",
-		"Refresh", "ForgetScopes", "ImportSample", "TokenHelp", "Wipe", "TeamsSignInStart", "TeamsSignInFinish",
+		"Refresh", "ForgetScopes", "ImportSample", "TokenHelp", "SiteAddress", "Wipe", "TeamsSignInStart", "TeamsSignInFinish",
 		"History", "RecordAsk", "RemoveFromHistory", "ClearHistory",
 		"Saved", "Pin", "Unpin", "MovePin", "RenameGroup", "SaveAsk", "UnsaveAsk",
 		"Page", "CreatePage", "EditPage", "DeletePage", "AddToPage", "RemoveFromPage"}

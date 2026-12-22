@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/httputil"
 	"github.com/dcadolph/whotoask/internal/prompt"
 	"github.com/dcadolph/whotoask/internal/secret"
+	"github.com/dcadolph/whotoask/internal/siteaddr"
 	"github.com/dcadolph/whotoask/internal/slack"
 	"github.com/dcadolph/whotoask/internal/tokenhelp"
 )
@@ -32,6 +32,8 @@ type credField struct {
 	label string
 	// secret reads the value without echo when true.
 	secret bool
+	// site marks a site address, which is tidied before it is checked and saved.
+	site bool
 	// hint is a short format reminder shown with the prompt, e.g. "starts with xoxb-".
 	hint string
 	// minted marks a value the source's sign-in mints rather than one the user
@@ -264,7 +266,7 @@ func jiraSpec() sourceSpec {
 		summary: summary,
 		steps:   tokenSteps("jira", false),
 		creds: []credField{
-			{env: jiraURLEnv, label: "Jira site URL", hint: "https://your-site.atlassian.net"},
+			{env: jiraURLEnv, label: "Jira site URL", site: true, hint: "https://your-site.atlassian.net"},
 			{env: jiraEmailEnv, label: "Atlassian account email", hint: "you@example.com"},
 			{env: jiraTokenEnv, label: "Jira API token", secret: true},
 		},
@@ -278,7 +280,7 @@ func jiraSpec() sourceSpec {
 			summary: summary,
 			steps:   tokenSteps("jira", true),
 			creds: []credField{
-				{env: jiraURLEnv, label: "Jira site URL", hint: "https://jira.company.com"},
+				{env: jiraURLEnv, label: "Jira site URL", site: true, hint: "https://jira.company.com"},
 				{env: jiraTokenEnv, label: "Jira personal access token", secret: true},
 			},
 			authFix: "Check the token has not expired and the URL is the address you open Jira at.",
@@ -299,7 +301,7 @@ func confluenceSpec() sourceSpec {
 		summary: summary,
 		steps:   tokenSteps("confluence", false),
 		creds: []credField{
-			{env: confluenceURLEnv, label: "Confluence site URL", hint: "https://your-site.atlassian.net"},
+			{env: confluenceURLEnv, label: "Confluence site URL", site: true, hint: "https://your-site.atlassian.net"},
 			{env: confluenceEmailEnv, label: "Atlassian account email", hint: "you@example.com"},
 			{env: confluenceTokenEnv, label: "Confluence API token", secret: true},
 		},
@@ -314,7 +316,7 @@ func confluenceSpec() sourceSpec {
 			summary: summary,
 			steps:   tokenSteps("confluence", true),
 			creds: []credField{
-				{env: confluenceURLEnv, label: "Confluence site URL", hint: "https://confluence.company.com"},
+				{env: confluenceURLEnv, label: "Confluence site URL", site: true, hint: "https://confluence.company.com"},
 				{env: confluenceTokenEnv, label: "Confluence personal access token", secret: true},
 			},
 			authFix: "Check the token has not expired and the URL is the address you open Confluence at.",
@@ -603,9 +605,27 @@ func collect(ui *prompt.IO, store *secret.Store, spec sourceSpec) (map[string]st
 		if v == "" {
 			return nil, fmt.Errorf("%w: %s is required", ErrBadArgs, cf.env)
 		}
+		if cf.site {
+			v = cleanSite(ui, v, spec.server == nil)
+		}
 		creds[cf.env] = v
 	}
 	return creds, nil
+}
+
+// cleanSite tidies the site address v and says what it will use when that
+// differs from what was typed. own is true when the person said the company runs
+// the site itself, which an address on Atlassian's cloud contradicts.
+func cleanSite(ui *prompt.IO, v string, own bool) string {
+	site := siteaddr.Clean(v)
+	if site.URL != v {
+		ui.Detail("Using %s", site.URL)
+	}
+	if own && site.Cloud {
+		ui.Warn("Addresses ending in .atlassian.net are Cloud sites. " +
+			"Run this again and answer no to Server or Data Center for this one.")
+	}
+	return site.URL
 }
 
 // persistCreds offers to store the collected credentials in the keychain so
@@ -966,7 +986,7 @@ func credsSet(spec sourceSpec) bool {
 	if allCredsSet(spec.creds) {
 		return true
 	}
-	if spec.server != nil && allCredsSet(spec.server.creds) && !atlassianCloud(secret.Resolve(spec.creds[0].env)) {
+	if spec.server != nil && allCredsSet(spec.server.creds) && !siteaddr.Clean(secret.Resolve(spec.creds[0].env)).Cloud {
 		return true
 	}
 	if spec.id == "confluence" {
@@ -974,12 +994,6 @@ func credsSet(spec sourceSpec) bool {
 			secret.Resolve(jiraTokenEnv) != ""
 	}
 	return false
-}
-
-// atlassianCloud reports whether site is on Atlassian's own cloud address.
-func atlassianCloud(site string) bool {
-	u, err := url.Parse(strings.TrimSpace(site))
-	return err == nil && strings.HasSuffix(strings.ToLower(u.Hostname()), ".atlassian.net")
 }
 
 // allCredsSet reports whether every field resolves to a non-empty value.

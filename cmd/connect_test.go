@@ -662,3 +662,47 @@ func TestCredsSetServer(t *testing.T) {
 		})
 	}
 }
+
+// TestCollectSite verifies the wizard tidies a typed site address, says so, and
+// warns about a cloud address on a site said to be the company's own.
+func TestCollectSite(t *testing.T) {
+	for _, e := range []string{jiraURLEnv, jiraEmailEnv, jiraTokenEnv} {
+		t.Setenv(e, "")
+	}
+	tests := []struct {
+		Spec      sourceSpec
+		In        string
+		WantURL   string
+		WantShown string
+		WantWarn  bool
+	}{{ // Test 0: A pasted cloud page is cut back to its site.
+		Spec: jiraSpec(), In: "acme.atlassian.net/jira/software\nann@example.invalid\ntoken\n",
+		WantURL: "https://acme.atlassian.net", WantShown: "Using https://acme.atlassian.net",
+	}, { // Test 1: A company's own site keeps its path.
+		Spec: *jiraSpec().server, In: "https://company.com/jira/\ntoken\n",
+		WantURL: "https://company.com/jira", WantShown: "Using https://company.com/jira",
+	}, { // Test 2: A cloud address on the company's own site gets the warning.
+		Spec: *jiraSpec().server, In: "https://acme.atlassian.net\ntoken\n",
+		WantURL: "https://acme.atlassian.net", WantWarn: true,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			var shown strings.Builder
+			ui := prompt.New(strings.NewReader(test.In), &shown, &shown)
+			store := secret.NewWith(&testKeychain{data: map[string]string{}})
+			creds, err := collect(ui, store, test.Spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if creds[jiraURLEnv] != test.WantURL {
+				t.Errorf("address = %q, want %q", creds[jiraURLEnv], test.WantURL)
+			}
+			if !strings.Contains(shown.String(), test.WantShown) {
+				t.Errorf("the wizard did not say %q:\n%s", test.WantShown, shown.String())
+			}
+			if got := strings.Contains(shown.String(), "are Cloud sites"); got != test.WantWarn {
+				t.Errorf("warned = %v, want %v:\n%s", got, test.WantWarn, shown.String())
+			}
+		})
+	}
+}

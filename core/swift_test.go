@@ -195,6 +195,7 @@ func TestSwiftFixtures(t *testing.T) {
 		{"import_sample", func() (string, error) { return sampled.ImportSample(sample, now.Unix()) }},
 		{"status_sample", func() (string, error) { return sampled.Status(now.Unix() + 180) }},
 		{"token_help", TokenHelp},
+		{"site_address", func() (string, error) { return SiteAddress("acme.atlassian.net/wiki/spaces/ENG") }},
 		{"status_teams_signin", func() (string, error) { return signedIn.Status(now.Unix() + 60) }},
 	}
 	// The calls run in order because index, refresh, and wipe share one directory.

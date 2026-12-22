@@ -38,6 +38,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/recall"
 	"github.com/dcadolph/whotoask/internal/resolve"
+	"github.com/dcadolph/whotoask/internal/siteaddr"
 	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/tokenhelp"
 	"github.com/dcadolph/whotoask/internal/util"
@@ -1951,6 +1952,14 @@ func (h *Handle) saveSample(ix *index.Index, eps *episode.Store, reload bool, no
 func TokenHelp() (out string, err error) {
 	defer rescue("token help", &err)
 	return toJSON(tokenhelp.All())
+}
+
+// SiteAddress returns, as JSON, the Jira or Confluence site address raw as it is
+// saved, tidied the way the connect wizard tidies it, and whether the site is on
+// Atlassian's own cloud.
+func SiteAddress(raw string) (out string, err error) {
+	defer rescue("site address", &err)
+	return toJSON(siteaddr.Clean(raw))
 }
 
 // wipeView is the JSON shape Wipe returns.
