@@ -2,6 +2,7 @@ package httputil
 
 import (
 	"context"
+	"fmt"
 	"testing"
 )
 
@@ -49,5 +50,29 @@ func TestGetRefusesABadURL(t *testing.T) {
 	if err == nil {
 		t.Fatalf("a malformed url built a request: %v", req)
 		return
+	}
+}
+
+// TestAsked verifies an address is shown without its query, fragment, user, or
+// password.
+func TestAsked(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		In         string
+		WantResult string
+	}{{ // Test 0: Everything private or noisy goes.
+		In: "https://me:secret@x.test/jira/rest?jql=a#b", WantResult: "https://x.test/jira/rest",
+	}, { // Test 1: A plain address is kept.
+		In: "http://x.test:8080/a", WantResult: "http://x.test:8080/a",
+	}, { // Test 2: An address that does not parse is dropped.
+		In: "http://x.test/%zz",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if got := Asked(test.In); got != test.WantResult {
+				t.Errorf("Asked = %q, want %q", got, test.WantResult)
+			}
+		})
 	}
 }

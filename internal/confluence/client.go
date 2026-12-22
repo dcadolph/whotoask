@@ -6,6 +6,7 @@ package confluence
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -109,16 +110,16 @@ func NewServer(siteURL, token string, opts ...Option) *Client {
 	if siteURL == "" {
 		panic("confluence: NewServer requires a siteURL")
 	}
-	auth := ""
+	auth, pingPath := "", apiBaseServer+"/space?limit=1"
 	if token != "" {
-		auth = "Bearer " + token
+		auth, pingPath = "Bearer "+token, apiBaseServer+"/user/current"
 	}
 	c := &Client{
 		baseURL:    strings.TrimRight(siteURL, "/"),
 		auth:       auth,
 		searchPath: apiBaseServer + "/content/search",
 		userPath:   apiBaseServer + "/user/current",
-		pingPath:   apiBaseServer + "/space?limit=1",
+		pingPath:   pingPath,
 		http:       httputil.NewClient(apiTimeout),
 		maxRetries: 3,
 	}
@@ -291,6 +292,11 @@ func (c *Client) Pages(ctx context.Context, q Query) ([]Page, error) {
 	if c.cloud && strings.TrimSpace(q.CQL) == "" && q.Since.IsZero() {
 		return c.enumerateV2(ctx, q.Spaces, q.Max)
 	}
+	if !c.cloud {
+		if err := c.checkToken(ctx); err != nil {
+			return nil, err
+		}
+	}
 	// An incremental read formats its watermark as a wall-clock the server
 	// reads in the user's profile timezone, so convert the instant into that
 	// zone first. Failing to learn the zone leaves the time as given, which is
@@ -301,6 +307,23 @@ func (c *Client) Pages(ctx context.Context, q Query) ([]Page, error) {
 		}
 	}
 	return c.searchCQL(ctx, buildCQL(q), q.Max)
+}
+
+// checkToken returns the refusal when a Server or Data Center site rejects the
+// token. Such a site can go on to search as an anonymous visitor and answer with
+// nothing, which reads as an empty site, and only the current-user endpoint says
+// the token is bad. Any other failure is left for the search to report.
+func (c *Client) checkToken(ctx context.Context) error {
+	if c.auth == "" {
+		return nil
+	}
+	err := c.Ping(ctx)
+	var status *httputil.StatusError
+	if errors.As(err, &status) &&
+		(status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden) {
+		return err
+	}
+	return nil
 }
 
 // buildCQL renders a query as a CQL string: an explicit override, or a space
@@ -725,21 +748,20 @@ func (c *Client) Whoami(ctx context.Context) (User, error) {
 }
 
 // Ping verifies the site is reachable and, when authenticated, that the
-// credentials work. Cloud checks the current user; an anonymous Server
-// connection checks a space listing, since the current-user endpoint needs
+// credentials work. A connection with credentials checks the current user; an
+// anonymous Server connection checks a space listing, since the current-user endpoint needs
 // auth. It returns nil on success, a *httputil.StatusError for a non-200
-// status, or the transport error when the site is unreachable.
+// status, a *httputil.WebPageError when the address is a page of the site, or
+// the transport error when the site is unreachable.
 func (c *Client) Ping(ctx context.Context) error {
-	endpoint := c.baseURL + c.pingPath
-	resp, _, err := httputil.Do(ctx, c.http, c.maxRetries, nil, httputil.Get(ctx, endpoint, "Authorization", c.auth, "Accept", "application/json"))
+	var body json.RawMessage
+	err := httputil.GetJSON(ctx, c.http, c.maxRetries, c.baseURL+c.pingPath, &body,
+		"Authorization", c.auth, "Accept", "application/json")
 	if errors.Is(err, httputil.ErrRateLimited) {
 		return fmt.Errorf("confluence ping: %w", ErrRateLimited)
 	}
 	if err != nil {
 		return fmt.Errorf("confluence ping: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return &httputil.StatusError{Code: resp.StatusCode}
 	}
 	return nil
 }

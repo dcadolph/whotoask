@@ -4,12 +4,14 @@
 package httputil
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -25,11 +27,39 @@ var ErrRateLimited = errors.New("httputil: rate limited")
 type StatusError struct {
 	// Code is the HTTP status code the server returned.
 	Code int
+	// URL is the address that was asked, without its query, empty when the
+	// caller did not say.
+	URL string
 }
 
 // Error describes the unexpected status.
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("unexpected status %d", e.Code)
+}
+
+// WebPageError reports a web page where an API answer was expected, which is
+// what a site sends for an address that is one of its pages or for a visitor it
+// wants to sign in.
+type WebPageError struct {
+	// URL is the address that was asked, without its query.
+	URL string
+}
+
+// Error names the address that answered with a web page.
+func (e *WebPageError) Error() string {
+	return fmt.Sprintf("%s answered with a web page, not data", e.URL)
+}
+
+// Asked returns endpoint as a message may show it: without its query, its
+// fragment, or any user and password in it. It is empty for an address that
+// does not parse.
+func Asked(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return ""
+	}
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	return u.String()
 }
 
 // maxResponseBytes bounds a response body read so a hostile or broken server
@@ -143,9 +173,9 @@ func Sleep(ctx context.Context, d time.Duration) error {
 // An odd trailing name with no value is ignored rather than panicking: a header
 // missing from an outgoing request is a far smaller problem than a crash in a
 // connector midway through a long read.
-func Get(ctx context.Context, url string, headers ...string) func() (*http.Request, error) {
+func Get(ctx context.Context, endpoint string, headers ...string) func() (*http.Request, error) {
 	return func() (*http.Request, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
 			return nil, fmt.Errorf("new request: %w", err)
 		}
@@ -161,9 +191,9 @@ func Get(ctx context.Context, url string, headers ...string) func() (*http.Reque
 // GetJSON fetches endpoint and decodes the JSON body into out, retrying on HTTP
 // 429 up to retries. Headers are passed as alternating name and value.
 //
-// It reports the three failures every caller has to tell apart, and no more:
-// ErrRateLimited when the retries ran out, a *StatusError for any non-200, and
-// the transport or decode error otherwise. Naming the source and labeling the
+// It reports the four failures every caller has to tell apart, and no more:
+// ErrRateLimited when the retries ran out, a *StatusError for any non-200, a
+// *WebPageError for a page of HTML, and the transport or decode error otherwise. Naming the source and labeling the
 // path is left to the caller, since that is the only part each API client does
 // differently.
 func GetJSON(ctx context.Context, d Doer, retries int, endpoint string, out any, headers ...string) error {
@@ -172,12 +202,15 @@ func GetJSON(ctx context.Context, d Doer, retries int, endpoint string, out any,
 		return err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return &StatusError{Code: resp.StatusCode}
+		return &StatusError{Code: resp.StatusCode, URL: Asked(endpoint)}
 	}
 	if out == nil {
 		return nil
 	}
 	if err := json.Unmarshal(body, out); err != nil {
+		if bytes.HasPrefix(bytes.TrimSpace(body), []byte("<")) {
+			return &WebPageError{URL: Asked(endpoint)}
+		}
 		return fmt.Errorf("decode: %w", err)
 	}
 	return nil

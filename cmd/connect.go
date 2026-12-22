@@ -1018,6 +1018,11 @@ func explainAuthError(spec sourceSpec, err error) string {
 		return "No answer came back from the browser within five minutes. Run connect on the machine " +
 			"that has your browser, then try again."
 	}
+	var page *httputil.WebPageError
+	if errors.As(err, &page) {
+		return fmt.Sprintf("Got a web page, not data, at %s. Check the site URL is the address you open "+
+			"%s at, not one of its pages.", page.URL, spec.title)
+	}
 	var se *httputil.StatusError
 	if errors.As(err, &se) {
 		switch se.Code {

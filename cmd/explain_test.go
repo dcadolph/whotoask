@@ -32,7 +32,13 @@ func TestExplainSourceError(t *testing.T) {
 	}, { // Test 3: A 500 is not remapped; the caller sees the original.
 		In:       fmt.Errorf("wrap: %w", &httputil.StatusError{Code: http.StatusInternalServerError}),
 		WantAuth: false,
-	}, { // Test 4: A non-status error passes through unchanged.
+	}, { // Test 4: A 404 names the address that was asked.
+		In:       fmt.Errorf("wrap: %w", &httputil.StatusError{Code: http.StatusNotFound, URL: "https://x.test/a"}),
+		WantAuth: true, WantHas: []string{"404", "https://x.test/a"},
+	}, { // Test 5: A web page names the address that was asked.
+		In:       fmt.Errorf("wrap: %w", &httputil.WebPageError{URL: "https://x.test/browse/A-1"}),
+		WantAuth: true, WantHas: []string{"Jira", "web page", "https://x.test/browse/A-1"},
+	}, { // Test 6: A non-status error passes through unchanged.
 		In: errors.New("dial tcp: connection refused"), WantAuth: false,
 	}}
 	for testNum, test := range tests {

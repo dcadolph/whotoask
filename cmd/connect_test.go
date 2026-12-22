@@ -194,11 +194,12 @@ func TestExplainAuthError(t *testing.T) {
 		Name         string
 		Err          error
 		WantContains string
-	}{ // Test 0-7: the status, sign-in, and error mappings.
+	}{ // Test 0-8: the status, sign-in, and error mappings.
 		{Name: "unauthorized", Err: &httputil.StatusError{Code: 401}, WantContains: "recreate the token"},
 		{Name: "forbidden", Err: &httputil.StatusError{Code: 403}, WantContains: "recreate the token"},
 		{Name: "notfound", Err: &httputil.StatusError{Code: 404}, WantContains: "404"},
 		{Name: "teapot", Err: &httputil.StatusError{Code: 418}, WantContains: "418"},
+		{Name: "webpage", Err: &httputil.WebPageError{URL: "https://x.test/a"}, WantContains: "https://x.test/a"},
 		{Name: "slack", Err: slack.ErrAPI, WantContains: "recreate the token"},
 		{Name: "transport", Err: errors.New("dial tcp: no route to host"), WantContains: "Could not reach"},
 		{

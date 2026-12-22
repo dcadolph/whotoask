@@ -331,8 +331,8 @@ func TestForgetSelf(t *testing.T) {
 // selfJira serves a fake Jira Server site holding one issue assigned to
 // assignee and reported by Ann, whose current user is me@x.com, and that
 // answers only the bearer
-// token good. With refuseMe set the current-user call alone fails.
-func selfJira(t *testing.T, assignee string, refuseMe bool) string {
+// token good. With failMe set the current-user call alone fails.
+func selfJira(t *testing.T, assignee string, failMe bool) string {
 	t.Helper()
 	fake := &fakeapi.Jira{ServerMode: true, Issues: []fakeapi.JiraIssue{{
 		Key: "PAY-1", Summary: "ledger retries", AssigneeEmail: assignee, ReporterEmail: "ann@x.com", ProjectKey: "PAY",
@@ -346,9 +346,12 @@ func selfJira(t *testing.T, assignee string, refuseMe bool) string {
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer good" ||
-			(refuseMe && strings.HasSuffix(r.URL.Path, "/myself")) {
+		if r.Header.Get("Authorization") != "Bearer good" {
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if failMe && strings.HasSuffix(r.URL.Path, "/myself") {
+			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 		proxy.ServeHTTP(w, r)
@@ -366,7 +369,7 @@ func TestIndexTiesSelf(t *testing.T) {
 	tests := []struct {
 		Before   *SelfRecord
 		Assignee string
-		RefuseMe bool
+		FailMe   bool
 		Sample   bool
 		WantTie  SelfTie
 		WantLog  string
@@ -384,14 +387,14 @@ func TestIndexTiesSelf(t *testing.T) {
 		Assignee: "me@x.com", WantTie: SelfTie{Conflict: []string{"github", "jira"}},
 	}, { // Test 4: A failed call keeps the earlier answer and the index still builds.
 		Before:   &SelfRecord{Sources: map[string]SelfEntry{"jira": {Person: "jira:me", At: selfAt.Add(-time.Hour)}}},
-		Assignee: "me@x.com", RefuseMe: true,
+		Assignee: "me@x.com", FailMe: true,
 		WantTie: SelfTie{Person: "jira:me", Via: []string{"jira"}, At: selfAt.Add(-time.Hour)},
 		WantLog: "warning: jira did not say whose sign-in this is",
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
 			t.Parallel()
-			site := selfJira(t, test.Assignee, test.RefuseMe)
+			site := selfJira(t, test.Assignee, test.FailMe)
 			dir := Dir(t.TempDir())
 			st := NewStore(dir, nil)
 			if test.Before != nil {

@@ -103,15 +103,15 @@ func NewServer(baseURL, token string, opts ...Option) *Client {
 	if baseURL == "" {
 		panic("jira: NewServer requires a baseURL")
 	}
-	auth := ""
+	auth, pingPath := "", apiBaseServer+"/serverInfo"
 	if token != "" {
-		auth = "Bearer " + token
+		auth, pingPath = "Bearer "+token, apiBaseServer+"/myself"
 	}
 	c := &Client{
 		baseURL:    strings.TrimRight(baseURL, "/"),
 		auth:       auth,
 		searchPath: apiBaseServer + "/search",
-		pingPath:   apiBaseServer + "/serverInfo",
+		pingPath:   pingPath,
 		userPath:   apiBaseServer + "/myself",
 		http:       httputil.NewClient(apiTimeout),
 		maxRetries: 3,
@@ -283,7 +283,27 @@ func (c *Client) Search(ctx context.Context, jql string, max int) ([]Issue, erro
 	if c.tokenPaging {
 		return c.searchToken(ctx, jql, max)
 	}
+	if err := c.checkToken(ctx); err != nil {
+		return nil, err
+	}
 	return c.searchOffset(ctx, jql, max)
+}
+
+// checkToken returns the refusal when a Server or Data Center site rejects the
+// token. Such a site can go on to search as an anonymous visitor and answer with
+// nothing, which reads as an empty site, and only the current-user endpoint says
+// the token is bad. Any other failure is left for the search to report.
+func (c *Client) checkToken(ctx context.Context) error {
+	if c.auth == "" {
+		return nil
+	}
+	err := c.Ping(ctx)
+	var status *httputil.StatusError
+	if errors.As(err, &status) &&
+		(status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden) {
+		return err
+	}
+	return nil
 }
 
 // searchToken pages the Cloud enhanced-search endpoint, which returns an opaque
@@ -398,18 +418,17 @@ func (c *Client) Whoami(ctx context.Context) (User, error) {
 // credentials work. It uses the current-user endpoint for an authenticated
 // connection and the public server-info endpoint for an anonymous one. It
 // returns nil on success, a *httputil.StatusError for a non-200 status such as
-// 401 for bad credentials, or the transport error when the site is unreachable.
+// 401 for bad credentials, a *httputil.WebPageError when the address is a page
+// of the site, or the transport error when the site is unreachable.
 func (c *Client) Ping(ctx context.Context) error {
-	endpoint := c.baseURL + c.pingPath
-	resp, _, err := httputil.Do(ctx, c.http, c.maxRetries, nil, httputil.Get(ctx, endpoint, "Authorization", c.auth, "Accept", "application/json"))
+	var body json.RawMessage
+	err := httputil.GetJSON(ctx, c.http, c.maxRetries, c.baseURL+c.pingPath, &body,
+		"Authorization", c.auth, "Accept", "application/json")
 	if errors.Is(err, httputil.ErrRateLimited) {
 		return fmt.Errorf("jira ping: %w", ErrRateLimited)
 	}
 	if err != nil {
 		return fmt.Errorf("jira ping: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return &httputil.StatusError{Code: resp.StatusCode}
 	}
 	return nil
 }

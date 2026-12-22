@@ -40,6 +40,12 @@ func FetchSource(
 // a scope otherwise surfaces as a bare status code next to an internal API
 // path, which tells a user nothing about what to do. Other errors pass through.
 func ExplainSourceError(source, tokenEnv string, err error) error {
+	var page *httputil.WebPageError
+	if errors.As(err, &page) {
+		return fmt.Errorf(
+			"%w: %s answered with a web page, not data, at %s. Check the site URL is the address you "+
+				"open %s at, not one of its pages", ErrAuth, source, page.URL, source)
+	}
 	var se *httputil.StatusError
 	if !errors.As(err, &se) {
 		return err
@@ -51,9 +57,13 @@ func ExplainSourceError(source, tokenEnv string, err error) error {
 				"lacks the read access this needs. Recreate it and set %s, then try again",
 			ErrAuth, source, se.Code, tokenEnv, tokenEnv)
 	case http.StatusNotFound:
+		at := ""
+		if se.URL != "" {
+			at = " at " + se.URL
+		}
 		return fmt.Errorf(
-			"%w: %s returned not found (HTTP 404). Check the site URL is the root with no path, and "+
-				"that the names you scoped to exist", ErrAuth, source)
+			"%w: %s returned not found (HTTP 404)%s. Check the site URL is the root with no path, and "+
+				"that the names you scoped to exist", ErrAuth, source, at)
 	}
 	return err
 }
