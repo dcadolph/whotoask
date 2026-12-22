@@ -160,7 +160,7 @@ public struct SourceCard: Identifiable, Equatable, Sendable {
         if !slots.isEmpty {
             return slots.contains(where: placed.contains) ? .setUp : .notSetUp
         }
-        guard SecretName.required(by: source).allSatisfy(saved.contains) else {
+        guard SecretName.required(by: source, in: scopes).allSatisfy(saved.contains) else {
             // A card that signs in and holds everything a person types needs only the sign-in.
             if !signedIn.isEmpty, secrets.allSatisfy(saved.contains) {
                 return .needs("Needs sign-in")

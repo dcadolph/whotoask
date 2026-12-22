@@ -106,7 +106,7 @@ public struct IndexJob: Equatable, Sendable {
         if has(SecretName.slackToken) {
             jobs.append(IndexJob(source: "slack", flags: ["--episodes"]))
         }
-        if SecretName.required(by: "teams").allSatisfy(has) {
+        if SecretName.required(by: "teams", in: scopes).allSatisfy(has) {
             jobs.append(IndexJob(source: "teams", flags: []))
         }
         if has(SecretName.githubToken) {
@@ -119,12 +119,12 @@ public struct IndexJob: Equatable, Sendable {
             }
         }
         let projects = list(scopes.jiraProjects)
-        if has(SecretName.jiraURL), has(SecretName.jiraToken), !projects.isEmpty {
+        if SecretName.required(by: "jira", in: scopes).allSatisfy(has), !projects.isEmpty {
             let server = scopes.jiraServer ? ["--jira-server"] : []
             jobs.append(IndexJob(source: "jira", flags: server + projects.flatMap { ["--jira-project", $0] }))
         }
         let spaces = list(scopes.confluenceSpaces)
-        if has(SecretName.confluenceURL), has(SecretName.confluenceToken), !spaces.isEmpty {
+        if SecretName.required(by: "confluence", in: scopes).allSatisfy(has), !spaces.isEmpty {
             let server = scopes.confluenceServer ? ["--confluence-server"] : []
             jobs.append(IndexJob(source: "confluence", flags: server + spaces.flatMap { ["--confluence-space", $0] }))
         }
@@ -495,7 +495,7 @@ public final class SettingsModel: ObservableObject {
     // requires leaves every refresh alone. The secret stays if forgetting the scopes fails, so the
     // person can try again. What the source already put in the index stays until Clear Index.
     public func forgetSecret(_ name: String) async {
-        let sources = SourceCard.all.map(\.source).filter { SecretName.required(by: $0).contains(name) }
+        let sources = SourceCard.all.map(\.source).filter { SecretName.required(by: $0, in: scopes).contains(name) }
         await run("Forgetting", cancelable: false) { core in
             for source in sources {
                 try await core.forgetScopes(source)
@@ -808,7 +808,7 @@ public final class SettingsModel: ObservableObject {
     private func unscoped() -> [String] {
         SourceCard.all.compactMap { card in
             guard !card.source.isEmpty,
-                  SecretName.required(by: card.source).allSatisfy({ secrets.get($0) != nil }) else { return nil }
+                  SecretName.required(by: card.source, in: scopes).allSatisfy({ secrets.get($0) != nil }) else { return nil }
             return scopes.need(card.source)?.line
         }
     }
@@ -1027,18 +1027,18 @@ public final class SettingsModel: ObservableObject {
     // record the core keeps, so an automatic refresh nobody watched still shows, and a later
     // success clears it.
     public var refreshFailure: String? {
-        Self.refreshFailure(status?.scopes ?? [], saved: saved)
+        Self.refreshFailure(status?.scopes ?? [], saved: saved, reading: scopes)
     }
 
     // failedSources names the sources that failed their last try, once each and in order, by
     // the same rule as refreshFailure.
     public var failedSources: [String] {
-        Self.failedSources(status?.scopes ?? [], saved: saved)
+        Self.failedSources(status?.scopes ?? [], saved: saved, reading: scopes)
     }
 
-    // refreshFailure says which of scopes failed their last try.
-    static func refreshFailure(_ scopes: [IndexScope], saved: Set<String>) -> String? {
-        let names = failedSources(scopes, saved: saved).map(SourceLabel.of)
+    // refreshFailure says which of scopes failed their last try, by the rule of failedSources.
+    static func refreshFailure(_ scopes: [IndexScope], saved: Set<String>, reading: Scopes) -> String? {
+        let names = failedSources(scopes, saved: saved, reading: reading).map(SourceLabel.of)
         guard !names.isEmpty else { return nil }
         return "Last refresh failed for \(names.joined(separator: ", ")). Open Settings to see why."
     }
@@ -1046,10 +1046,10 @@ public final class SettingsModel: ObservableObject {
     // failedSources returns the sources in scopes whose last try failed, once each and sorted. A
     // source missing a secret it needs stays out: a person who forgot a token did that on purpose
     // and should not be told about it forever, and saving the token again picks the source back
-    // up.
-    static func failedSources(_ scopes: [IndexScope], saved: Set<String>) -> [String] {
+    // up. reading is what Settings has each source read, which says what secrets it needs.
+    static func failedSources(_ scopes: [IndexScope], saved: Set<String>, reading: Scopes) -> [String] {
         let failed = scopes.filter { scope in
-            scope.error != nil && SecretName.required(by: scope.source).allSatisfy(saved.contains)
+            scope.error != nil && SecretName.required(by: scope.source, in: reading).allSatisfy(saved.contains)
         }
         return Set(failed.map(\.source)).sorted()
     }

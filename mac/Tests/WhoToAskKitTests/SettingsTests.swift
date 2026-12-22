@@ -276,7 +276,7 @@ let scopesNotSaved = "This change is not saved because the Keychain has not answ
 // savedNames are the secret names a locked store test keeps a value under before launch.
 let savedNames: Set<String> = [
     SecretName.githubToken, SecretName.jiraURL, SecretName.jiraToken, SecretName.confluenceURL,
-    SecretName.confluenceToken,
+    SecretName.confluenceEmail, SecretName.confluenceToken,
 ]
 
 // savedScopes are the scopes a locked store test keeps in the store before launch.
@@ -325,7 +325,7 @@ struct SettingsTests {
         scopes.confluenceSpaces = "ENG"
         let all: Set<String> = [
             SecretName.slackToken, SecretName.githubToken, SecretName.jiraURL, SecretName.jiraToken,
-            SecretName.confluenceURL, SecretName.confluenceToken, SecretName.pagerdutyToken,
+            SecretName.confluenceURL, SecretName.confluenceEmail, SecretName.confluenceToken, SecretName.pagerdutyToken,
             SecretName.teamsTenant, SecretName.teamsClientID, SecretName.teamsRefreshToken,
         ]
         let got = IndexJob.forTokens(scopes) { all.contains($0) }
@@ -339,6 +339,11 @@ struct SettingsTests {
         ])
         #expect(IndexJob.forTokens(Scopes()) { all.contains($0) }.map(\.source) == ["slack", "teams", "pagerduty"])
         #expect(IndexJob.forTokens(scopes) { _ in false }.isEmpty)
+        // Jira Cloud signs in with an email, so without one it does not run.
+        var cloud = scopes
+        cloud.jiraServer = false
+        #expect(!IndexJob.forTokens(cloud) { all.contains($0) }.map(\.source).contains("jira"))
+        #expect(IndexJob.forTokens(cloud) { all.contains($0) || $0 == SecretName.jiraEmail }.map(\.source).contains("jira"))
         #expect(got[0].fromStart == IndexJob(source: "slack", flags: ["--episodes", "--full"]))
         scopes.githubRepos = ""
         #expect(IndexJob.forTokens(scopes) { $0 == SecretName.githubToken }
@@ -728,7 +733,9 @@ struct SettingsTests {
         #expect(model.lastRun == nil)
 
         model.saveSecret(SecretName.confluenceURL, "https://example.atlassian.net/wiki")
+        model.saveSecret(SecretName.confluenceEmail, "you@example.com")
         model.saveSecret(SecretName.confluenceToken, "token")
+        model.saveSecret(SecretName.jiraEmail, "you@example.com")
         model.saveSecret(SecretName.jiraURL, "https://example.atlassian.net")
         await model.indexAll()
         #expect(model.lines == [github, confluence])
@@ -1018,19 +1025,19 @@ struct SettingsTests {
             IndexScope(source: source, scope: name, ranAt: nil, ageSeconds: 0, attemptedAt: nil, error: error,
                        found: nil)
         }
-        let jira = [SecretName.jiraURL, SecretName.jiraToken]
-        #expect(SettingsModel.refreshFailure([], saved: []) == nil)
-        #expect(SettingsModel.refreshFailure([scope("git", "repo:/a")], saved: []) == nil)
-        #expect(SettingsModel.refreshFailure([scope("git", "repo:/a", error: "lost")], saved: [])
+        let jira = [SecretName.jiraURL, SecretName.jiraEmail, SecretName.jiraToken]
+        #expect(SettingsModel.refreshFailure([], saved: [], reading: Scopes()) == nil)
+        #expect(SettingsModel.refreshFailure([scope("git", "repo:/a")], saved: [], reading: Scopes()) == nil)
+        #expect(SettingsModel.refreshFailure([scope("git", "repo:/a", error: "lost")], saved: [], reading: Scopes())
             == "Last refresh failed for Git. Open Settings to see why.")
         let two = [scope("jira", "project:A", error: "401"), scope("jira", "project:B", error: "401"),
                    scope("git", "repo:/a", error: "lost")]
-        #expect(SettingsModel.refreshFailure(two, saved: Set(jira))
+        #expect(SettingsModel.refreshFailure(two, saved: Set(jira), reading: Scopes())
             == "Last refresh failed for Git, Jira. Open Settings to see why.")
         #expect(SettingsModel.refreshFailure([scope("jira", "project:A", error: "no token")],
-                                             saved: [SecretName.jiraURL]) == nil)
+                                             saved: [SecretName.jiraURL], reading: Scopes()) == nil)
         for source in ["slack", "github", "jira", "confluence", "pagerduty"] {
-            #expect(!SecretName.required(by: source).isEmpty)
+            #expect(!SecretName.required(by: source, in: Scopes()).isEmpty)
         }
     }
 

@@ -34,8 +34,10 @@ public enum SecretName {
     // scopes holds what each token source reads, as JSON. The core never asks for it.
     public static let scopes = "WHOTOASK_APP_SCOPES"
 
-    // required names the secrets source cannot run without, none for a source reading a place.
-    public static func required(by source: String) -> [String] {
+    // required names the secrets source cannot run without under scopes, none for a source reading a
+    // place. Atlassian Cloud signs in with an email and a token, and a site the company runs itself
+    // with a token alone.
+    public static func required(by source: String, in scopes: Scopes) -> [String] {
         switch source {
         case "slack":
             return [slackToken]
@@ -44,9 +46,10 @@ public enum SecretName {
         case "github":
             return [githubToken]
         case "jira":
-            return [jiraURL, jiraToken]
+            return scopes.jiraServer ? [jiraURL, jiraToken] : [jiraURL, jiraEmail, jiraToken]
         case "confluence":
-            return [confluenceURL, confluenceToken]
+            return scopes.confluenceServer
+                ? [confluenceURL, confluenceToken] : [confluenceURL, confluenceEmail, confluenceToken]
         case "pagerduty":
             return [pagerdutyToken]
         default:

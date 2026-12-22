@@ -18,11 +18,11 @@ struct FailedSourceTests {
     @Test func sameSourcesAsTheMenu() {
         let scopes = [Self.scope("slack", error: "401"), Self.scope("git", error: "lost"), Self.scope("git", error: "lost"),
                       Self.scope("jira", error: "no token"), Self.scope("confluence")]
-        let saved = Set(SecretName.required(by: "slack"))
-        #expect(SettingsModel.failedSources(scopes, saved: saved) == ["git", "slack"])
-        #expect(SettingsModel.refreshFailure(scopes, saved: saved)
+        let saved = Set(SecretName.required(by: "slack", in: Scopes()))
+        #expect(SettingsModel.failedSources(scopes, saved: saved, reading: Scopes()) == ["git", "slack"])
+        #expect(SettingsModel.refreshFailure(scopes, saved: saved, reading: Scopes())
             == "Last refresh failed for Git, Slack. Open Settings to see why.")
-        #expect(SettingsModel.failedSources([Self.scope("git")], saved: []).isEmpty)
+        #expect(SettingsModel.failedSources([Self.scope("git")], saved: [], reading: Scopes()).isEmpty)
     }
 
     // Test 1 to 4: The words for none, one, Slack, and two sources.
@@ -48,9 +48,9 @@ struct FailedSourceTests {
         let scopes = [Self.scope("teams", error: "AADSTS70000"), Self.scope("slack", error: "401"),
                       Self.scope("jira", error: "no token")]
         let signedOut: Set<String> = [SecretName.teamsTenant, SecretName.teamsClientID, SecretName.slackToken]
-        #expect(SettingsModel.failedSources(scopes, saved: signedOut) == ["slack"])
+        #expect(SettingsModel.failedSources(scopes, saved: signedOut, reading: Scopes()) == ["slack"])
         let signedIn = signedOut.union([SecretName.teamsRefreshToken])
-        let failed = SettingsModel.failedSources(scopes, saved: signedIn)
+        let failed = SettingsModel.failedSources(scopes, saved: signedIn, reading: Scopes())
         #expect(failed == ["slack", "teams"])
         #expect(failed.filter(ChatApp.sources.contains) == ["slack", "teams"])
         #expect(["git", "teams"].filter(ChatApp.sources.contains) == ["teams"])

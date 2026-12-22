@@ -34,7 +34,7 @@ struct SettingsLayoutTests {
         #expect(cards.flatMap(\.slots) == BookmarkSlot.allCases)
         #expect(SourceCard.stored.count == Set(SourceCard.stored).count)
         for card in cards where !card.source.isEmpty {
-            #expect(Set(SecretName.required(by: card.source)).isSubset(of: card.secrets + card.signedIn), "\(card.title)")
+            #expect(Set(SecretName.required(by: card.source, in: Scopes())).isSubset(of: card.secrets + card.signedIn), "\(card.title)")
         }
         #expect(!SourceCard.stored.contains(SecretName.indexKey))
         #expect(!SourceCard.stored.contains(SecretName.scopes))
@@ -51,7 +51,7 @@ struct SettingsLayoutTests {
         filled.jiraProjects = "KAFKA"
         filled.confluenceSpaces = "ENG"
         let jira = try #require(SourceCard.all.first { $0.source == "jira" })
-        let jiraSaved: Set<String> = [SecretName.jiraURL, SecretName.jiraToken]
+        let jiraSaved: Set<String> = [SecretName.jiraURL, SecretName.jiraEmail, SecretName.jiraToken]
         #expect(jira.state(saved: [], placed: [], scopes: filled) == .notSetUp)
         let noURL: Set<String> = [SecretName.jiraToken, SecretName.jiraEmail]
         #expect(jira.state(saved: noURL, placed: [.git], scopes: filled) == .notSetUp)
@@ -62,9 +62,20 @@ struct SettingsLayoutTests {
         #expect(jira.state(saved: jiraSaved, placed: [], scopes: blank) == .needs("Needs a project"))
 
         let confluence = try #require(SourceCard.all.first { $0.source == "confluence" })
-        let confluenceSaved: Set<String> = [SecretName.confluenceURL, SecretName.confluenceToken]
+        let confluenceSaved: Set<String> = [SecretName.confluenceURL, SecretName.confluenceEmail, SecretName.confluenceToken]
         #expect(confluence.state(saved: confluenceSaved, placed: [], scopes: none) == .needs("Needs a space"))
         #expect(confluence.state(saved: confluenceSaved, placed: [], scopes: filled) == .setUp)
+
+        // A Cloud site needs the email, each card its own, and a site the company runs itself does not.
+        var server = filled
+        server.jiraServer = true
+        server.confluenceServer = true
+        let jiraNoEmail = jiraSaved.subtracting([SecretName.jiraEmail])
+        #expect(jira.state(saved: jiraNoEmail, placed: [], scopes: filled) == .notSetUp)
+        #expect(jira.state(saved: jiraNoEmail, placed: [], scopes: server) == .setUp)
+        let confluenceNoEmail = jiraSaved.union(confluenceSaved).subtracting([SecretName.confluenceEmail])
+        #expect(confluence.state(saved: confluenceNoEmail, placed: [], scopes: filled) == .notSetUp)
+        #expect(confluence.state(saved: confluenceNoEmail, placed: [], scopes: server) == .setUp)
 
         let github = try #require(SourceCard.all.first { $0.source == "github" })
         #expect(github.state(saved: [], placed: [], scopes: none) == .notSetUp)
@@ -104,8 +115,12 @@ struct SettingsLayoutTests {
         everything.githubRepos = "o/a"
         everything.jiraProjects = "A"
         everything.confluenceSpaces = "B"
-        for (n, scopes) in [Scopes(), repos, org, blank, everything].enumerated() {
-            for saved in [Set(SourceCard.entered), Set(SourceCard.stored)] {
+        var server = everything
+        server.jiraServer = true
+        server.confluenceServer = true
+        let noEmail = Set(SourceCard.stored).subtracting([SecretName.jiraEmail, SecretName.confluenceEmail])
+        for (n, scopes) in [Scopes(), repos, org, blank, everything, server].enumerated() {
+            for saved in [Set(SourceCard.entered), Set(SourceCard.stored), noEmail] {
                 let runs = Set(IndexJob.forTokens(scopes) { saved.contains($0) }.map(\.source))
                 for card in SourceCard.all where !card.source.isEmpty {
                     let state = card.state(saved: saved, placed: [], scopes: scopes)
@@ -138,9 +153,9 @@ struct SettingsLayoutTests {
             #expect(teams.state(saved: noID, placed: [], scopes: Scopes()) == .notSetUp, "without \(id)")
         }
         #expect(teams.state(saved: Set(three), placed: [], scopes: Scopes()) == .setUp)
-        #expect(SecretName.required(by: "teams") == three)
+        #expect(SecretName.required(by: "teams", in: Scopes()) == three)
         for card in SourceCard.all where card.signedIn.isEmpty {
-            let all = Set(SourceCard.entered).subtracting(SecretName.required(by: card.source).suffix(1))
+            let all = Set(SourceCard.entered).subtracting(SecretName.required(by: card.source, in: Scopes()).suffix(1))
             #expect(card.state(saved: all, placed: [], scopes: Scopes()) != .needs("Needs sign-in"), "\(card.title)")
         }
     }
