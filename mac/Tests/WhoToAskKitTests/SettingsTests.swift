@@ -394,9 +394,28 @@ struct SettingsTests {
             SourceAge(source: "github", detail: "Indexed, time unknown. Last try failed 5 minutes ago: bad token."),
             SourceAge(source: "jira", detail: "Indexed, time unknown."),
             SourceAge(source: "pagerduty", detail: "Indexed just now. Last try failed: boom."),
-            SourceAge(source: "slack", detail: "Indexed 2 minutes ago."),
+            SourceAge(source: "slack", detail: "Indexed 2 minutes ago.", note: SourceAge.noThreads),
         ])
         #expect(SourceAge.rows([], now: now).isEmpty)
+    }
+
+    // Test 45: Slack says thread replies are missing while any of its runs leaves them out, a failed
+    // try changes nothing, and no other source or sample company ever says it.
+    @Test func noThreadsNote() {
+        func scope(_ source: String, _ name: String, threads: Bool, error: String? = nil) -> IndexScope {
+            IndexScope(source: source, scope: name, ranAt: nil, ageSeconds: 0, attemptedAt: nil, error: error,
+                       found: nil, conversations: threads)
+        }
+        func notes(_ scopes: [IndexScope], sample: Bool = false) -> [String?] {
+            SourceAge.rows(scopes, sample: sample, now: Date()).map(\.note)
+        }
+        #expect(notes([scope("slack", "public", threads: false)]) == [SourceAge.noThreads])
+        #expect(notes([scope("slack", "public", threads: false, error: "boom")]) == [SourceAge.noThreads])
+        #expect(notes([scope("slack", "public", threads: true)]) == [nil])
+        #expect(notes([scope("slack", "a", threads: true), scope("slack", "b", threads: false)]) == [SourceAge.noThreads])
+        #expect(notes([scope("teams", "", threads: false)]) == [nil])
+        #expect(notes([scope("slack", "sample", threads: false)], sample: true) == [nil])
+        #expect(notes([]).isEmpty)
     }
 
     // Test 18: A source whose runs recorded what they found says so, summed across its scopes at
@@ -427,7 +446,8 @@ struct SettingsTests {
             SourceAge(source: "jira", detail: "Indexed 2 minutes ago."),
             SourceAge(source: "org-csv", detail: "Indexed 2 minutes ago."),
             SourceAge(source: "pagerduty", detail: "Found 3 people. Just now."),
-            SourceAge(source: "slack", detail: "Found 5 people in 1 channel. 2 minutes ago."),
+            SourceAge(source: "slack", detail: "Found 5 people in 1 channel. 2 minutes ago.",
+                      note: SourceAge.noThreads),
         ])
         #expect(got.map(\.label) == ["CODEOWNERS", "Git", "GitHub", "Jira", "Org chart CSV", "PagerDuty", "Slack"])
         let same = SourceAge.rows([
@@ -438,7 +458,8 @@ struct SettingsTests {
         let partial = SourceAge.rows([
             scope("slack", "", age: 10800, found: Found(repos: 0, people: 212, channels: 40, read: 38, skipped: 2)),
         ], now: now)
-        #expect(partial == [SourceAge(source: "slack", detail: "Found 212 people in 38 of 40 channels. 3 hours ago.")])
+        #expect(partial == [SourceAge(source: "slack", detail: "Found 212 people in 38 of 40 channels. 3 hours ago.",
+                                      note: SourceAge.noThreads)])
         let orgs = SourceAge.rows([
             scope("github", "org:a", age: 3600, found: Found(repos: 0, people: 20, channels: 0, read: 11, skipped: 1)),
             scope("github", "org:b", age: 60, found: Found(repos: 0, people: 26, channels: 0, read: 8)),

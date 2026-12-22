@@ -716,10 +716,12 @@ public struct IndexScope: Codable, Sendable {
     public let error: String?
     // found is what the last successful run read, absent for a run recorded before runs kept it.
     public let found: Found?
+    // conversations reports whether the run records who took part in each conversation.
+    public var conversations = false
 
     // CodingKeys maps the core's snake case names.
     enum CodingKeys: String, CodingKey {
-        case source, scope, error, found
+        case source, scope, error, found, conversations
         case ranAt = "ran_at"
         case ageSeconds = "age_seconds"
         case attemptedAt = "attempted_at"

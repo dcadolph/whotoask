@@ -1420,6 +1420,9 @@ type scopeView struct {
 	// Found is what the scope's last successful run read, absent when the run
 	// was recorded without it.
 	Found *engine.Outcome `json:"found,omitempty"`
+	// Conversations reports whether the run records who took part in each
+	// conversation. It is false for sample data, which no run read.
+	Conversations bool `json:"conversations"`
 }
 
 // scopeViews reads the recorded index runs and says how old each is at now.
@@ -1432,7 +1435,10 @@ func (h *Handle) scopeViews(now time.Time) ([]scopeView, error) {
 	for _, source := range slices.Sorted(maps.Keys(inv)) {
 		for _, scope := range slices.Sorted(maps.Keys(inv[source])) {
 			run := inv[source][scope]
-			v := scopeView{Source: source, Scope: scope, Error: run.Error, Found: run.Found}
+			v := scopeView{
+				Source: source, Scope: scope, Error: run.Error, Found: run.Found,
+				Conversations: run.RecordsEpisodes(source),
+			}
 			if !run.RanAt.IsZero() {
 				v.RanAt = run.RanAt.UTC().Format(time.RFC3339)
 				v.AgeSeconds = max(0, int64(now.Sub(run.RanAt)/time.Second))

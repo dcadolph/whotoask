@@ -934,7 +934,7 @@ func TestStatusScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inv["slack"] = map[string]engine.Run{"": {}}
+	inv["slack"] = map[string]engine.Run{"": {}, "public": {Flags: []string{"--episodes=true"}}}
 	if err := store.SaveInvocations(inv); err != nil {
 		t.Fatal(err)
 	}
@@ -953,7 +953,7 @@ func TestStatusScopes(t *testing.T) {
 	want := []scopeView{{
 		Source: "git", Scope: "repo:" + repo, RanAt: now.Format(time.RFC3339), AgeSeconds: 7200,
 		AttemptedAt: failedAt.Format(time.RFC3339), Error: failure, Found: &engine.Outcome{Repos: 1, People: 2},
-	}, {Source: "slack"}}
+	}, {Source: "slack"}, {Source: "slack", Scope: "public", Conversations: true}}
 	if diff := cmp.Diff(want, got.Scopes); diff != "" {
 		t.Errorf("scopes mismatch (-want +got):\n%s", diff)
 	}

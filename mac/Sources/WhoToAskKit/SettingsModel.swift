@@ -168,6 +168,12 @@ public struct SourceAge: Equatable, Sendable, Identifiable {
     public let source: String
     // detail is when the source last worked and, if its last try failed, why.
     public let detail: String
+    // note says what the source's runs leave out that Index Now would add, nil when nothing.
+    public var note: String?
+
+    // noThreads is the note on Slack when a recorded run leaves thread replies out.
+    public static let noThreads = "Thread replies aren't included yet. Index Now adds them and stores who took "
+        + "part in each conversation."
 
     // id is the source name, since rows hold one source each.
     public var id: String { source }
@@ -178,7 +184,8 @@ public struct SourceAge: Equatable, Sendable, Identifiable {
     // rows groups scopes by source in name order. A source is as old as its oldest scope, and is
     // of unknown age when any scope is. A source whose every scope recorded what it found says
     // so, from its newest run with the channels or repositories read added up across its scopes; one with a scope recorded before runs kept that says only
-    // when it was indexed, never zeros. A sample source reads as loaded, not indexed. now is the
+    // when it was indexed, never zeros. A sample source reads as loaded, not indexed. Slack
+    // carries a note while any of its scopes records no conversations. now is the
     // clock the ages were read at.
     public static func rows(_ scopes: [IndexScope], sample: Bool = false, now: Date) -> [SourceAge] {
         let verb = sample ? "Loaded" : "Indexed"
@@ -195,7 +202,8 @@ public struct SourceAge: Equatable, Sendable, Identifiable {
             if let failure = lastFailure(group, now: now) {
                 detail += " \(failure)"
             }
-            return SourceAge(source: source, detail: detail)
+            let lacks = !sample && source == "slack" && group.contains { !$0.conversations }
+            return SourceAge(source: source, detail: detail, note: lacks ? noThreads : nil)
         }
     }
 

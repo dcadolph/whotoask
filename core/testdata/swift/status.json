@@ -29,6 +29,7 @@
     {
       "age_seconds": 3599,
       "attempted_at": "2026-12-02T05:21:22Z",
+      "conversations": false,
       "error": "repository not found",
       "found": {
         "channels": 0,
@@ -42,6 +43,7 @@
     },
     {
       "age_seconds": 0,
+      "conversations": false,
       "scope": "",
       "source": "slack"
     }

@@ -608,3 +608,31 @@ func TestDropScopes(t *testing.T) {
 		})
 	}
 }
+
+// TestRunRecordsEpisodes verifies a recorded run says whether its flags record
+// conversations.
+func TestRunRecordsEpisodes(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Flags      []string
+		WantResult bool
+	}{{ // Test 0: No flags record none.
+		Flags: nil, WantResult: false,
+	}, { // Test 1: Conversations asked for.
+		Flags: []string{"--episodes=true"}, WantResult: true,
+	}, { // Test 2: Conversations turned off by name.
+		Flags: []string{"--episodes=false"}, WantResult: false,
+	}, { // Test 3: An archive records them too.
+		Flags: []string{"--archive=true"}, WantResult: true,
+	}, { // Test 4: Flags that no longer parse count as none.
+		Flags: []string{"--episodes=true", "--no-such-flag"}, WantResult: false,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if got := (Run{Flags: test.Flags}).RecordsEpisodes("slack"); got != test.WantResult {
+				t.Errorf("RecordsEpisodes = %v, want %v", got, test.WantResult)
+			}
+		})
+	}
+}

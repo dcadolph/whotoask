@@ -425,14 +425,21 @@ struct SettingsView: View {
             Section {
                 Text(model.summary).fixedSize(horizontal: false, vertical: true)
                 ForEach(model.sourceAges) { row in
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(row.label)
-                        Spacer()
-                        Text(row.detail)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.trailing)
-                            .lineLimit(3)
-                            .textSelection(.enabled)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(row.label)
+                            Spacer()
+                            Text(row.detail)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
+                                .lineLimit(3)
+                                .textSelection(.enabled)
+                        }
+                        if let note = row.note {
+                            Text(note)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .font(.caption)
                 }

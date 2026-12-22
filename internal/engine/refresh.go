@@ -38,6 +38,13 @@ type Run struct {
 	Found *Outcome `json:"found,omitempty"`
 }
 
+// RecordsEpisodes reports whether a replay of the run records conversations. It
+// is false when the recorded flags no longer parse.
+func (r Run) RecordsEpisodes(source string) bool {
+	parsed, _, err := parseIndexFlags(source, r.Flags, "recorded flags", false)
+	return err == nil && parsed.Request.recordsEpisodes()
+}
+
 // UnmarshalJSON reads a run, or a bare flag list from before runs carried times,
 // which becomes a run with no times.
 func (r *Run) UnmarshalJSON(raw []byte) error {
