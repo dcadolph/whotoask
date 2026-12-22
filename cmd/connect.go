@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/prompt"
 	"github.com/dcadolph/whotoask/internal/secret"
 	"github.com/dcadolph/whotoask/internal/slack"
+	"github.com/dcadolph/whotoask/internal/tokenhelp"
 )
 
 // credField describes one credential or config value connect collects.
@@ -60,6 +62,12 @@ type sourceSpec struct {
 	// validate makes a cheap read-only auth check from collected creds; nil for
 	// sources that need no credentials.
 	validate func(ctx context.Context, c map[string]string) error
+	// server describes the same source on a site the company runs itself, nil for
+	// a source with only one kind of site.
+	server *sourceSpec
+	// indexFlag names an index flag the first index always turns on, such as
+	// jira-server, empty when it needs none.
+	indexFlag string
 }
 
 // connectSpecs returns the source descriptions in setup order: the no-credential
@@ -106,18 +114,40 @@ func fileSourceSpecs() []sourceSpec {
 	}
 }
 
+// tokenSteps lays out how to make source's token as the lines connect prints,
+// from the words the Mac app shows on the same source's card. server picks the
+// steps for a site the company runs itself. It panics on a source with no help.
+func tokenSteps(source string, server bool) []string {
+	h, ok := tokenhelp.For(source)
+	if ok && server {
+		ok = h.Server != nil
+		if ok {
+			h = *h.Server
+		}
+	}
+	if !ok {
+		panic("connect: no token help for " + source)
+	}
+	lines := []string{h.Lead}
+	if h.Link != "" {
+		lines = append(lines, "Go to "+h.Link)
+	}
+	for i, s := range h.Steps {
+		lines = append(lines, fmt.Sprintf("%d. %s", i+1, s.Text))
+	}
+	if h.Note != "" {
+		lines = append(lines, h.Note)
+	}
+	return lines
+}
+
 // slackSpec describes the Slack source and its bot token.
 func slackSpec() sourceSpec {
 	return sourceSpec{
 		id:      "slack",
 		title:   "Slack",
 		summary: "The strongest single source: which channels exist, what they are about, and who is active on each topic.",
-		steps: []string{
-			"1. Go to https://api.slack.com/apps and choose Create New App, then From scratch.",
-			"2. Under OAuth & Permissions, add these Bot Token Scopes:",
-			"     channels:read  channels:history  users:read  users:read.email",
-			"3. Install to Workspace, then copy the Bot User OAuth Token (starts with xoxb-).",
-		},
+		steps:   tokenSteps("slack", false),
 		creds: []credField{
 			{env: slackTokenEnv, label: "Slack bot token", secret: true, hint: "starts with xoxb-"},
 		},
@@ -214,12 +244,7 @@ func githubSpec() sourceSpec {
 		id:      "github",
 		title:   "GitHub",
 		summary: "Contributors, PR authors, reviewers, assignees, labels, issues, repo topics, and CODEOWNERS.",
-		steps: []string{
-			"1. Go to https://github.com/settings/tokens and create a token.",
-			"2. Grant read access: a classic token needs the repo scope; a fine-grained token",
-			"   needs read-only Contents, Metadata, Pull requests, and Issues on the target repos.",
-			"3. Copy the token (ghp_... or github_pat_...).",
-		},
+		steps:   tokenSteps("github", false),
 		creds: []credField{
 			{env: githubTokenEnv, label: "GitHub token", secret: true, hint: "ghp_... or github_pat_..."},
 		},
@@ -232,15 +257,12 @@ func githubSpec() sourceSpec {
 
 // jiraSpec describes the Jira source and its site, email, and API token.
 func jiraSpec() sourceSpec {
+	const summary = "Issue assignees and reporters, weighted by components, labels, summary words, and project."
 	return sourceSpec{
 		id:      "jira",
 		title:   "Jira",
-		summary: "Issue assignees and reporters, weighted by components, labels, summary words, and project.",
-		steps: []string{
-			"1. Go to https://id.atlassian.com/manage-profile/security/api-tokens.",
-			"2. Click Create API token and copy it.",
-			"3. You will also need your site URL and the account email that owns the token.",
-		},
+		summary: summary,
+		steps:   tokenSteps("jira", false),
 		creds: []credField{
 			{env: jiraURLEnv, label: "Jira site URL", hint: "https://your-site.atlassian.net"},
 			{env: jiraEmailEnv, label: "Atlassian account email", hint: "you@example.com"},
@@ -250,20 +272,32 @@ func jiraSpec() sourceSpec {
 		validate: func(ctx context.Context, c map[string]string) error {
 			return connector.NewJira(c[jiraURLEnv], c[jiraEmailEnv], c[jiraTokenEnv], connector.JiraOptions{}).Ping(ctx)
 		},
+		server: &sourceSpec{
+			id:      "jira",
+			title:   "Jira",
+			summary: summary,
+			steps:   tokenSteps("jira", true),
+			creds: []credField{
+				{env: jiraURLEnv, label: "Jira site URL", hint: "https://jira.company.com"},
+				{env: jiraTokenEnv, label: "Jira personal access token", secret: true},
+			},
+			authFix: "Check the token has not expired and the URL is the address you open Jira at.",
+			validate: func(ctx context.Context, c map[string]string) error {
+				return connector.NewJira(c[jiraURLEnv], "", c[jiraTokenEnv], connector.JiraOptions{Server: true}).Ping(ctx)
+			},
+			indexFlag: "jira-server",
+		},
 	}
 }
 
 // confluenceSpec describes the Confluence source, which shares the Atlassian token.
 func confluenceSpec() sourceSpec {
+	const summary = "Page creators and last editors, weighted by labels, title words, and space."
 	return sourceSpec{
 		id:      "confluence",
 		title:   "Confluence",
-		summary: "Page creators and last editors, weighted by labels, title words, and space.",
-		steps: []string{
-			"Confluence uses the same Atlassian site and token as Jira. If you set up Jira,",
-			"reuse those values below. Otherwise create a token at",
-			"https://id.atlassian.com/manage-profile/security/api-tokens.",
-		},
+		summary: summary,
+		steps:   tokenSteps("confluence", false),
 		creds: []credField{
 			{env: confluenceURLEnv, label: "Confluence site URL", hint: "https://your-site.atlassian.net"},
 			{env: confluenceEmailEnv, label: "Atlassian account email", hint: "you@example.com"},
@@ -274,6 +308,22 @@ func confluenceSpec() sourceSpec {
 			return connector.NewConfluence(
 				c[confluenceURLEnv], c[confluenceEmailEnv], c[confluenceTokenEnv], connector.ConfluenceOptions{}).Ping(ctx)
 		},
+		server: &sourceSpec{
+			id:      "confluence",
+			title:   "Confluence",
+			summary: summary,
+			steps:   tokenSteps("confluence", true),
+			creds: []credField{
+				{env: confluenceURLEnv, label: "Confluence site URL", hint: "https://confluence.company.com"},
+				{env: confluenceTokenEnv, label: "Confluence personal access token", secret: true},
+			},
+			authFix: "Check the token has not expired and the URL is the address you open Confluence at.",
+			validate: func(ctx context.Context, c map[string]string) error {
+				return connector.NewConfluence(
+					c[confluenceURLEnv], "", c[confluenceTokenEnv], connector.ConfluenceOptions{Server: true}).Ping(ctx)
+			},
+			indexFlag: "confluence-server",
+		},
 	}
 }
 
@@ -283,10 +333,7 @@ func pagerdutySpec() sourceSpec {
 		id:      "pagerduty",
 		title:   "PagerDuty",
 		summary: "Every service and who is on call, so each on-call person gets the topics they answer for.",
-		steps: []string{
-			"1. In PagerDuty, go to Integrations > API Access Keys.",
-			"2. Create a read-only API key and copy it.",
-		},
+		steps:   tokenSteps("pagerduty", false),
 		creds: []credField{
 			{env: pagerdutyTokenEnv, label: "PagerDuty API token", secret: true, hint: "read-only key"},
 		},
@@ -409,6 +456,16 @@ func runConnect(cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpe
 	ui.Blank()
 	printPrivacy(ui, opts)
 
+	if spec.server != nil {
+		ui.Blank()
+		own, err := ui.Confirm(fmt.Sprintf("Does your company run its own %s (Server or Data Center)?", spec.title), false)
+		if err != nil {
+			return err
+		}
+		if own {
+			spec = *spec.server
+		}
+	}
 	if len(spec.steps) > 0 {
 		ui.Blank()
 		if len(spec.creds) > 0 {
@@ -650,6 +707,11 @@ func runFirstIndex(
 	engine.RegisterIndexFlags(fs, &req.IndexArgs)
 	if err := firstIndexFlags(opts, ui, spec.id, fs); err != nil {
 		return err
+	}
+	if spec.indexFlag != "" {
+		if err := setTrue(fs, spec.indexFlag, true); err != nil {
+			return err
+		}
 	}
 	req.Merge = indexExists(opts)
 	x := opts.indexer(cmd)
@@ -897,10 +959,14 @@ func statusNote(spec sourceSpec) string {
 }
 
 // credsSet reports whether a source's credentials resolve, from either the
-// keychain or the environment. Confluence also counts as configured when the
-// Jira variables are set, because it falls back to them.
+// keychain or the environment. A site the company runs itself needs no email.
+// Confluence also counts as configured when the Jira variables are set, because
+// it falls back to them.
 func credsSet(spec sourceSpec) bool {
 	if allCredsSet(spec.creds) {
+		return true
+	}
+	if spec.server != nil && allCredsSet(spec.server.creds) && !atlassianCloud(secret.Resolve(spec.creds[0].env)) {
 		return true
 	}
 	if spec.id == "confluence" {
@@ -908,6 +974,12 @@ func credsSet(spec sourceSpec) bool {
 			secret.Resolve(jiraTokenEnv) != ""
 	}
 	return false
+}
+
+// atlassianCloud reports whether site is on Atlassian's own cloud address.
+func atlassianCloud(site string) bool {
+	u, err := url.Parse(strings.TrimSpace(site))
+	return err == nil && strings.HasSuffix(strings.ToLower(u.Hostname()), ".atlassian.net")
 }
 
 // allCredsSet reports whether every field resolves to a non-empty value.

@@ -39,6 +39,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/recall"
 	"github.com/dcadolph/whotoask/internal/resolve"
 	"github.com/dcadolph/whotoask/internal/text"
+	"github.com/dcadolph/whotoask/internal/tokenhelp"
 	"github.com/dcadolph/whotoask/internal/util"
 	"github.com/dcadolph/whotoask/internal/vault"
 )
@@ -1943,6 +1944,13 @@ func (h *Handle) saveSample(ix *index.Index, eps *episode.Store, reload bool, no
 		log = []engine.ChangeEntry{{At: at, Changes: changes}}
 	}
 	return h.store.SaveChanges(log)
+}
+
+// TokenHelp returns, as a JSON list, how to make the token each typed-token
+// source needs, in the words the connect wizard prints.
+func TokenHelp() (out string, err error) {
+	defer rescue("token help", &err)
+	return toJSON(tokenhelp.All())
 }
 
 // wipeView is the JSON shape Wipe returns.

@@ -167,7 +167,8 @@ you an export to analyze rather than access to the workspace itself.
    channels as well, also add `groups:read` and `groups:history`.
 3. Install the app to the workspace and copy the Bot User OAuth Token. It starts
    with `xoxb-`.
-4. Export it. WhoToAsk reads the token only from the environment, never a flag:
+4. In each public channel it should read, type `/invite` and pick your app.
+5. Export it. WhoToAsk reads the token only from the environment, never a flag:
 
        export WHOTOASK_SLACK_TOKEN=xoxb-your-token
 
@@ -176,8 +177,8 @@ you an export to analyze rather than access to the workspace itself.
     whotoask index --source slack
 
 By default this reads public channels and the last 180 days of history, capped
-at 5000 messages per channel. A bot can only read the history of channels it has
-joined. Invite it by hand (`/invite @whotoask`) to the channels that matter, or
+at 5000 messages per channel. An app can only read the history of channels it is
+in. Invite it by hand to the channels that matter, as in step 4, or
 add the `channels:join` scope and pass `--slack-join` to have it join every
 public channel itself, so a whole workspace indexes without manual invites; it
 posts a join notice in each channel it enters, and private channels still need

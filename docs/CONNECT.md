@@ -149,13 +149,15 @@ To index private channels too, also add `groups:read` and `groups:history`.
 **3. Install and copy the token.** Click **Install to Workspace**, then copy the
 **Bot User OAuth Token**. It starts with `xoxb-`.
 
-**4. Connect:**
+**4. Invite the app.** In each public channel it should read, type `/invite` and pick
+your app. An app reads only the channels it is in.
+
+**5. Connect:**
 
     export WHOTOASK_SLACK_TOKEN=xoxb-your-token
     whotoask index --source slack --merge
 
-A bot only reads channels it has joined, so invite it to the ones that matter:
-`/invite @whotoask`. Unreadable channels are skipped with a warning, never fatal.
+Channels the app is not in are skipped with a warning, never fatal.
 
 Tune the depth (defaults: public channels, last 180 days, 5000 messages per channel):
 
@@ -171,7 +173,7 @@ Common fixes:
 | Error                              | Fix                                                  |
 | ---------------------------------- | ---------------------------------------------------- |
 | `api error: invalid_auth`          | Token is wrong or missing a scope. Recreate it with the four scopes above and re-export. |
-| A channel you expected is missing  | Invite the bot: `/invite @whotoask` in that channel.   |
+| A channel you expected is missing  | In that channel, type `/invite` and pick your app. |
 | Private channels not showing       | Add `groups:read` + `groups:history`, then `--include-private`. Denied if org policy pins `private_channels: deny`. |
 
 ## GitHub  ·  5 minutes
@@ -179,11 +181,11 @@ Common fixes:
 What you get: contributors, PR authors, reviewers, assignees, labels and titles,
 issues, repo topics, and CODEOWNERS, weighted by how much each person works on a topic.
 
-**1. Create a token.** Go to https://github.com/settings/tokens and create a token
-with read access to the repositories you want. A classic token needs the `repo`
-scope; a fine-grained token needs **Read-only** on **Contents**, **Metadata**,
-**Pull requests**, and **Issues** for the target repos. Copy it (`ghp_...` or
-`github_pat_...`).
+**1. Create a token.** Go to https://github.com/settings/tokens. A fine-grained token
+with read-only access is the safest choice: choose the repositories WhoToAsk may read and
+give it **Read-only** on **Contents**, **Metadata**, **Pull requests**, and **Issues**. A
+classic token works too, but its `repo` scope can also write. Copy it (`github_pat_...`
+or `ghp_...`).
 
 **2. Connect** a single repo, or a whole org:
 
@@ -213,7 +215,8 @@ What you get: issue assignees and reporters, weighted by components, labels, sum
 words, and project.
 
 **1. Create an API token.** Go to https://id.atlassian.com/manage-profile/security/api-tokens,
-click **Create API token**, and copy it.
+choose **Create API token**, not the one with scopes, and copy it. The same token works for
+Confluence.
 
 **2. Connect.** Jira uses your site URL, your account email, and the token:
 
@@ -224,6 +227,14 @@ click **Create API token**, and copy it.
 
 `--jira-project` is repeatable. For anything more specific, use `--jira-jql` with a
 raw JQL query. `--max-issues` caps how many issues are read (default 1000).
+
+**Server and Data Center** use a personal access token from your own site. In Jira, open your
+profile picture, then **Profile**, open **Personal Access Tokens**, and create one. If you don't
+see Personal Access Tokens, ask your Jira admin. It needs no email:
+
+    export WHOTOASK_JIRA_URL=https://jira.company.com
+    export WHOTOASK_JIRA_TOKEN=your-personal-access-token
+    whotoask index --source jira --jira-server --jira-project SEC --merge
 
 Verify:
 
@@ -252,6 +263,10 @@ back to the Jira ones when unset):
     export WHOTOASK_CONFLUENCE_EMAIL=you@example.com
     export WHOTOASK_CONFLUENCE_TOKEN=your-api-token
 
+On **Server and Data Center** one token does not cover both. Make a personal access token in
+Confluence the same way as in Jira, set the Confluence URL and token, and add
+`--confluence-server`.
+
 `--confluence-space` is repeatable. Use `--confluence-cql` for a raw CQL query, and
 `--max-pages` to cap pages read (default 2000).
 
@@ -265,8 +280,8 @@ What you get: every service and the people currently on call, so each on-call pe
 gets the topics of the services they answer for. This source describes the present,
 so it never decays.
 
-**1. Create a token.** In PagerDuty, go to **Integrations > API Access Keys** and
-create a read-only API key.
+**1. Create a key.** An account admin can make a read-only one. In PagerDuty, open
+**Integrations**, then **API Access Keys**, create a key, and tick **Read-only**.
 
 **2. Connect:**
 

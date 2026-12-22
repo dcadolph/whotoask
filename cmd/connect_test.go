@@ -31,6 +31,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/prompt"
 	"github.com/dcadolph/whotoask/internal/secret"
 	"github.com/dcadolph/whotoask/internal/slack"
+	"github.com/dcadolph/whotoask/internal/tokenhelp"
 )
 
 // TestConnectHelpMatchesKeychainBehavior pins the help text to what the
@@ -555,5 +556,109 @@ func TestConnectThenRefresh(t *testing.T) {
 	}
 	if n := len(ix.Graph.People); n != 2 {
 		t.Errorf("people = %d, want both files' 2", n)
+	}
+}
+
+// TestTokenSteps verifies connect prints the shared help word for word: the
+// lead, the page to open, every step numbered, and the note, with a Server
+// site's own steps in place of the Cloud ones.
+func TestTokenSteps(t *testing.T) {
+	t.Parallel()
+	for _, h := range tokenhelp.All() {
+		spec, ok := specByID(h.Source)
+		if !ok {
+			t.Fatalf("connect has no source %q", h.Source)
+		}
+		if (spec.server != nil) != (h.Server != nil) {
+			t.Fatalf("%s: the wizard and the help disagree on a Server site", h.Source)
+		}
+		checkSteps(t, spec, h)
+		if h.Server != nil {
+			checkSteps(t, *spec.server, *h.Server)
+		}
+	}
+}
+
+// checkSteps reports any words of h that spec's steps leave out.
+func checkSteps(t *testing.T, spec sourceSpec, h tokenhelp.Help) {
+	t.Helper()
+	printed := strings.Join(spec.steps, "\n")
+	want := []string{h.Lead, h.Link, h.Note}
+	for i, s := range h.Steps {
+		want = append(want, fmt.Sprintf("%d. %s", i+1, s.Text))
+	}
+	for _, words := range want {
+		if !strings.Contains(printed, words) {
+			t.Errorf("%s: the steps leave out %q:\n%s", h.Source, words, printed)
+		}
+	}
+}
+
+// TestConnectServer verifies connect sets up a Jira site the company runs
+// itself: it shows the Server steps, asks for no email, signs in with the token
+// alone, and records the run so a refresh reads the site as a Server too.
+func TestConnectServer(t *testing.T) {
+	for _, e := range []string{jiraURLEnv, jiraEmailEnv, jiraTokenEnv} {
+		t.Setenv(e, "")
+	}
+	srv := (&fakeapi.Jira{ServerMode: true, Issues: []fakeapi.JiraIssue{{
+		Key: "KAFKA-1", Summary: "consumer group rebalance storm", AssigneeEmail: "amaki@apache.invalid",
+		ProjectKey: "KAFKA", ProjectName: "Kafka", Updated: "2026-06-20T09:30:00.000+0000",
+	}}}).Server()
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	keys := &testKeychain{data: map[string]string{}}
+	opts := &options{dataDir: dir, keychain: secret.NewWith(keys), pol: policy.Default()}
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	cmd.SetErr(io.Discard)
+	var shown strings.Builder
+	ui := prompt.New(strings.NewReader("y\n"+srv.URL+"\npat\ny\ny\nKAFKA\n"), &shown, &shown)
+	if err := runConnect(cmd, opts, ui, jiraSpec()); err != nil {
+		t.Fatalf("connect: %v\n%s", err, shown.String())
+	}
+	if !strings.Contains(shown.String(), "Open Personal Access Tokens") ||
+		strings.Contains(shown.String(), "id.atlassian.com") || strings.Contains(shown.String(), "email") {
+		t.Errorf("the wizard did not show the Server steps alone:\n%s", shown.String())
+	}
+	if diff := cmp.Diff(map[string]string{jiraURLEnv: srv.URL, jiraTokenEnv: "pat"}, keys.data); diff != "" {
+		t.Errorf("saved mismatch (-want +got):\n%s", diff)
+	}
+	runs, err := engine.NewStore(engine.Dir(dir), nil).LoadInvocations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for scope, run := range runs["jira"] {
+		if !slices.Contains(run.Flags, "--jira-server=true") {
+			t.Errorf("scope %q replays %v, want --jira-server", scope, run.Flags)
+		}
+	}
+	if len(runs["jira"]) != 1 {
+		t.Errorf("runs = %v, want one for jira", runs)
+	}
+}
+
+// TestCredsSetServer verifies a Jira site with no email counts as configured
+// only off Atlassian's cloud, where every call needs the email.
+func TestCredsSetServer(t *testing.T) {
+	tests := []struct {
+		Site string
+		Want bool
+	}{{ // Test 0: A company's own site.
+		Site: "https://jira.company.com", Want: true,
+	}, { // Test 1: A cloud site.
+		Site: "https://acme.atlassian.net",
+	}, { // Test 2: No site.
+		Site: "",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Setenv(jiraURLEnv, test.Site)
+			t.Setenv(jiraEmailEnv, "")
+			t.Setenv(jiraTokenEnv, "pat")
+			if got := credsSet(jiraSpec()); got != test.Want {
+				t.Errorf("credsSet = %v, want %v", got, test.Want)
+			}
+		})
 	}
 }

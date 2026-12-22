@@ -1,0 +1,124 @@
+[
+  {
+    "lead": "WhoToAsk needs a bot token from a Slack app you make. Your workspace may ask an admin to approve it.",
+    "link": "https://api.slack.com/apps",
+    "link_label": "Open Slack's app page",
+    "source": "slack",
+    "steps": [
+      {
+        "text": "Create an app from scratch and pick your workspace."
+      },
+      {
+        "scopes": [
+          "channels:read",
+          "channels:history",
+          "users:read",
+          "users:read.email"
+        ],
+        "text": "Under OAuth \u0026 Permissions, add these bot scopes: channels:read, channels:history, users:read, users:read.email."
+      },
+      {
+        "text": "Install the app to your workspace."
+      },
+      {
+        "text": "Copy the Bot User OAuth Token. It starts with xoxb-."
+      },
+      {
+        "text": "In each public channel it should read, type /invite and pick your app."
+      }
+    ]
+  },
+  {
+    "lead": "A fine-grained token with read-only access is the safest choice.",
+    "link": "https://github.com/settings/tokens",
+    "link_label": "Open GitHub's token page",
+    "note": "A classic token works too, but its repo scope can also write.",
+    "source": "github",
+    "steps": [
+      {
+        "text": "Make a fine-grained token and choose the repositories WhoToAsk may read."
+      },
+      {
+        "text": "Give it read-only access to Contents, Metadata, Pull requests and Issues."
+      },
+      {
+        "text": "Copy the token."
+      }
+    ]
+  },
+  {
+    "lead": "One Atlassian API token works for both Jira and Confluence.",
+    "link": "https://id.atlassian.com/manage-profile/security/api-tokens",
+    "link_label": "Open Atlassian's token page",
+    "server": {
+      "lead": "Server and Data Center use a personal access token from your own site.",
+      "note": "If you don't see Personal Access Tokens, ask your Jira admin.",
+      "source": "jira",
+      "steps": [
+        {
+          "text": "In Jira, open your profile picture, then Profile."
+        },
+        {
+          "text": "Open Personal Access Tokens and create one."
+        },
+        {
+          "text": "Copy the token."
+        }
+      ]
+    },
+    "source": "jira",
+    "steps": [
+      {
+        "text": "Sign in with the email you'll enter here."
+      },
+      {
+        "text": "Choose Create API token, not the one with scopes, and copy it."
+      }
+    ]
+  },
+  {
+    "lead": "One Atlassian API token works for both Jira and Confluence.",
+    "link": "https://id.atlassian.com/manage-profile/security/api-tokens",
+    "link_label": "Open Atlassian's token page",
+    "server": {
+      "lead": "Server and Data Center use a personal access token from your own site.",
+      "note": "If you don't see Personal Access Tokens, ask your Confluence admin.",
+      "source": "confluence",
+      "steps": [
+        {
+          "text": "In Confluence, open your profile picture, then Profile."
+        },
+        {
+          "text": "Open Personal Access Tokens and create one."
+        },
+        {
+          "text": "Copy the token."
+        }
+      ]
+    },
+    "source": "confluence",
+    "steps": [
+      {
+        "text": "Sign in with the email you'll enter here."
+      },
+      {
+        "text": "Choose Create API token, not the one with scopes, and copy it."
+      }
+    ]
+  },
+  {
+    "lead": "An account admin can make a read-only key.",
+    "source": "pagerduty",
+    "steps": [
+      {
+        "text": "In PagerDuty, open Integrations, then API Access Keys."
+      },
+      {
+        "text": "Create a key and tick Read-only."
+      },
+      {
+        "text": "Copy the key."
+      }
+    ]
+  }
+]
