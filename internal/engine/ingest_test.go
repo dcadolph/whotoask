@@ -98,7 +98,7 @@ func TestSavePositionsConcurrent(t *testing.T) {
 			defer wg.Done()
 			at := base.Add(time.Duration(i) * time.Hour)
 			res := &testResumable{positions: map[string]connector.Position{"": {Cursor: at}}}
-			if err := x.savePositions(src, "", false, res); err != nil {
+			if err := x.savePositions(src, "", false, false, res); err != nil {
 				t.Errorf("savePositions(%s): %v", src, err)
 			}
 		}(i, src)
@@ -141,7 +141,7 @@ func TestSavePositionsKeepsSkippedUnits(t *testing.T) {
 	full := &testResumable{positions: map[string]connector.Position{
 		"C1": {Mark: "100.000001"}, "C2": {Mark: "200.000001"},
 	}}
-	if err := x.savePositions("slack", "public", false, full); err != nil {
+	if err := x.savePositions("slack", "public", false, false, full); err != nil {
 		t.Fatalf("full read: %v", err)
 	}
 
@@ -151,7 +151,7 @@ func TestSavePositionsKeepsSkippedUnits(t *testing.T) {
 		positions: map[string]connector.Position{"C1": {Mark: "150.000001"}},
 		skipped:   []string{"C2"},
 	}
-	if err := x.savePositions("slack", "public", true, partial); err != nil {
+	if err := x.savePositions("slack", "public", true, false, partial); err != nil {
 		t.Fatalf("incremental read: %v", err)
 	}
 	want := map[string]state.Unit{"C1": {Mark: "150.000001"}, "C2": {Mark: "200.000001"}}
@@ -165,7 +165,7 @@ func TestSavePositionsKeepsSkippedUnits(t *testing.T) {
 	}
 
 	// Test 1: A full run that skipped C2 leaves it with no position at all.
-	if err := x.savePositions("slack", "public", false, partial); err != nil {
+	if err := x.savePositions("slack", "public", false, false, partial); err != nil {
 		t.Fatalf("second full read: %v", err)
 	}
 	want = map[string]state.Unit{"C1": {Mark: "150.000001"}}
@@ -176,12 +176,16 @@ func TestSavePositionsKeepsSkippedUnits(t *testing.T) {
 
 // TestResumeForcesAFullReadWhenDue verifies a run resumes from the saved
 // positions while the last full read is recent and reads in full once it is
-// older than the schedule allows, or when no position was ever saved.
+// older than the schedule allows, when no position was ever saved, or when it
+// records conversations and the last read did not.
 func TestResumeForcesAFullReadWhenDue(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
 	tests := []struct {
 		Saved           bool
+		HeldEpisodes    bool
+		Episodes        bool
+		Archive         bool
 		After           time.Duration
 		WantIncremental bool
 	}{{ // Test 0: A full read from an hour ago resumes.
@@ -192,6 +196,14 @@ func TestResumeForcesAFullReadWhenDue(t *testing.T) {
 		Saved: true, After: fullEvery + time.Minute, WantIncremental: false,
 	}, { // Test 3: Nothing saved reads in full.
 		Saved: false, After: time.Hour, WantIncremental: false,
+	}, { // Test 4: Conversations asked for after a read without them reads in full.
+		Saved: true, Episodes: true, After: time.Hour, WantIncremental: false,
+	}, { // Test 5: Conversations asked for after a read with them resumes.
+		Saved: true, HeldEpisodes: true, Episodes: true, After: time.Hour, WantIncremental: true,
+	}, { // Test 6: An archive records conversations too, so it reads in full.
+		Saved: true, Archive: true, After: time.Hour, WantIncremental: false,
+	}, { // Test 7: A run without conversations resumes from a read with them.
+		Saved: true, HeldEpisodes: true, After: time.Hour, WantIncremental: true,
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
@@ -203,12 +215,14 @@ func TestResumeForcesAFullReadWhenDue(t *testing.T) {
 			}
 			if test.Saved {
 				res := &testResumable{positions: map[string]connector.Position{"C1": {Mark: "100.000001"}}}
-				if err := x.savePositions("slack", "public", false, res); err != nil {
+				if err := x.savePositions("slack", "public", false, test.HeldEpisodes, res); err != nil {
 					t.Fatalf("savePositions: %v", err)
 				}
 			}
 			clock = start.Add(test.After)
-			req := &IndexRequest{Source: "slack", IndexArgs: IndexArgs{Merge: true}}
+			req := &IndexRequest{Source: "slack", IndexArgs: IndexArgs{
+				Merge: true, Episodes: test.Episodes, Archive: test.Archive,
+			}}
 			positions, incremental, err := x.resume(req, true, "public")
 			if err != nil {
 				t.Fatalf("resume: %v", err)

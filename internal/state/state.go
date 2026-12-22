@@ -65,6 +65,10 @@ type Watermark struct {
 	// shape, and a position saved under an older one is not resumed from,
 	// since an incremental read would record the new thing for new work only.
 	Shape int `json:"shape,omitempty"`
+	// Episodes reports whether the reads behind this watermark recorded
+	// conversations. A run that records them does not resume from one that did
+	// not, since it would find conversations in new messages only.
+	Episodes bool `json:"episodes,omitempty"`
 }
 
 // Unit is where reading stopped in one unit of a source.

@@ -330,17 +330,21 @@ func (x *Indexer) saveProgress(
 	// Save the positions only after a successful index, so a failed run never
 	// moves them.
 	if canInc && req.Source != "git" {
-		return x.savePositions(req.Source, scope, incremental, src)
+		return x.savePositions(req.Source, scope, incremental, req.recordsEpisodes(), src)
 	}
 	return nil
 }
+
+// recordsEpisodes reports whether the run records conversations. An archive
+// implies it.
+func (r *IndexRequest) recordsEpisodes() bool { return r.Episodes || r.Archive }
 
 // sourceOptions turns the flags into the registry's plain source options. The
 // credentials are resolved separately, for the chosen source only.
 func (r *IndexRequest) sourceOptions(
 	x *Indexer, resume map[string]connector.Position, gitStops map[string]string,
 ) SourceOptions {
-	episodes := r.Episodes || r.Archive
+	episodes := r.recordsEpisodes()
 	return SourceOptions{
 		File:                 r.File,
 		Stdin:                x.Stdin,

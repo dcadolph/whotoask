@@ -50,7 +50,9 @@ const fullEvery = 7 * 24 * time.Hour
 
 // resume decides whether this run is incremental: a merge into an existing
 // index of a source that supports it, with saved positions, a full read recent
-// enough, and no --full. When so it returns where the last read stopped in
+// enough, and no --full. A run that records conversations is not incremental
+// when the last read recorded none, so it reads the whole window once and finds
+// the older ones too. When incremental it returns where the last read stopped in
 // each unit, so the run fetches only what changed since and folds it in rather
 // than re-reading the whole source.
 func (x *Indexer) resume(
@@ -67,6 +69,9 @@ func (x *Indexer) resume(
 	if !ok || wm.Units == nil || x.now().Sub(wm.FullAt) > fullEvery {
 		return nil, false, nil
 	}
+	if req.recordsEpisodes() && !wm.Episodes {
+		return nil, false, nil
+	}
 	positions := make(map[string]connector.Position, len(wm.Units))
 	for unit, u := range wm.Units {
 		positions[unit] = connector.Position{Cursor: u.Cursor, Mark: u.Mark, Seen: u.Seen}
@@ -80,8 +85,9 @@ func (x *Indexer) resume(
 // to the saved set, so a unit it skipped keeps its old position and the next
 // run resumes it from where it really stopped. A full run replaces the set, so
 // a unit it skipped has no position and the next run reads it from the start.
-// It does nothing for a source that does not report positions.
-func (x *Indexer) savePositions(source, scope string, incremental bool, src connector.Source) error {
+// It does nothing for a source that does not report positions. episodes says
+// whether the run recorded conversations.
+func (x *Indexer) savePositions(source, scope string, incremental, episodes bool, src connector.Source) error {
 	res, ok := src.(connector.Resumable)
 	if !ok || !incrementalCapable(source) {
 		return nil
@@ -105,6 +111,7 @@ func (x *Indexer) savePositions(source, scope string, incremental bool, src conn
 	wm := state.Watermark{
 		Source: source, Scope: scope, RanAt: now, FullAt: now,
 		Complete: len(res.Skipped()) == 0, Units: make(map[string]state.Unit),
+		Episodes: episodes,
 	}
 	if prev, ok := st.Get(source, scope); ok && incremental {
 		wm.FullAt = prev.FullAt
