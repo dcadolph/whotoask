@@ -97,6 +97,9 @@ type Slack struct {
 	positions map[string]Position
 	// skipped names the channels the last Fetch could not read.
 	skipped []string
+	// inNoChannel is true when the bot was in none of the channels the last
+	// Fetch listed.
+	inNoChannel bool
 }
 
 // Positions returns where the most recent Fetch stopped in each channel it read
@@ -107,6 +110,10 @@ func (s *Slack) Positions() map[string]Position { return clonePositions(s.positi
 // rate limiting or an outage. A channel the bot is not a member of is not one
 // of them: it has nothing to resume, and is read whole once the bot is invited.
 func (s *Slack) Skipped() []string { return slices.Clone(s.skipped) }
+
+// InNoChannel reports whether the most recent Fetch read nothing because the
+// app has not been invited to any channel.
+func (s *Slack) InNoChannel() bool { return s.inNoChannel }
 
 // NewSlack returns a Slack connector authenticating with token.
 func NewSlack(token string, opts SlackOptions) *Slack {
@@ -200,6 +207,7 @@ func (s *Slack) Fetch(ctx context.Context) ([]Record, error) {
 	window := slackTS(time.Now().AddDate(0, 0, -s.opts.SinceDays))
 	s.positions = make(map[string]Position)
 	s.skipped = nil
+	s.inNoChannel = false
 	skipped, read, notInChannel := 0, 0, 0
 	joined := 0
 	// maxConsecFailed stops a run only when the whole workspace is hard rate
@@ -308,10 +316,11 @@ func (s *Slack) Fetch(ctx context.Context) ([]Record, error) {
 			// The token works and lists channels, but the bot is in none of
 			// them, so history is refused everywhere. This is the first-run
 			// case: the app is installed but not yet invited anywhere.
-			fmt.Fprintf(s.opts.Log,
-				"slack: the bot is not a member of any channel, so no messages could be read. "+
-					"In Slack, invite it with `/invite @whotoask` in the channels you want indexed, "+
-					"then run this again\n")
+			s.inNoChannel = true
+			fmt.Fprint(s.opts.Log,
+				"slack: Your Slack app isn't in any channel yet, so there was nothing to read. "+
+					"In a channel, type /invite and pick your app. "+
+					"Then run whotoask index --source slack --merge.\n")
 		case read == 0:
 			// Not a membership problem, so the token cannot read history at
 			// all: the scope is missing.

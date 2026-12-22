@@ -106,6 +106,9 @@ type Outcome struct {
 	// Skipped is how many units of the source, such as channels or repositories,
 	// the run could not read. Each keeps its place and is read by a later run.
 	Skipped int `json:"skipped,omitempty"`
+	// InNoChannel is true when a Slack run read nothing because the app has not
+	// been invited to any channel.
+	InNoChannel bool `json:"in_no_channel,omitempty"`
 }
 
 // unitCounts returns how many units src read to the end and how many it could
@@ -117,6 +120,13 @@ func unitCounts(src connector.Source) (read, skipped int) {
 		return 0, 0
 	}
 	return len(res.Positions()), len(res.Skipped())
+}
+
+// inNoChannel reports whether src is a chat source whose app was in no channel
+// on its most recent Fetch, false for a source that does not say.
+func inNoChannel(src connector.Source) bool {
+	chat, ok := src.(interface{ InNoChannel() bool })
+	return ok && chat.InNoChannel()
 }
 
 // heldRecords returns what ix holds after a fold for source and for every source
@@ -269,6 +279,7 @@ func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 		return err
 	}
 	out.Read, out.Skipped = unitCounts(src)
+	out.InNoChannel = inNoChannel(src)
 	// A connector may hand back what it read before a cancel with no error. Folding
 	// that would store a partial read as complete.
 	if err := ctx.Err(); err != nil {

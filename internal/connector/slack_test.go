@@ -199,8 +199,12 @@ func TestSlackAllUnreadableNamesTheScope(t *testing.T) {
 
 	var log strings.Builder
 	client := slack.New("xoxb-test", slack.WithBaseURL(srv.URL))
-	if _, err := NewSlackWithClient(client, SlackOptions{Log: &log}).Fetch(context.Background()); err != nil {
+	src := NewSlackWithClient(client, SlackOptions{Log: &log})
+	if _, err := src.Fetch(context.Background()); err != nil {
 		t.Fatalf("Fetch: %v", err)
+	}
+	if src.InNoChannel() {
+		t.Error("InNoChannel = true for a missing scope")
 	}
 	got := log.String()
 	if !strings.Contains(got, "channels:history scope") {
@@ -235,11 +239,16 @@ func TestSlackNotInAnyChannelSaysInvite(t *testing.T) {
 
 	var log strings.Builder
 	client := slack.New("xoxb-test", slack.WithBaseURL(srv.URL))
-	if _, err := NewSlackWithClient(client, SlackOptions{Log: &log}).Fetch(context.Background()); err != nil {
+	src := NewSlackWithClient(client, SlackOptions{Log: &log})
+	if _, err := src.Fetch(context.Background()); err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
+	if !src.InNoChannel() {
+		t.Error("InNoChannel = false, want true")
+	}
 	got := log.String()
-	if !strings.Contains(got, "not a member of any channel") || !strings.Contains(got, "/invite") {
+	if !strings.Contains(got, "isn't in any channel yet") || !strings.Contains(got, "type /invite") ||
+		!strings.Contains(got, "whotoask index --source slack") {
 		t.Errorf("message does not tell the user to invite the bot:\n%s", got)
 	}
 	if strings.Contains(got, "missing the") && strings.Contains(got, "scope") {

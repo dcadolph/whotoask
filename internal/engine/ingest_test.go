@@ -603,3 +603,39 @@ func TestUnitCounts(t *testing.T) {
 		})
 	}
 }
+
+// testUninvited is a chat source whose app is in no channel when in is true.
+type testUninvited struct {
+	testSource
+	// in is what InNoChannel reports.
+	in bool
+}
+
+// InNoChannel returns in.
+func (s testUninvited) InNoChannel() bool { return s.in }
+
+// TestInNoChannel verifies a run records that a chat app was in no channel, and
+// never says so of a source that has no channels.
+func TestInNoChannel(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Src  connector.Source
+		Want bool
+	}{{ // Test 0: An app invited nowhere.
+		Src: testUninvited{in: true}, Want: true,
+	}, { // Test 1: An app that is in a channel.
+		Src: testUninvited{},
+	}, { // Test 2: A source with no channels.
+		Src: testSource{},
+	}, { // Test 3: Slack before any read.
+		Src: connector.NewSlack("xoxb-test", connector.SlackOptions{}),
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if got := inNoChannel(test.Src); got != test.Want {
+				t.Errorf("inNoChannel = %v, want %v", got, test.Want)
+			}
+		})
+	}
+}
