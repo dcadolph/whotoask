@@ -585,7 +585,7 @@ struct PlaceRow: View {
         panel.canChooseDirectories = slot == .git
         panel.canChooseFiles = slot != .git
         panel.allowsMultipleSelection = false
-        panel.message = slot == .git ? "Pick a git repository folder." : "Pick the \(label) file."
+        panel.message = slot == .git ? BookmarkSlot.gitMessage : "Pick the \(label) file."
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { await model.pick(url, as: slot) }

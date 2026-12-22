@@ -583,7 +583,7 @@ struct HomeFirstRun: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.message = "Pick a git repository folder."
+        panel.message = BookmarkSlot.gitMessage
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { await settings.pick(url, as: .git) }
     }

@@ -21,6 +21,9 @@ public enum BookmarkSlot: String, CaseIterable, Sendable {
         }
     }
 
+    // gitMessage is what the panel that picks the git folder asks for. The core reads either one.
+    public static let gitMessage = "Pick a git repository, or a folder that holds several."
+
     // storeKey is the name the bookmark lives under in the secret store.
     public var storeKey: String { "bookmark.\(rawValue)" }
 }
