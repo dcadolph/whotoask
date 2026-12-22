@@ -112,9 +112,6 @@ type SourceSpec struct {
 	// AuthName names the service in a rejected-credentials message; empty
 	// leaves fetch errors as they are.
 	AuthName string
-	// AuthEnv is the variable a rejected-credentials message tells the user to
-	// check.
-	AuthEnv string
 	// PollFloor is the least time between two refreshes of a scope that last
 	// ran without error. Zero refreshes on every call. An index run ignores it.
 	PollFloor time.Duration
@@ -136,17 +133,17 @@ var sourceSpecs = []SourceSpec{
 	{
 		Name: "teams", Incremental: true, Connectable: true,
 		Creds:    []string{TeamsTenantEnv, TeamsClientIDEnv, TeamsRefreshTokenEnv, TeamsAuthorityEnv, GraphURLEnv},
-		AuthName: "Microsoft Teams", AuthEnv: TeamsRefreshTokenEnv, PollFloor: teamsPollFloor, New: newTeams,
+		AuthName: "Microsoft Teams", PollFloor: teamsPollFloor, New: newTeams,
 	},
 	{Name: "codeowners", FileKeyed: true, Connectable: true, New: newCodeOwners},
 	{
 		Name: "github", Incremental: true, Connectable: true, Creds: []string{GitHubTokenEnv},
-		AuthName: "GitHub", AuthEnv: GitHubTokenEnv, New: newGitHub,
+		AuthName: "GitHub", New: newGitHub,
 	},
 	{
 		Name: "jira", Incremental: true, Connectable: true,
 		Creds:    []string{JiraURLEnv, JiraEmailEnv, JiraTokenEnv},
-		AuthName: "Jira", AuthEnv: JiraTokenEnv, New: newJira,
+		AuthName: "Jira", New: newJira,
 	},
 	{
 		Name: "confluence", Incremental: true, Connectable: true,
@@ -154,17 +151,17 @@ var sourceSpecs = []SourceSpec{
 			ConfluenceURLEnv, ConfluenceEmailEnv, ConfluenceTokenEnv,
 			JiraURLEnv, JiraEmailEnv, JiraTokenEnv,
 		},
-		AuthName: "Confluence", AuthEnv: ConfluenceTokenEnv, New: newConfluence,
+		AuthName: "Confluence", New: newConfluence,
 	},
 	{
 		Name: "pagerduty", Connectable: true, Creds: []string{PagerDutyTokenEnv},
-		AuthName: "PagerDuty", AuthEnv: PagerDutyTokenEnv, New: newPagerDuty,
+		AuthName: "PagerDuty", New: newPagerDuty,
 	},
 	{Name: "git", Incremental: true, Connectable: true, New: newGit},
 	{Name: "json", FileKeyed: true, Stdin: true, New: newJSON},
 	{
 		Name: "graph", Connectable: true, Creds: []string{GraphTokenEnv, GraphURLEnv},
-		AuthName: "graph", AuthEnv: GraphTokenEnv, New: newGraphSource,
+		AuthName: "graph", New: newGraphSource,
 	},
 }
 

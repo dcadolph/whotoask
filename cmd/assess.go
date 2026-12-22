@@ -268,7 +268,7 @@ func readAssessSources(ctx context.Context, opts *options, a *assessArgs, log io
 		})
 		recs, err := src.GitHub.Fetch(ctx)
 		if err != nil {
-			return src, explainSourceError("GitHub", githubTokenEnv, err)
+			return src, explainSourceError("GitHub", err)
 		}
 		ix.Add(recs)
 	}

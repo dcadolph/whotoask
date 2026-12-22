@@ -119,7 +119,7 @@ public struct SourcesData: Equatable, Sendable {
     // sample loaded or the source was indexed when the record holds no count.
     static func result(_ scope: IndexScope, ran: Bool, sample: Bool, when: (String) -> String?) -> Result {
         if let error = scope.error {
-            return .failed(reason: error, tried: scope.attemptedAt.flatMap(when))
+            return .failed(reason: SearchModel.reason(error), tried: scope.attemptedAt.flatMap(when))
         }
         guard ran else { return .notRun }
         if sample { return .good("Loaded.") }

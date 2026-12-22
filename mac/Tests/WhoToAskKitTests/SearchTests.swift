@@ -338,6 +338,11 @@ struct SearchStateTests {
         #expect(text("core: open \(dir.path)/index.json: boom") == "Open index.json: boom.")
         #expect(text("core: \(dir.path) is gone") == "The data folder is gone.")
         #expect(text("core: no index yet: index a source first") == SearchModel.noIndex)
+        let refused = "Jira rejected the token (HTTP 401). Create a new one and connect Jira again"
+        #expect(text("core: index jira: source rejected the request: \(refused)") == "\(refused).")
+        #expect(text("core: index git: repository not found") == "Repository not found.")
+        #expect(SearchModel.reason("source rejected the request: \(refused)") == refused)
+        #expect(SearchModel.reason("repository not found") == "repository not found")
         #expect(text("Already a sentence.") == "Already a sentence.")
         #expect(text("") == "Something went wrong.")
     }

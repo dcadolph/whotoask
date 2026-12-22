@@ -36,10 +36,11 @@ func FetchSource(
 }
 
 // ExplainSourceError turns a low-level fetch failure into an actionable message
-// naming the source and the credential to check. A token that expired or lost
-// a scope otherwise surfaces as a bare status code next to an internal API
-// path, which tells a user nothing about what to do. Other errors pass through.
-func ExplainSourceError(source, tokenEnv string, err error) error {
+// naming the source and what to check. A token that expired or lost a scope
+// otherwise surfaces as a bare status code next to an internal API path, which
+// tells a user nothing about what to do. The app and the command line both show
+// the message, so it names no environment variable. Other errors pass through.
+func ExplainSourceError(source string, err error) error {
 	var page *httputil.WebPageError
 	if errors.As(err, &page) {
 		return fmt.Errorf(
@@ -53,17 +54,16 @@ func ExplainSourceError(source, tokenEnv string, err error) error {
 	switch se.Code {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return fmt.Errorf(
-			"%w: %s rejected the credentials (HTTP %d). The token in %s is missing, expired, or "+
-				"lacks the read access this needs. Recreate it and set %s, then try again",
-			ErrAuth, source, se.Code, tokenEnv, tokenEnv)
+			"%w: %s rejected the token (HTTP %d). It is wrong, expired, or lacks the read access "+
+				"this needs. Create a new one and connect %s again", ErrAuth, source, se.Code, source)
 	case http.StatusNotFound:
 		at := ""
 		if se.URL != "" {
 			at = " at " + se.URL
 		}
 		return fmt.Errorf(
-			"%w: %s returned not found (HTTP 404)%s. Check the site URL is the root with no path, and "+
-				"that the names you scoped to exist", ErrAuth, source, at)
+			"%w: %s returned not found (HTTP 404)%s. Check the names you scoped to, and the site URL "+
+				"if you set one", ErrAuth, source, at)
 	}
 	return err
 }
@@ -85,13 +85,12 @@ func explainSlackError(err error) error {
 	case strings.Contains(code, "invalid_auth"), strings.Contains(code, "not_authed"),
 		strings.Contains(code, "token_revoked"), strings.Contains(code, "account_inactive"):
 		return fmt.Errorf(
-			"%w: Slack rejected the token in %s (%s). It is missing, expired, or revoked. Recreate "+
-				"the bot token and set %s, then try again", ErrAuth, SlackTokenEnv, code, SlackTokenEnv)
+			"%w: Slack rejected the token (%s). It is wrong, expired, or revoked. Copy the bot token "+
+				"from your Slack app and connect Slack again", ErrAuth, code)
 	case strings.Contains(code, "missing_scope"), strings.Contains(code, "not_allowed_token_type"):
 		return fmt.Errorf(
-			"%w: the Slack token in %s is missing a required scope (%s). Add users:read, "+
-				"users:read.email, channels:read, and channels:history in your Slack app and reinstall",
-			ErrAuth, SlackTokenEnv, code)
+			"%w: the Slack token is missing a required scope (%s). Add users:read, users:read.email, "+
+				"channels:read, and channels:history in your Slack app and reinstall", ErrAuth, code)
 	}
 	return err
 }
@@ -140,8 +139,8 @@ func explainFetchError(spec SourceSpec, err error) error {
 	if errors.Is(err, graph.ErrSignIn) {
 		return explainSignInError(err)
 	}
-	if spec.AuthEnv == "" {
+	if spec.AuthName == "" {
 		return err
 	}
-	return ExplainSourceError(spec.AuthName, spec.AuthEnv, err)
+	return ExplainSourceError(spec.AuthName, err)
 }

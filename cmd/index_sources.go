@@ -3,8 +3,8 @@ package cmd
 import "github.com/dcadolph/whotoask/internal/engine"
 
 // explainSourceError turns a low-level fetch failure into an actionable message
-// naming the source and the credential to check. It is the engine's
+// naming the source and what to check. It is the engine's
 // ExplainSourceError, named here for the commands that share it.
-func explainSourceError(source, tokenEnv string, err error) error {
-	return engine.ExplainSourceError(source, tokenEnv, err)
+func explainSourceError(source string, err error) error {
+	return engine.ExplainSourceError(source, err)
 }

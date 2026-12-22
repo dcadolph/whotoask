@@ -224,7 +224,7 @@ public struct SourceAge: Equatable, Sendable, Identifiable {
     static func lastFailure(_ group: [IndexScope], now: Date) -> String? {
         let parser = ISO8601DateFormatter()
         let failed = group.compactMap { scope -> (error: String, at: Date?)? in
-            scope.error.map { ($0, scope.attemptedAt.flatMap(parser.date(from:))) }
+            scope.error.map { (SearchModel.reason($0), scope.attemptedAt.flatMap(parser.date(from:))) }
         }
         guard let newest = failed.max(by: { ($0.at ?? .distantPast) < ($1.at ?? .distantPast) }) else {
             return nil

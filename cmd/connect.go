@@ -1029,7 +1029,7 @@ func explainAuthError(spec sourceSpec, err error) string {
 		case http.StatusUnauthorized, http.StatusForbidden:
 			return spec.authFix
 		case http.StatusNotFound:
-			return "Not found (HTTP 404). Check the site URL is the root, with no trailing path."
+			return fmt.Sprintf("Not found (HTTP 404). Check the site URL is the address you open %s at.", spec.title)
 		default:
 			return fmt.Sprintf("The server returned HTTP %d. %s", se.Code, spec.authFix)
 		}

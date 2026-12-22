@@ -677,9 +677,18 @@ public final class SearchModel: ObservableObject {
         }
         if text.hasPrefix("core: ") {
             text.removeFirst("core: ".count)
+            text = text.replacing(#/^index [a-z-]+: /#, with: "")
         }
+        text = reason(text)
         guard let first = text.first else { return "Something went wrong." }
         let ending = text.last.map { ".!?".contains($0) } == true ? "" : "."
         return first.uppercased() + text.dropFirst() + ending
+    }
+
+    // reason is a source's error, as the core words or records it, without the core's own label
+    // for a source that said no. The words after it already say which source and what to do.
+    nonisolated static func reason(_ error: String) -> String {
+        let label = "source rejected the request: "
+        return error.hasPrefix(label) ? String(error.dropFirst(label.count)) : error
     }
 }

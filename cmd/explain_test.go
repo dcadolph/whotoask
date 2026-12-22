@@ -11,8 +11,8 @@ import (
 )
 
 // TestExplainSourceError verifies an auth or not-found status becomes a message
-// that names the source and the credential to fix, while other errors pass
-// through untouched. A bare status code next to an internal API path tells a
+// that names the source and the fix, and no environment variable, while other
+// errors pass through untouched. A bare status code next to an internal API path tells a
 // paying customer nothing about what to do.
 func TestExplainSourceError(t *testing.T) {
 	t.Parallel()
@@ -20,9 +20,9 @@ func TestExplainSourceError(t *testing.T) {
 		In       error
 		WantAuth bool
 		WantHas  []string
-	}{{ // Test 0: 401 names the token.
+	}{{ // Test 0: 401 names the source and the fix.
 		In:       fmt.Errorf("jira /rest/api/3/search: %w", &httputil.StatusError{Code: http.StatusUnauthorized}),
-		WantAuth: true, WantHas: []string{"Jira", "WHOTOASK_JIRA_TOKEN", "401"},
+		WantAuth: true, WantHas: []string{"Jira rejected the token", "401", "connect Jira again"},
 	}, { // Test 1: 403 is also an auth fix.
 		In:       fmt.Errorf("wrap: %w", &httputil.StatusError{Code: http.StatusForbidden}),
 		WantAuth: true, WantHas: []string{"Jira"},
@@ -44,7 +44,7 @@ func TestExplainSourceError(t *testing.T) {
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
 			t.Parallel()
-			got := explainSourceError("Jira", "WHOTOASK_JIRA_TOKEN", test.In)
+			got := explainSourceError("Jira", test.In)
 			if errors.Is(got, ErrAuth) != test.WantAuth {
 				t.Errorf("ErrAuth = %v, want %v (got %v)", errors.Is(got, ErrAuth), test.WantAuth, got)
 			}
@@ -52,6 +52,9 @@ func TestExplainSourceError(t *testing.T) {
 				if !strings.Contains(got.Error(), want) {
 					t.Errorf("message %q missing %q", got, want)
 				}
+			}
+			if strings.Contains(got.Error(), "WHOTOASK_") {
+				t.Errorf("message %q names an environment variable", got)
 			}
 			if !test.WantAuth && !errors.Is(got, test.In) {
 				t.Errorf("non-auth error was rewritten: %v", got)

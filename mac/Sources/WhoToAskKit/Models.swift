@@ -860,7 +860,7 @@ public struct RefreshScope: Codable, Sendable {
     // again and who each source found, or why it failed.
     public var line: String {
         let name = SourceLabel.of(source)
-        guard ok else { return "\(name): \(error ?? "failed")." }
+        guard ok else { return "\(name): \(SearchModel.reason(error ?? "failed"))." }
         guard let found else { return "\(name): refreshed." }
         if found.inNoChannel == true { return "\(name): \(Found.uninvited)" }
         if source == "git" {
