@@ -969,6 +969,43 @@ func TestStatusScopes(t *testing.T) {
 	}
 }
 
+// TestStatusAgeCountsFromLastRead verifies the age comes from the last read that
+// worked, not from a later write that read nothing or a later try that failed.
+func TestStatusAgeCountsFromLastRead(t *testing.T) {
+	t.Parallel()
+	repo := newGitRepo(t)
+	h, err := Open(t.TempDir(), "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	read := time.Date(2026, 12, 21, 18, 2, 0, 0, time.UTC)
+	if _, err := h.Index("git", "--repo-path\n"+repo+"\n--git-since-days=10000\n", read.Unix()); err != nil {
+		t.Fatalf("Index: %v", err)
+	}
+	if err := os.RemoveAll(repo); err != nil {
+		t.Fatal(err)
+	}
+	failed := read.Add(2 * time.Hour)
+	if _, err := h.Refresh("", failed.Unix()); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	// Written again with nothing read, as removing a person does.
+	if err := h.store.SaveIndex(h.current().eng.Index()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := h.Status(failed.Unix())
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	var got statusView
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("unmarshal %s: %v", raw, err)
+	}
+	if want := read.Format(time.RFC3339); got.ReadAt != want || got.AgeSeconds != 7200 {
+		t.Errorf("read_at %s age %d, want %s and 7200", got.ReadAt, got.AgeSeconds, want)
+	}
+}
+
 // TestStatusNoIndexScopes verifies a directory with no index still answers with an
 // empty scope list, and a damaged refresh config is an error rather than no scopes.
 func TestStatusNoIndexScopes(t *testing.T) {

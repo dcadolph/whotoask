@@ -84,6 +84,8 @@ type doctorFacts struct {
 	IndexErr error
 	// BuiltAt is when the index was last built; zero when unknown.
 	BuiltAt time.Time
+	// ReadAt is when a source last indexed successfully; zero when unknown.
+	ReadAt time.Time
 	// Now is the reference time for the freshness check.
 	Now time.Time
 	// People is how many people the index holds.
@@ -255,21 +257,27 @@ func encryptionFinding(f doctorFacts) finding {
 	return finding{Name: "encryption", Level: levelOK, Detail: "index file is not encrypted at rest"}
 }
 
-// freshnessFinding checks how old the index is against staleAfter.
+// freshnessFinding checks how old the index is against staleAfter, counted from
+// the last read that worked, or from when the index was built when no recorded
+// run says.
 func freshnessFinding(f doctorFacts) finding {
-	if f.BuiltAt.IsZero() {
+	at, verb := f.ReadAt, "indexed"
+	if at.IsZero() {
+		at, verb = f.BuiltAt, "built"
+	}
+	if at.IsZero() {
 		return finding{Name: "freshness", Level: levelWarn, Detail: "build time unknown", Fix: "whotoask index --full"}
 	}
-	age := f.Now.Sub(f.BuiltAt).Round(time.Hour)
+	age := f.Now.Sub(at).Round(time.Hour)
 	if age > staleAfter {
 		return finding{
 			Name:   "freshness",
 			Level:  levelWarn,
-			Detail: fmt.Sprintf("last built %s ago", age),
+			Detail: fmt.Sprintf("last %s %s ago", verb, age),
 			Fix:    "whotoask index --merge",
 		}
 	}
-	return finding{Name: "freshness", Level: levelOK, Detail: fmt.Sprintf("last built %s ago", age)}
+	return finding{Name: "freshness", Level: levelOK, Detail: fmt.Sprintf("last %s %s ago", verb, age)}
 }
 
 // staleSourceFindings warns when a source already in the index has since lost
@@ -382,6 +390,11 @@ whotoask from answering, so it works as a gate in a script.`,
 				facts.DeclaredOwners, facts.UnlinkedOwners = ownerLinkage(ix)
 				facts.People = model.PeopleCount(ix.Graph.People)
 				facts.BuiltAt = ix.BuiltAt()
+				if store, serr := opts.store(); serr == nil {
+					// An unreadable run record leaves the time unknown, and the
+					// build time stands in for it.
+					facts.ReadAt, _ = store.LastRead()
+				}
 				facts.Embeddings = ix.HasEmbeddings()
 				facts.IndexSources = ix.SourceNames()
 				if codec, cerr := opts.codec(); cerr == nil {

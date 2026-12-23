@@ -205,6 +205,11 @@ func goldenCases() []goldenCase {
 		{"status_bare", func(w io.Writer, s Style) {
 			RenderStatus(w, map[string]any{"age": "0s", "index": "relative.db"}, s)
 		}},
+		{"status_read", func(w io.Writer, s Style) {
+			RenderStatus(w, map[string]any{
+				"built_at": "2026-03-14T15:09:26Z", "read_at": "2026-03-12T09:30:00Z", "age": "53h39m0s",
+			}, s)
+		}},
 		{"status_unparsed", func(w io.Writer, s Style) {
 			RenderStatus(w, map[string]any{"built_at": "yesterday", "age": "2h0m0s"}, s)
 		}},

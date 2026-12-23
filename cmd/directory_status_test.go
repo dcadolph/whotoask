@@ -139,7 +139,7 @@ func TestStatusReportsFreshnessAndCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status: %v", err)
 	}
-	for _, want := range []string{`"people"`, `"sources"`, `"org-csv"`, `"built_at"`} {
+	for _, want := range []string{`"people"`, `"sources"`, `"org-csv"`, `"built_at"`, `"read_at"`} {
 		if !strings.Contains(string(stdout), want) {
 			t.Errorf("status output missing %s: %s", want, stdout)
 		}

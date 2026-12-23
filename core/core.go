@@ -1386,7 +1386,11 @@ type statusView struct {
 	Sealed bool `json:"sealed"`
 	// BuiltAt is when the index was last written, RFC 3339, empty when never.
 	BuiltAt string `json:"built_at,omitempty"`
-	// AgeSeconds is how long before now the index was written.
+	// ReadAt is when a source last indexed successfully, RFC 3339, empty when
+	// no recorded run says.
+	ReadAt string `json:"read_at,omitempty"`
+	// AgeSeconds is how long before now ReadAt was, or BuiltAt when ReadAt is
+	// empty.
 	AgeSeconds int64 `json:"age_seconds"`
 	// Scopes lists each recorded index run in source then scope order, or each
 	// source once under the scope "sample" when the index holds sample data.
@@ -1468,6 +1472,10 @@ func (h *Handle) Status(nowUnix int64) (out string, err error) {
 	if err != nil {
 		return "", err
 	}
+	readAt, err := h.store.LastRead()
+	if err != nil {
+		return "", fmt.Errorf("core: status: %w", err)
+	}
 	loadedAt, err := h.store.LoadSample()
 	if err != nil {
 		return "", fmt.Errorf("core: status: %w", err)
@@ -1496,6 +1504,10 @@ func (h *Handle) Status(nowUnix int64) (out string, err error) {
 	if !st.BuiltAt.IsZero() {
 		v.BuiltAt = st.BuiltAt.UTC().Format(time.RFC3339)
 		v.AgeSeconds = int64(st.Age / time.Second)
+		if !v.Sample && !readAt.IsZero() {
+			v.ReadAt = readAt.UTC().Format(time.RFC3339)
+			v.AgeSeconds = max(0, int64(now.Sub(readAt)/time.Second))
+		}
 	}
 	if v.Sample {
 		v.Scopes = sampleScopes(st.Sources, loadedAt, now)

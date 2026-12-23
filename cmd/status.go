@@ -66,6 +66,16 @@ the policy in force, and each host a source contacted.`,
 			if err != nil {
 				return err
 			}
+			readAt, err := store.LastRead()
+			if err != nil {
+				return err
+			}
+			// The age counts from the last read that worked, since the index
+			// file is also written by work that reads nothing.
+			if !st.BuiltAt.IsZero() && !readAt.IsZero() {
+				view["read_at"] = readAt.Format(time.RFC3339)
+				view["age"] = opts.now().Sub(readAt).Round(time.Minute).String()
+			}
 			view["hosts"] = hosts.Contacted()
 			view["excluded"] = excluded.Len()
 			view["policy"] = engine.PolicyOf(opts.pol)

@@ -672,7 +672,7 @@ struct SettingsTests {
 
         await model.pick(repo, as: .git)
         #expect(model.lines == [indexed, readOneRepo(model)])
-        #expect(model.lastRun == LastRun(kind: .indexed, at: clock))
+        #expect(model.lastRun?.kind == .indexed && model.lastRun?.at == clock && model.lastRun?.read == ["git"])
         #expect(model.placeNames[.git] == repo.lastPathComponent)
         #expect((model.status?.people ?? 0) > 0)
         #expect(model.status?.sources["git"] != nil)

@@ -38,10 +38,13 @@ func TestDiagnose(t *testing.T) {
 	}, { // Test 2: A stale index warns for a refresh.
 		Facts:    func() doctorFacts { f := healthy; f.BuiltAt = now.Add(-60 * 24 * time.Hour); return f }(),
 		WantName: "freshness", WantLevel: levelWarn, WantFails: 0,
-	}, { // Test 3: An empty index warns.
+	}, { // Test 3: A file written an hour ago is stale when the last read that worked is old.
+		Facts:    func() doctorFacts { f := healthy; f.ReadAt = now.Add(-60 * 24 * time.Hour); return f }(),
+		WantName: "freshness", WantLevel: levelWarn, WantFails: 0,
+	}, { // Test 4: An empty index warns.
 		Facts:    func() doctorFacts { f := healthy; f.People = 0; return f }(),
 		WantName: "content", WantLevel: levelWarn, WantFails: 0,
-	}, { // Test 4: A source in the index whose credentials went missing warns.
+	}, { // Test 5: A source in the index whose credentials went missing warns.
 		Facts: func() doctorFacts {
 			f := healthy
 			f.IndexSources = []string{"github"}

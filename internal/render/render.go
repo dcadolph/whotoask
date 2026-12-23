@@ -219,7 +219,11 @@ func RenderStatus(w io.Writer, v map[string]any, s Style) {
 	}
 	line("People", people+"  "+
 		s.Dim(fmt.Sprintf("%s · %d subjects · %d channels", teams, geti("subjects"), geti("channels"))))
-	if bt := gets("built_at"); bt != "" {
+	label, bt := "Built", gets("built_at")
+	if ra := gets("read_at"); ra != "" {
+		label, bt = "Indexed", ra
+	}
+	if bt != "" {
 		when := bt
 		if t, err := time.Parse(time.RFC3339, bt); err == nil {
 			when = t.Format("Jan 2, 3:04 PM")
@@ -227,7 +231,7 @@ func RenderStatus(w io.Writer, v map[string]any, s Style) {
 		if age := gets("age"); age != "" {
 			when += "  (" + humanAge(age) + ")"
 		}
-		line("Built", s.Dim(when))
+		line(label, s.Dim(when))
 	} else if age := gets("age"); age != "" {
 		line("Built", s.Dim(humanAge(age)))
 	}

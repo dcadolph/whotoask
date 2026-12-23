@@ -234,7 +234,7 @@ public struct SourceAge: Equatable, Sendable, Identifiable {
     }
 }
 
-// LastRun is the last index or refresh and who started it.
+// LastRun is the last index or refresh, who started it, and which sources it could read.
 public struct LastRun: Equatable, Sendable {
     // Kind says what ran and who started it.
     public enum Kind: Equatable, Sendable {
@@ -250,24 +250,69 @@ public struct LastRun: Equatable, Sendable {
     public let kind: Kind
     // at is when it started.
     public let at: Date
+    // read are the sources it read, once each in the order they ran.
+    public private(set) var read: [String] = []
+    // failed are the sources it could not read, once each in the order they ran.
+    public private(set) var failed: [String] = []
+    // before is when a source last indexed successfully, set only when this run read none.
+    public var before: Date?
 
-    // line names the run and when it started, such as "Indexed at 6:15 PM.".
-    public var line: String {
-        let time = at.formatted(date: .omitted, time: .shortened)
-        switch kind {
-        case .indexed: return "Indexed at \(time)."
-        case .refreshed: return "Refreshed at \(time)."
-        case .refreshedOnItsOwn: return "Refreshed on its own at \(time)."
+    // init starts a run of kind at at, with no source tried yet.
+    public init(kind: Kind, at: Date) {
+        self.kind = kind
+        self.at = at
+    }
+
+    // tried reports whether any source was read or failed.
+    public var tried: Bool { !read.isEmpty || !failed.isEmpty }
+
+    // note records how one try of source went. A source is read when any of its tries worked, so
+    // one recorded place failing beside another never says that nothing of the source was read.
+    public mutating func note(_ source: String, worked: Bool) {
+        if worked {
+            failed.removeAll { $0 == source }
+            if !read.contains(source) { read.append(source) }
+        } else if !read.contains(source), !failed.contains(source) {
+            failed.append(source)
         }
+    }
+
+    // line says how the run went and when it started: "Indexed at 6:15 PM." when every source
+    // was read, "Indexed 3 of 4 sources at 6:15 PM. Couldn't read Slack." when some were, and
+    // "Couldn't index at 6:15 PM. Last indexed Dec 21 at 6:02 PM." when none was.
+    public var line: String { line() }
+
+    // line words the run as line does, with the last time that worked read in calendar.
+    func line(calendar: Calendar = .current) -> String {
+        let time = IndexFooter.clock(at, calendar: calendar)
+        let onItsOwn = kind == .refreshedOnItsOwn ? " on its own" : ""
+        guard !failed.isEmpty else {
+            return "\(kind == .indexed ? "Indexed" : "Refreshed")\(onItsOwn) at \(time)."
+        }
+        guard !read.isEmpty else {
+            let missed = "Couldn't \(kind == .indexed ? "index" : "refresh")\(onItsOwn) at \(time)."
+            guard let before else { return missed }
+            return "\(missed) Last indexed \(IndexFooter.day(before, now: at, calendar: calendar))."
+        }
+        let share = "\(read.count) of \(read.count + failed.count) sources"
+        return "\(kind == .indexed ? "Indexed" : "Refreshed") \(share)\(onItsOwn) at \(time). "
+            + "Couldn't read \(Self.names(failed))."
+    }
+
+    // names lists sources by label: one, both of two, or the first two and how many more.
+    static func names(_ sources: [String]) -> String {
+        let labels = sources.map(SourceLabel.of)
+        guard labels.count > 2 else { return labels.joined(separator: " and ") }
+        return "\(labels[0]), \(labels[1]) and \(labels.count - 2) more"
     }
 }
 
-// IndexFooter is the sidebar's two lines: which index this Mac holds and when it was built. It
+// IndexFooter is the sidebar's two lines: which index this Mac holds and when it was last read. It
 // never names a failure, which Sources and data shows.
 public struct IndexFooter: Equatable, Sendable {
     // name is "Sample company" or "This Mac's index".
     public let name: String
-    // age is when the index was built or the sample loaded, such as "Indexed today at 8:50 AM",
+    // age is when a source was last read or the sample loaded, such as "Indexed today at 8:50 AM",
     // or "Nothing has been read".
     public let age: String
 
@@ -275,7 +320,7 @@ public struct IndexFooter: Equatable, Sendable {
     public init(_ status: IndexStatus?, now: Date = Date(), calendar: Calendar = .current) {
         let sample = status?.sample == true
         name = sample ? "Sample company" : "This Mac's index"
-        let stamp = sample ? (status?.loadedAt ?? status?.builtAt) : status?.builtAt
+        let stamp = sample ? (status?.loadedAt ?? status?.builtAt) : (status?.readAt ?? status?.builtAt)
         guard let stamp, let at = Self.date(stamp) else {
             age = "Nothing has been read"
             return
@@ -286,20 +331,31 @@ public struct IndexFooter: Equatable, Sendable {
     // when words a past time as "today at 8:50 AM", "yesterday at 8:50 AM", or "on Nov 26 at
     // 8:50 AM", adding the year when it is not this year's.
     static func when(_ at: Date, now: Date, calendar: Calendar) -> String {
-        var time = Date.FormatStyle(date: .omitted, time: .shortened)
-        time.timeZone = calendar.timeZone
-        time.locale = calendar.locale ?? .current
-        let clock = at.formatted(time)
+        let clock = clock(at, calendar: calendar)
         if calendar.isDate(at, inSameDayAs: now) { return "today at \(clock)" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
            calendar.isDate(at, inSameDayAs: yesterday) {
             return "yesterday at \(clock)"
         }
+        return "on \(day(at, now: now, calendar: calendar))"
+    }
+
+    // clock words the time of day alone, such as "8:50 AM".
+    static func clock(_ at: Date, calendar: Calendar) -> String {
+        var time = Date.FormatStyle(date: .omitted, time: .shortened)
+        time.timeZone = calendar.timeZone
+        time.locale = calendar.locale ?? .current
+        return at.formatted(time)
+    }
+
+    // day words a past time by its date, such as "Nov 26 at 8:50 AM", adding the year when it is
+    // not this year's.
+    static func day(_ at: Date, now: Date, calendar: Calendar) -> String {
         var day = Date.FormatStyle().month(.abbreviated).day()
         if calendar.component(.year, from: at) != calendar.component(.year, from: now) { day = day.year() }
         day.timeZone = calendar.timeZone
         day.locale = calendar.locale ?? .current
-        return "on \(at.formatted(day)) at \(clock)"
+        return "\(at.formatted(day)) at \(clock(at, calendar: calendar))"
     }
 
     // date reads an RFC 3339 time, with or without fractional seconds.
@@ -590,7 +646,9 @@ public final class SettingsModel: ObservableObject {
                 guard let url = try self.places.resolve(slot) else { return [] }
                 defer { self.places.release(url) }
                 self.started(.indexed)
-                return [try await self.index(core, IndexJob.forPlace(slot, url))]
+                let line = try await self.index(core, IndexJob.forPlace(slot, url))
+                self.ran?.note(slot.source, worked: true)
+                return [line]
             } catch {
                 notPutBack = self.putBack(old, in: slot)
                 throw error
@@ -840,17 +898,15 @@ public final class SettingsModel: ObservableObject {
                 self.progress = nil
                 do {
                     out.append(try await self.index(core, job.fromStart))
+                    self.ran?.note(job.source, worked: true)
                 } catch {
                     guard !self.canceled else { break }
+                    self.ran?.note(job.source, worked: false)
                     out.append("\(SourceLabel.of(job.source)): \(SearchModel.describe(error))")
                 }
-                self.lines = self.headed(out)
+                self.lines = out
             }
-            guard self.canceled else { return out + skipped }
-            if out.isEmpty {
-                self.ran = nil
-            }
-            return out + ["Canceled."]
+            return self.canceled ? out + ["Canceled."] : out + skipped
         }
     }
 
@@ -907,9 +963,18 @@ public final class SettingsModel: ObservableObject {
                 self.ran = nil
                 return moved.lines + [Self.nothingRefreshed]
             }
+            for scope in result.results where scope.ok || self.isSetUp(scope.source) {
+                self.ran?.note(scope.source, worked: scope.ok)
+            }
             let done = moved.lines + result.results.map(\.line)
             return result.canceled == true ? done + ["Canceled."] : done
         }
+    }
+
+    // isSetUp reports whether every secret source needs is saved. A source missing one is skipped
+    // on purpose, so a refresh does not count it as one it could not read.
+    private func isSetUp(_ source: String) -> Bool {
+        SecretName.required(by: source, in: scopes).allSatisfy(saved.contains)
     }
 
     // resolveAlone starts access to slot's place and returns it, or nil when the slot holds no
@@ -939,6 +1004,7 @@ public final class SettingsModel: ObservableObject {
             let job = IndexJob.forPlace(slot, url)
             do {
                 _ = try await index(core, job)
+                ran?.note(job.source, worked: true)
             } catch {
                 guard !canceled else { return (out, true) }
                 out.append("\(SourceLabel.of(job.source)): \(SearchModel.describe(error))")
@@ -1202,7 +1268,9 @@ public final class SettingsModel: ObservableObject {
         ran = nil
         var finished = false
         do {
-            lines = headed(try await body(core))
+            let out = try await body(core)
+            await settle(core)
+            lines = headed(out)
             finished = true
         } catch {
             // A run that failed outright read nothing, so no line names it.
@@ -1247,6 +1315,18 @@ public final class SettingsModel: ObservableObject {
         case .refreshed: return ("refresh", "person")
         case .refreshedOnItsOwn: return ("refresh", "app")
         }
+    }
+
+    // settle drops the run going now when it tried no source, since no line should then say one
+    // ran, and looks up when a source last indexed when it could read none.
+    private func settle(_ core: Core) async {
+        guard let ran else { return }
+        guard ran.tried else {
+            self.ran = nil
+            return
+        }
+        guard ran.read.isEmpty, let status = try? await core.status(now: clock()), !status.sample else { return }
+        self.ran?.before = (status.readAt ?? status.builtAt).flatMap(IndexFooter.date)
     }
 
     // headed puts the line naming the run going now ahead of out, once it has read a source.

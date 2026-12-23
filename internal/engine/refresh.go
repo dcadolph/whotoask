@@ -481,6 +481,32 @@ func (s *Store) DropScopes(source, keep string) error {
 	})
 }
 
+// LastRead returns when a recorded scope last indexed successfully, the newest
+// across every scope, and the zero time when none says. The index file is also
+// written by work that reads nothing, such as forgetting a person, so its own
+// time cannot say how old what it holds is.
+func (s *Store) LastRead() (time.Time, error) {
+	inv, err := s.LoadInvocations()
+	if err != nil {
+		return time.Time{}, err
+	}
+	return inv.LastRead(), nil
+}
+
+// LastRead returns the newest time any scope indexed successfully, and the zero
+// time when none says.
+func (inv Invocations) LastRead() time.Time {
+	var last time.Time
+	for _, scopes := range inv {
+		for _, run := range scopes {
+			if run.RanAt.After(last) {
+				last = run.RanAt
+			}
+		}
+	}
+	return last
+}
+
 // updateInvocations applies change to the refresh config under its lock.
 func (s *Store) updateInvocations(change func(Invocations)) error {
 	unlock, err := util.LockFile(s.dir.Refresh() + util.LockSuffix)

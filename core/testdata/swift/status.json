@@ -1,6 +1,6 @@
 {
   "age_seconds": 3599,
-  "built_at": "2026-12-02T04:51:22Z",
+  "built_at": "2026-12-23T15:08:49Z",
   "channels": 4,
   "conversations": 6,
   "embeddings": false,
@@ -9,13 +9,13 @@
     {
       "failed": true,
       "host": "acme.atlassian.net",
-      "last_at": "2026-12-02T04:51:22Z",
+      "last_at": "2026-12-23T15:08:49Z",
       "source": "jira"
     },
     {
       "failed": false,
       "host": "api.github.com",
-      "last_at": "2026-12-02T04:51:22Z",
+      "last_at": "2026-12-23T15:08:49Z",
       "source": "github"
     }
   ],
@@ -24,11 +24,12 @@
     "locked": false,
     "mode": "strict"
   },
+  "read_at": "2026-12-23T15:08:49Z",
   "sample": false,
   "scopes": [
     {
       "age_seconds": 3599,
-      "attempted_at": "2026-12-02T05:21:22Z",
+      "attempted_at": "2026-12-23T15:38:49Z",
       "conversations": false,
       "error": "repository not found",
       "found": {
@@ -37,7 +38,7 @@
         "read": 0,
         "repos": 58
       },
-      "ran_at": "2026-12-02T04:51:22Z",
+      "ran_at": "2026-12-23T15:08:49Z",
       "scope": "repo:/src/app",
       "source": "git"
     },

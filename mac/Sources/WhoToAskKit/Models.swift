@@ -669,7 +669,10 @@ public struct IndexStatus: Codable, Sendable {
     public let sealed: Bool
     // builtAt is when the index was written, RFC 3339, absent before the first index.
     public let builtAt: String?
-    // ageSeconds is how long before the supplied clock the index was written.
+    // readAt is when a source last indexed successfully, RFC 3339, absent when no recorded run
+    // says. The index is also written by work that reads nothing, such as removing a person.
+    public var readAt: String? = nil
+    // ageSeconds is how long before the supplied clock readAt was, or builtAt without it.
     public let ageSeconds: Int64
     // scopes are the recorded index runs in source then scope order.
     public let scopes: [IndexScope]
@@ -695,6 +698,7 @@ public struct IndexStatus: Codable, Sendable {
         case deactivated
         case loadedAt = "loaded_at"
         case builtAt = "built_at"
+        case readAt = "read_at"
         case ageSeconds = "age_seconds"
     }
 }

@@ -870,7 +870,7 @@ time.
 
     whotoask status
 
-Report the index: when it was last built; how many people, channels, teams,
+Report the index: when a source was last indexed successfully; how many people, channels, teams,
 CODEOWNERS groups, subjects, and mined words it holds; how many records each
 source contributed; whether it carries embeddings; and whether a key encrypts it
 at rest. Teams are the teams of record. A CODEOWNERS group is counted apart,
