@@ -94,7 +94,11 @@ struct MyRecordPage: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { footBar }
     }
 
-    // facts is the key and value rows, each left out when the index has nothing for it. "On
+    // noFacts stands under the facts head when the index holds none, so the head is never bare.
+    static let noFacts = "Nothing on record yet."
+
+    // facts is the key and value rows, each left out when the index has nothing for it, or one
+    // line saying so when it has nothing at all. "On
     // record for" is every subject from the three groups of the person page, by name, as links.
     private func facts(_ person: PersonDetail) -> some View {
         let risk = model.risk
@@ -110,6 +114,9 @@ struct MyRecordPage: View {
             ("Your channels", model.ownChannels(person).map(ChatApp.label).joined(separator: ", ")),
         ].filter { !$0.1.isEmpty }
         return VStack(alignment: .leading, spacing: 0) {
+            if before.isEmpty, subjects.isEmpty, after.isEmpty {
+                second(Self.noFacts).padding(.vertical, 6)
+            }
             ForEach(before, id: \.0) { keyRow($0, value: $1) }
             if !subjects.isEmpty {
                 keyRow("On record for") {
