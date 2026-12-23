@@ -166,6 +166,9 @@ type Index struct {
 	personVocab  vocabIndex
 	teamVocab    vocabIndex
 	channelVocab vocabIndex
+	// named holds the common words this index uses as a name, replaced whenever
+	// the postings change.
+	named *namedWords
 }
 
 // New returns an empty index with initialized maps. Of the options only
@@ -209,6 +212,7 @@ func (ix *Index) refreshStats() {
 	ix.personVocab = newVocabIndex(ix.peoplePostings)
 	ix.teamVocab = newVocabIndex(ix.teamPostings)
 	ix.channelVocab = newVocabIndex(ix.channelPostings)
+	ix.named = &namedWords{}
 }
 
 // SetHalfLife sets the age at which a dated record's weight halves. Zero or

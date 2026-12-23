@@ -78,7 +78,7 @@ func (ix *Index) SearchTeams(query string, limit int) []model.Match {
 	if ix.teamN == 0 {
 		return nil
 	}
-	terms, covers, asked := expandedQuery(query)
+	terms, covers, asked := ix.expandedQuery(query)
 	if len(terms) == 0 {
 		return nil
 	}

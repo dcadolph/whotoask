@@ -50,7 +50,9 @@ func (ix *Index) SetFeedback(entries []feedback.Entry) {
 		if !e.Valid() {
 			continue
 		}
-		raw := tokenize(e.Query)
+		// The same words a search keeps, or a vote on a question with a common
+		// word in it would never meet its own question again.
+		raw := ix.queryWords(e.Query)
 		if len(raw) == 0 {
 			continue
 		}

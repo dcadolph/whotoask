@@ -32,14 +32,14 @@ func evidenceBoost(evidence float64) float64 {
 // search cut anywhere inside the window returns a prefix of the same order.
 const EvidenceWindow = 64
 
-// expandedQuery grows the tokenized query with its synonyms and returns the
+// expandedQuery grows the words of the query with their synonyms and returns the
 // full term list, the per-term coverage back to the words actually asked, and
 // the asked expression behind each expansion for the reason line. Every
 // original term covers itself; an expansion covers the words that triggered it,
 // so a hit through a synonym still counts toward how much of the question was
 // answered instead of diluting it.
-func expandedQuery(query string) (terms []string, covers map[string][]string, asked map[string]string) {
-	ordered := tokenize(query)
+func (ix *Index) expandedQuery(query string) (terms []string, covers map[string][]string, asked map[string]string) {
+	ordered := ix.queryWords(query)
 	terms = distinct(ordered)
 	if len(terms) == 0 {
 		return nil, nil, nil
@@ -241,11 +241,11 @@ func (ix *Index) Search(query string, limit int) []model.Match {
 // departed person who knew the subject is still returned, ranked among the
 // departed, rather than silently dropped.
 func (ix *Index) SearchSplit(query string, limit int) (people, departed []model.Match) {
-	terms, covers, asked := expandedQuery(query)
+	terms, covers, asked := ix.expandedQuery(query)
 	if len(terms) == 0 {
 		return nil, nil
 	}
-	terms = append(terms, ix.tieExpand(tokenize(query), covers, asked)...)
+	terms = append(terms, ix.tieExpand(ix.queryWords(query), covers, asked)...)
 	typed := typedTerms(terms, asked)
 	originals := len(typed)
 	resolved := resolveTerms(ix.peoplePostings, ix.personVocab, terms)
@@ -405,11 +405,11 @@ func (ix *Index) FillTopMembers(query string, matches []model.ChannelMatch) {
 // and their synonyms, then the subjects that travel with the ones it names. It
 // returns no terms when query has no words.
 func (ix *Index) channelTerms(query string) (terms []string, covers map[string][]string, asked map[string]string) {
-	terms, covers, asked = expandedQuery(query)
+	terms, covers, asked = ix.expandedQuery(query)
 	if len(terms) == 0 {
 		return nil, nil, nil
 	}
-	terms = append(terms, ix.tieExpand(tokenize(query), covers, asked)...)
+	terms = append(terms, ix.tieExpand(ix.queryWords(query), covers, asked)...)
 	return terms, covers, asked
 }
 
