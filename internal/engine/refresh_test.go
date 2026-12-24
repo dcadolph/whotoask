@@ -167,7 +167,7 @@ func TestRecordInvocationStampsAndClears(t *testing.T) {
 func TestRecordAttemptMissingScope(t *testing.T) {
 	t.Parallel()
 	store := NewStore(Dir(t.TempDir()), nil)
-	if err := store.RecordAttempt("git", "repo:/a", time.Now(), nil); err != nil {
+	if err := store.RecordAttempt("git", "repo:/a", time.Now(), nil, false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.LoadInvocations()

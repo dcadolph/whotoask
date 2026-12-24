@@ -10,6 +10,8 @@ public struct SourcesData: Equatable, Sendable {
         case good(String)
         // notRun is a source with no run on record.
         case notRun
+        // waiting is a source the app could not reach on its own and will try again, in a sentence.
+        case waiting(String)
         // failed is a last try that failed, with why and when it was tried, nil when not known.
         case failed(reason: String, tried: String?)
     }
@@ -28,6 +30,14 @@ public struct SourcesData: Equatable, Sendable {
         public let lastRan: String?
         // result is how the last run went.
         public let result: Result
+
+        // canRetry reports whether the row's last try failed.
+        public var canRetry: Bool {
+            switch result {
+            case .failed, .waiting: true
+            case .good, .notRun: false
+            }
+        }
     }
 
     // HostRow is one host a source contacted.
@@ -38,6 +48,9 @@ public struct SourcesData: Equatable, Sendable {
         public let what: String
         // failed says no request to the host in that run got an answer.
         public let failed: Bool
+        // waiting says the host belongs to a source the app will try again on its own, so failed
+        // carries no mark.
+        public var waiting = false
 
         // id is the host and the source it was for, which are one row each.
         public var id: String { "\(host) \(what)" }
@@ -92,15 +105,20 @@ public struct SourcesData: Equatable, Sendable {
         let when = { (stamp: String) -> String? in
             IndexFooter.date(stamp).map { IndexFooter.when($0, now: now, calendar: calendar) }
         }
+        let ago = { (stamp: String) -> String? in
+            IndexFooter.date(stamp).map { Age.words(Int64(now.timeIntervalSince($0))) }
+        }
         rows = status.scopes.enumerated().map { i, scope in
             let ran = scope.ranAt.flatMap(when)
             return SourceRow(id: i, source: scope.source, label: SourceLabel.of(scope.source), scope: scope.scope,
                              lastRan: ran.map(Self.capitalized),
-                             result: Self.result(scope, ran: ran != nil, sample: status.sample, when: when))
+                             result: Self.result(scope, ran: ran != nil, sample: status.sample, when: when, ago: ago))
         }
+        let waiting = Set(status.scopes.filter(\.waiting).map(\.source))
         hosts = status.hosts.map { host in
             let at = when(host.lastAt).map { ", \($0)" } ?? ""
-            return HostRow(host: host.host, what: "\(SourceLabel.of(host.source))\(at)", failed: host.failed)
+            return HostRow(host: host.host, what: "\(SourceLabel.of(host.source))\(at)", failed: host.failed,
+                           waiting: host.failed && waiting.contains(host.source))
         }
         let policy = Self.capitalized(status.policy.mode)
         held = [
@@ -117,7 +135,11 @@ public struct SourcesData: Equatable, Sendable {
     // result says how scope's last run went. A failed try comes first, then a run that worked,
     // then a source with no run on record. A run that worked says what it found, or that the
     // sample loaded or the source was indexed when the record holds no count.
-    static func result(_ scope: IndexScope, ran: Bool, sample: Bool, when: (String) -> String?) -> Result {
+    static func result(_ scope: IndexScope, ran: Bool, sample: Bool, when: (String) -> String?,
+                       ago: (String) -> String?) -> Result {
+        if scope.waiting {
+            return .waiting(scope.waitingText(scope.attemptedAt.flatMap(ago)))
+        }
         if let error = scope.error {
             return .failed(reason: SearchModel.reason(error), tried: scope.attemptedAt.flatMap(when))
         }
@@ -128,7 +150,7 @@ public struct SourcesData: Equatable, Sendable {
 
     // failedText is a failed result's words after "Failed.": the reason, then when it was tried.
     public static func failedText(reason: String, tried: String?) -> String {
-        let why = reason.hasSuffix(".") ? reason : "\(reason)."
+        let why = capitalized(SearchModel.ended(reason))
         guard let tried else { return why }
         return "\(why) Tried \(tried)."
     }
@@ -148,7 +170,7 @@ public struct SourcesData: Equatable, Sendable {
         for row in rows {
             let name = row.scope.isEmpty ? row.label : "\(row.label), \(row.scope)"
             let result = switch row.result {
-            case .good(let sentence): sentence
+            case .good(let sentence), .waiting(let sentence): sentence
             case .notRun: Self.notRun
             case .failed(let reason, let tried): "\(Self.failedWord) \(Self.failedText(reason: reason, tried: tried))"
             }

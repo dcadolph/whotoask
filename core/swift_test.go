@@ -189,7 +189,7 @@ func TestSwiftFixtures(t *testing.T) {
 		{"recall", func() (string, error) { return recaller.Recall("billing retries", 2) }},
 		{"status", func() (string, error) { return h.Status(built.Unix() + 3600) }},
 		{"index", func() (string, error) { return w.Index("git", flags, now.Unix()) }},
-		{"refresh", func() (string, error) { return w.Refresh("", now.Add(time.Hour).Unix()) }},
+		{"refresh", func() (string, error) { return w.Refresh("", now.Add(time.Hour).Unix(), false) }},
 		{"changes", func() (string, error) { return f.ChangesSince(0) }},
 		{"wipe", func() (string, error) { return Wipe(fresh) }},
 		{"import_sample", func() (string, error) { return sampled.ImportSample(sample, now.Unix()) }},

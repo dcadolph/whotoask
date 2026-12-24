@@ -50,8 +50,9 @@ account are on record for it, the four counts the `risk --area` command prints. 
 ⌘]) walk the pages shown. A closed account is marked "Account closed" in ink beside a name that
 keeps its full strength. A source that failed its last run is named in crimson with a symbol
 near the top of each page, with a link to Sources and data, and the Sources and data row in the
-sidebar carries the same symbol until the source works again. A read that fails shows why with
-Retry.
+sidebar carries the same symbol until the source works again. A source the app could not reach on
+its own carries no symbol until a day after it last worked, as below. A read that fails shows why
+with Retry.
 
 The window's colors come from the theme in use, Socrates unless a person picks another on the
 Appearance tab in Settings, as Themes below describes. Socrates is WhoToAsk's warm browns and
@@ -128,7 +129,8 @@ the user asked. A link that does not parse is dropped with no window and no soun
 
 Sources and data says what this Mac reads and what it holds. Each recorded run of a source shows
 its scope, the day and time it last worked, and what it found, or "Failed." in crimson with the
-reason, the time of the try, and Retry, which runs that source again. Under it are the hosts each
+reason, the time of the try, and Retry, which runs that source again. A source the app could not
+reach on its own and will try again says so in text color, with Retry. Under it are the hosts each
 source contacted, from the host log, with the source and when, and a host that gave no answer
 marked failed. Then the totals the index holds: people, people kept out, subjects, channels,
 conversations, the policy in force, and whether it is sealed. None of it names a person. Copy as
@@ -220,6 +222,13 @@ again picks the source back up.
 
 Settings also shows, per source, when it last indexed and why its last try failed, if it did.
 
+A site that does not answer reads the same wherever it shows: "Jira: couldn't reach
+jira.company.com. Check the site address and your connection." A site outside Atlassian's cloud
+adds what to do about a VPN, and a source whose address nobody typed, such as Slack, says only to
+check the connection. A certificate the Mac does not trust, a server error, and a spent rate limit
+each have a sentence of their own. The app never shows the request. The command line adds the cause
+in brackets, such as "(connection refused)".
+
 With an empty index, Settings offers Load Sample Company: a simulated company of 220 people,
 63 subjects, and seven code owner groups across eight sources, so every part of the app can be tried without a token. `make mac` builds
 it with `whotoask demo --big --save-index` and bundles only `index.json` and `episodes.json` in
@@ -229,9 +238,21 @@ Search all say it is sample data. Index and Refresh refuse while it is there, au
 it, and Wipe removes it like any index. A load never replaces real data.
 
 The app refreshes on its own when the index is older than six hours: when the menu opens,
-when the Mac wakes, and on a timer while it runs. The owl's panel and the window say which sources
-failed their last try until one works again, leaving out a source whose token was forgotten. A failed refresh waits a full interval
-before it runs again. The interval is a default in seconds:
+when the Mac wakes, when the network comes back, and on a timer while it runs. The owl's panel and
+the window say which sources failed their last try until one works again, leaving out a source
+whose token was forgotten. A failed refresh waits a full interval before it runs again.
+
+Being offline is not a failure. With no network the app starts no refresh that needs one and
+records nothing, and it checks again 10 seconds after the network returns. An index of picked
+folders and files alone still refreshes. When the Mac is online and one site cannot be reached,
+only that site is tried again, 15 minutes later and then every hour until it answers. Meanwhile
+Settings and Sources and data say "Couldn't reach jira.company.com 5 minutes ago. WhoToAsk will try
+again.", and nothing is marked failed until 24 hours after the site last worked. A rejected token,
+a wrong address, or an untrusted certificate is marked at once and waits the full interval. Index
+Now and Refresh Now always try and show every failure at once. With no network their line ends with
+"This Mac isn't online." in place of the online sources it could not read.
+
+The interval is a default in seconds, and one shorter than those waits wins:
 
 ```sh
 defaults write com.dcadolph.whotoask WhoToAskRefreshIntervalSeconds -int 3600

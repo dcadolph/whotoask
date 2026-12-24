@@ -33,6 +33,17 @@ type Run struct {
 	AttemptedAt time.Time `json:"attempted_at,omitzero"`
 	// Error is why the last try failed, empty when it succeeded.
 	Error string `json:"error,omitempty"`
+	// Kind is what sort of failure Error is, empty when it has no kind and for a
+	// failure recorded before runs kept one.
+	Kind FailureKind `json:"kind,omitempty"`
+	// Host is the host that could not be reached when Kind is KindUnreachable.
+	Host string `json:"host,omitempty"`
+	// OnItsOwn reports whether the last try, when it failed, was one a host
+	// started on its own rather than one a person asked for.
+	OnItsOwn bool `json:"on_its_own,omitempty"`
+	// Misses is how many tries a host started on its own could not reach the
+	// source since it last answered. A try a person asked for adds nothing.
+	Misses int `json:"misses,omitempty"`
 	// Found is what the scope's last successful run read, nil when it was
 	// recorded before runs kept it or by a caller that does not keep it.
 	Found *Outcome `json:"found,omitempty"`
@@ -213,7 +224,7 @@ func (x *Indexer) Refresh(ctx context.Context, sources []string, now time.Time) 
 				failed++
 				fmt.Fprintf(x.log(), "refresh %s failed: %s\n", what, x.words(err))
 			}
-			if recErr := store.RecordAttempt(src, scope, now, err); recErr != nil {
+			if recErr := store.RecordAttempt(src, scope, now, err, x.OnItsOwn); recErr != nil {
 				fmt.Fprintf(x.log(), "warning: could not save how refresh %s went: %v\n", what, recErr)
 			}
 			if err == nil {
@@ -433,20 +444,30 @@ func (s *Store) RecordInvocation(source, scope string, flags []string, now time.
 }
 
 // RecordAttempt saves how a replay of source's scope went at now: the try time
-// always, the success time only when attempt is nil, and the failure when it is
-// not. A scope no longer recorded stays gone.
-func (s *Store) RecordAttempt(source, scope string, now time.Time, attempt error) error {
+// always, the success time only when attempt is nil, and the failure with its
+// kind when it is not. onItsOwn says no person asked for the try. A scope no
+// longer recorded stays gone.
+func (s *Store) RecordAttempt(source, scope string, now time.Time, attempt error, onItsOwn bool) error {
 	return s.updateInvocations(func(inv Invocations) {
 		run, ok := inv[source][scope]
 		if !ok {
 			return
 		}
 		run.AttemptedAt = now.UTC()
-		run.Error = ""
-		if attempt != nil {
-			run.Error = attempt.Error()
-		} else {
+		misses := run.Misses
+		run.Error, run.Kind, run.Host, run.OnItsOwn, run.Misses = "", "", "", false, 0
+		if attempt == nil {
 			run.RanAt = now.UTC()
+			inv[source][scope] = run
+			return
+		}
+		run.Error, run.OnItsOwn = attempt.Error(), onItsOwn
+		var conn *ConnFailure
+		if errors.As(attempt, &conn) && conn.Kind == KindUnreachable {
+			run.Kind, run.Host, run.Misses = conn.Kind, conn.Host, misses
+			if onItsOwn {
+				run.Misses++
+			}
 		}
 		inv[source][scope] = run
 	})

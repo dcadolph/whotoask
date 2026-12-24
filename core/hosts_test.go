@@ -57,7 +57,7 @@ func TestStatusHosts(t *testing.T) {
 		now := start.Add(time.Duration(testNum) * time.Hour)
 		h.SetSecrets(mapSecrets{engine.JiraTokenEnv: test.Token})
 		if test.Refresh {
-			if _, err := h.Refresh("jira", now.Unix()); err != nil {
+			if _, err := h.Refresh("jira", now.Unix(), false); err != nil {
 				t.Fatalf("test %d: Refresh: %v", testNum, err)
 			}
 		} else if _, err := h.Index("jira", flags, now.Unix()); (err == nil) != test.WantIndex {

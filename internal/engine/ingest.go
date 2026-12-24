@@ -82,6 +82,9 @@ type Indexer struct {
 	// person picks a new file or folder, sets it. Unset, a second file or a
 	// second set of repositories is kept beside the first.
 	SingleScope bool
+	// OnItsOwn says the host started the refresh and no person asked for it. It
+	// is recorded with each failure and changes nothing else.
+	OnItsOwn bool
 	// Causes adds why a connection failed to each failed scope in the log. The
 	// command line sets it; an app shows the plain sentence alone.
 	Causes bool

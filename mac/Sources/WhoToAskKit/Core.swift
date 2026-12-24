@@ -204,9 +204,12 @@ public final class Core: @unchecked Sendable {
     }
 
     // refresh replays every recorded run of sources, or of every source when sources is empty.
-    public func refresh(_ sources: [String] = [], now: Date = Date()) async throws -> RefreshResult {
+    // onItsOwn says no person asked for it, which the core records with each failure.
+    public func refresh(_ sources: [String] = [], now: Date = Date(), onItsOwn: Bool = false) async throws -> RefreshResult {
         let joined = sources.joined(separator: ",")
-        return try await run(on: writes) { self.handle.refresh(joined, nowUnix: Self.unix(now), error: $0) }
+        return try await run(on: writes) { 
+            self.handle.refresh(joined, nowUnix: Self.unix(now), onItsOwn: onItsOwn, error: $0)
+        }
     }
 
     // forgetScopes stops a refresh replaying what source recorded, except the scope named keep.

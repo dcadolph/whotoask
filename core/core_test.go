@@ -417,7 +417,7 @@ func TestUnopenedHandle(t *testing.T) {
 			func() (string, error) { return h.Status(0) },
 			func() (string, error) { return h.ChangesSince(0) },
 			func() (string, error) { return h.Index("org-csv", "--file=people.csv", 0) },
-			func() (string, error) { return h.Refresh("", 0) },
+			func() (string, error) { return h.Refresh("", 0, false) },
 			func() (string, error) { return h.Subjects() },
 			func() (string, error) { return h.Subject("billing") },
 			func() (string, error) { return h.Channels() },
@@ -754,7 +754,7 @@ func TestHandleIndexAndRefresh(t *testing.T) {
 		t.Errorf("Search after Index: %v", err)
 	}
 	later := now.Add(time.Hour)
-	raw, err = h.Refresh("", later.Unix())
+	raw, err = h.Refresh("", later.Unix(), false)
 	if err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
@@ -833,7 +833,7 @@ func TestHandleIndexRecordsAbsolutePath(t *testing.T) {
 	}
 	t.Chdir(t.TempDir())
 	later := now.Add(time.Hour)
-	raw, err = h.Refresh("", later.Unix())
+	raw, err = h.Refresh("", later.Unix(), false)
 	if err != nil {
 		t.Fatalf("Refresh from another directory: %v", err)
 	}
@@ -884,7 +884,7 @@ func TestRefreshKeepsRecordedRelativePath(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	later := now.Add(time.Hour)
-	raw, err := h.Refresh("", later.Unix())
+	raw, err := h.Refresh("", later.Unix(), false)
 	if err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
@@ -926,7 +926,7 @@ func TestStatusScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	failedAt := now.Add(time.Hour)
-	if _, err := h.Refresh("", failedAt.Unix()); err != nil {
+	if _, err := h.Refresh("", failedAt.Unix(), false); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
 	store := h.store
@@ -986,7 +986,7 @@ func TestStatusAgeCountsFromLastRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := read.Add(2 * time.Hour)
-	if _, err := h.Refresh("", failed.Unix()); err != nil {
+	if _, err := h.Refresh("", failed.Unix(), false); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
 	// Written again with nothing read, as removing a person does.
@@ -1038,7 +1038,7 @@ func TestRefreshNothingRecorded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	_, err = h.Refresh("", 100)
+	_, err = h.Refresh("", 100, false)
 	if !errors.Is(err, engine.ErrNothingRecorded) || err.Error() != engine.ErrNothingRecorded.Error() {
 		t.Errorf("Refresh = %v, want only %v", err, engine.ErrNothingRecorded)
 	}
@@ -1110,7 +1110,7 @@ func TestImportSample(t *testing.T) {
 	if _, err := h.Index("org-csv", "--file=x.csv", later.Unix()); !errors.Is(err, engine.ErrSample) {
 		t.Errorf("Index over sample = %v, want ErrSample", err)
 	}
-	if _, err := h.Refresh("", later.Unix()); !errors.Is(err, engine.ErrSample) {
+	if _, err := h.Refresh("", later.Unix(), false); !errors.Is(err, engine.ErrSample) {
 		t.Errorf("Refresh over sample = %v, want ErrSample", err)
 	}
 
@@ -1304,7 +1304,7 @@ func TestHandleLostRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	later := now.Add(time.Hour)
-	raw, err := h.Refresh("", later.Unix())
+	raw, err := h.Refresh("", later.Unix(), false)
 	if err != nil {
 		t.Fatalf("Refresh = %v, want the failure reported per scope", err)
 	}
@@ -1443,7 +1443,7 @@ func TestHandleSecretsReachFetch(t *testing.T) {
 				return
 			}
 			h.SetSecrets(mapSecrets{engine.JiraTokenEnv: test.RefreshToken})
-			raw, err := h.Refresh("jira", now+3600)
+			raw, err := h.Refresh("jira", now+3600, false)
 			if err != nil {
 				t.Fatalf("Refresh: %v", err)
 			}
@@ -1485,7 +1485,7 @@ func TestHandleRefreshErrors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
-			_, err = h.Refresh(test.Sources, 0)
+			_, err = h.Refresh(test.Sources, 0, false)
 			if !errors.Is(err, test.Want) || !strings.Contains(fmt.Sprint(err), test.WantMsg) {
 				t.Errorf("Refresh error = %v, want %v containing %q", err, test.Want, test.WantMsg)
 			}
@@ -1512,7 +1512,7 @@ func TestHandleAskDuringRefresh(t *testing.T) {
 	go func() {
 		defer close(done)
 		for i := range 5 {
-			if _, err := h.Refresh("", int64(i+1)*3600); err != nil {
+			if _, err := h.Refresh("", int64(i+1)*3600, false); err != nil {
 				t.Errorf("Refresh: %v", err)
 				return
 			}
@@ -1720,11 +1720,11 @@ func TestPanicInWriteLeavesHandleUsable(t *testing.T) {
 		t.Fatalf("Index after a panic: %v", err)
 	}
 	h.SetSecrets(panicSecrets{})
-	if _, err := h.Refresh("jira", now+60); !errors.Is(err, errPanic) {
+	if _, err := h.Refresh("jira", now+60, false); !errors.Is(err, errPanic) {
 		t.Errorf("Refresh error = %v, want %v", err, errPanic)
 	}
 	h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "good"})
-	raw, err := h.Refresh("jira", now+120)
+	raw, err := h.Refresh("jira", now+120, false)
 	if err != nil || !strings.Contains(raw, `"ok":true`) {
 		t.Errorf("Refresh after a panic = %s, %v; want ok", raw, err)
 	}
@@ -1837,12 +1837,12 @@ func TestKeyedDataDirHoldsNoPlainScope(t *testing.T) {
 				t.Fatalf("Index: %v", err)
 			}
 			h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "wrong"})
-			if _, err := h.Refresh("jira", now+60); err != nil {
+			if _, err := h.Refresh("jira", now+60, false); err != nil {
 				t.Fatalf("failing Refresh: %v", err)
 			}
 			scanFor(t, dir, test.WantPlain, "KAFKA", strings.TrimPrefix(jira, "http://"), "127.0.0.1")
 			h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "good"})
-			if _, err := h.Refresh("jira", now+120); err != nil {
+			if _, err := h.Refresh("jira", now+120, false); err != nil {
 				t.Fatalf("Refresh: %v", err)
 			}
 			scanFor(t, dir, test.WantPlain, "KAFKA", strings.TrimPrefix(jira, "http://"), "127.0.0.1")
@@ -2120,7 +2120,7 @@ func TestCancelRefresh(t *testing.T) {
 			run := make(chan error, 1)
 			go func() {
 				var err error
-				raw, err = h.Refresh("", start+later)
+				raw, err = h.Refresh("", start+later, false)
 				run <- err
 			}()
 			<-reached
@@ -2180,7 +2180,7 @@ func TestCancelWithNoRun(t *testing.T) {
 		t.Errorf("Index after a stale cancel: %v", err)
 	}
 	h.Cancel()
-	raw, err := h.Refresh("", 60)
+	raw, err := h.Refresh("", 60, false)
 	if err != nil {
 		t.Fatalf("Refresh after a stale cancel: %v", err)
 	}
@@ -2207,7 +2207,7 @@ func TestForgetScopes(t *testing.T) {
 	if err := os.RemoveAll(moved); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := h.Refresh("git", now+60)
+	raw, err := h.Refresh("git", now+60, false)
 	if err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
@@ -2217,7 +2217,7 @@ func TestForgetScopes(t *testing.T) {
 	if err := h.ForgetScopes("git", "repo:"+kept); err != nil {
 		t.Fatalf("ForgetScopes keep: %v", err)
 	}
-	raw, err = h.Refresh("git", now+120)
+	raw, err = h.Refresh("git", now+120, false)
 	if err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
@@ -2231,7 +2231,7 @@ func TestForgetScopes(t *testing.T) {
 	if err := h.ForgetScopes("git", ""); err != nil {
 		t.Fatalf("ForgetScopes all: %v", err)
 	}
-	if _, err := h.Refresh("", now+180); !errors.Is(err, engine.ErrNothingRecorded) {
+	if _, err := h.Refresh("", now+180, false); !errors.Is(err, engine.ErrNothingRecorded) {
 		t.Errorf("Refresh with every scope forgotten = %v, want %v", err, engine.ErrNothingRecorded)
 	}
 	if raw, err := h.Status(now + 180); err != nil || !strings.Contains(raw, `"people":`) || strings.Contains(raw, `"people":0`) {

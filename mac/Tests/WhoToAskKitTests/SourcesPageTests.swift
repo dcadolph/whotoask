@@ -74,7 +74,7 @@ extension ViewTests {
             #expect(reason == "repository not found")
             #expect(IndexFooterTests.plain(tried ?? "").hasPrefix("today at "))
             #expect(SourcesData.failedText(reason: reason, tried: "today at 1:00 AM")
-                == "repository not found. Tried today at 1:00 AM.")
+                == "Repository not found. Tried today at 1:00 AM.")
             #expect(SourcesData.failedText(reason: "Gone.", tried: nil) == "Gone.")
             #expect(data.rows[1].result == .good("Found 3 people."))
             #expect(data.rows[2].result == .notRun && data.rows[2].lastRan == nil)
@@ -100,7 +100,7 @@ extension ViewTests {
             #expect(SourcesData.clearSentence == "Clear Index deletes everything WhoToAsk has indexed on this Mac.")
             let got = try await drawn(try SourcesFixture.data(try SourcesFixture.status()))
             for text in ["Sources and data", "What this Mac reads", "Source", "Last ran", "Result", "Git",
-                         "repo:/src/app", "Failed.", "repository not found", "GitHub", "Found 3 people.", "Slack",
+                         "repo:/src/app", "Failed.", "Repository not found", "GitHub", "Found 3 people.", "Slack",
                          "Not run yet.", "Host contacted", "For", "acme.atlassian.net", "api.github.com",
                          "This Mac holds", "People kept out", "Conversations", "Policy in force", "Strict", "Sealed",
                          "Clear Index deletes everything"] {
@@ -157,7 +157,7 @@ extension ViewTests {
             #expect(lines.prefix(3) == ["Sources and data", "What this Mac reads and what it holds.", ""])
             #expect(lines.contains("Source · Last ran · Result"))
             #expect(lines.contains { $0.hasPrefix("Git, repo:/src/app · Today at ") && $0.hasSuffix(".")
-                && $0.contains(" · Failed. repository not found. Tried today at ") })
+                && $0.contains(" · Failed. Repository not found. Tried today at ") })
             #expect(lines.contains { $0.hasPrefix("GitHub, org:acme · Today at ") && $0.hasSuffix(" · Found 3 people.") })
             #expect(lines.contains("Slack · Not run yet."))
             #expect(lines.contains { $0.hasPrefix("acme.atlassian.net · Failed. Jira, today at ") })

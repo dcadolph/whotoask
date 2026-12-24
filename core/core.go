@@ -1423,6 +1423,16 @@ type scopeView struct {
 	AttemptedAt string `json:"attempted_at,omitempty"`
 	// Error is why the last try failed, empty when it succeeded.
 	Error string `json:"error,omitempty"`
+	// Kind is what sort of failure Error is, such as unreachable, empty when it
+	// has none.
+	Kind engine.FailureKind `json:"kind,omitempty"`
+	// Host is the host that could not be reached when Kind is unreachable.
+	Host string `json:"host,omitempty"`
+	// OnItsOwn reports whether the failed try was one the app started on its own.
+	OnItsOwn bool `json:"on_its_own,omitempty"`
+	// Misses is how many tries the app started on its own could not reach the
+	// source since it last answered.
+	Misses int `json:"misses,omitempty"`
 	// Found is what the scope's last successful run read, absent when the run
 	// was recorded without it.
 	Found *engine.Outcome `json:"found,omitempty"`
@@ -1443,6 +1453,7 @@ func (h *Handle) scopeViews(now time.Time) ([]scopeView, error) {
 			run := inv[source][scope]
 			v := scopeView{
 				Source: source, Scope: scope, Error: run.Error, Found: run.Found,
+				Kind: run.Kind, Host: run.Host, OnItsOwn: run.OnItsOwn, Misses: run.Misses,
 				Conversations: run.RecordsEpisodes(source),
 			}
 			if !run.RanAt.IsZero() {
@@ -1780,8 +1791,10 @@ type refreshView struct {
 // token, does not stop the others: the answer lists each scope with its error,
 // and ok is false. An error is returned only when nothing could run, or when
 // Cancel stopped the run before any scope finished, which is engine.ErrCanceled.
-// Canceled later, the answer lists what finished and canceled is true.
-func (h *Handle) Refresh(sources string, nowUnix int64) (out string, err error) {
+// Canceled later, the answer lists what finished and canceled is true. onItsOwn
+// says the host started the run and no person asked for it, which is recorded
+// with each failure.
+func (h *Handle) Refresh(sources string, nowUnix int64, onItsOwn bool) (out string, err error) {
 	defer rescue("refresh", &err)
 	if err := h.ready(); err != nil {
 		return "", err
@@ -1807,7 +1820,9 @@ func (h *Handle) Refresh(sources string, nowUnix int64) (out string, err error) 
 	log := h.runLog()
 	ctx, done := h.begin()
 	defer done()
-	results, err := h.indexer(now, log).Refresh(ctx, names, now)
+	x := h.indexer(now, log)
+	x.OnItsOwn = onItsOwn
+	results, err := x.Refresh(ctx, names, now)
 	if errors.Is(err, engine.ErrNothingRecorded) {
 		return "", engine.ErrNothingRecorded
 	}

@@ -131,7 +131,7 @@ final class HostModel: ObservableObject {
     private func refreshNow() {
         guard let handle else { return }
         do {
-            let raw = try call { handle.refresh("", nowUnix: self.now, error: $0) }
+            let raw = try call { handle.refresh("", nowUnix: self.now, onItsOwn: false, error: $0) }
             let view = decode(raw)
             let ok = view?["ok"] as? Bool ?? false
             say("refresh: ok \(ok)")

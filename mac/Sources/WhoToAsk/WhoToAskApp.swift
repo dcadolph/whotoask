@@ -116,7 +116,8 @@ final class AppModel: ObservableObject {
             secrets: KeychainStore(),
             places: BookmarkStore(),
             sampleDir: Bundle.main.url(forResource: "SampleCompany", withExtension: nil),
-            loginItem: SystemLoginItem()
+            loginItem: SystemLoginItem(),
+            network: SystemNetworkPath()
         )
         search = SearchModel(core: settings.core, openError: settings.lines.first) { NSWorkspace.shared.open($0) }
         saved = SavedModel(core: settings.core)

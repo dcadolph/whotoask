@@ -669,6 +669,13 @@ public final class SearchModel: ObservableObject {
     // describe turns a core error into a sentence for the window: no internal prefix, no path into
     // the app's container, a capital, and an ending. dataDir is where the app keeps its index.
     static func describe(_ error: Error, dataDir: URL = DataDir.url) -> String {
+        let text = plain(error, dataDir: dataDir)
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    // plain is describe with the first letter as the core wrote it, for a sentence that follows a
+    // source's name.
+    static func plain(_ error: Error, dataDir: URL = DataDir.url) -> String {
         var text = (error as NSError).localizedDescription
             .replacingOccurrences(of: dataDir.path + "/", with: "")
             .replacingOccurrences(of: dataDir.path, with: "the data folder")
@@ -680,9 +687,12 @@ public final class SearchModel: ObservableObject {
             text = text.replacing(#/^index [a-z-]+: /#, with: "")
         }
         text = reason(text)
-        guard let first = text.first else { return "Something went wrong." }
-        let ending = text.last.map { ".!?".contains($0) } == true ? "" : "."
-        return first.uppercased() + text.dropFirst() + ending
+        return text.isEmpty ? "Something went wrong." : ended(text)
+    }
+
+    // ended closes text with a full stop unless it already ends a sentence.
+    nonisolated static func ended(_ text: String) -> String {
+        text.last.map { ".!?".contains($0) } == true ? text : "\(text)."
     }
 
     // reason is a source's error, as the core words or records it, without the core's own label

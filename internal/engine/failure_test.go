@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -19,6 +21,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/dcadolph/whotoask/internal/httputil"
+	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/slack"
 )
 
@@ -207,5 +210,99 @@ func TestExplainRealConnections(t *testing.T) {
 				t.Errorf("got %v from %v, want kind %q and %q", got, err, test.WantKind, test.WantStart)
 			}
 		})
+	}
+}
+
+// TestRefreshRecordsUnreachable verifies a source that cannot be reached is saved
+// with its kind and host, that only tries nobody asked for are counted, and that
+// another kind of failure or a success clears them.
+func TestRefreshRecordsUnreachable(t *testing.T) {
+	t.Parallel()
+	good := authJira(t)
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	host := strings.TrimPrefix(down.URL, "http://")
+	site, token := down.URL, "good"
+	dir := Dir(t.TempDir())
+	store := NewStore(dir, nil)
+	then := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	flags := []string{"--jira-server=true", "--jira-project", "KAFKA"}
+	if err := store.SaveInvocations(Invocations{
+		"jira": {"project:KAFKA": {Flags: flags, RanAt: then, AttemptedAt: then}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	log := &strings.Builder{}
+	clock := then
+	x := &Indexer{
+		Dir: dir, Log: log, Policy: policy.Default(), Now: func() time.Time { return clock },
+		Creds: func(name string) string {
+			if name == JiraURLEnv {
+				return site
+			}
+			return token
+		},
+	}
+	type outcome struct {
+		// Kind, Host, OnItsOwn, and Misses are the saved fields under test.
+		Kind     FailureKind
+		Host     string
+		OnItsOwn bool
+		Misses   int
+	}
+	steps := []struct {
+		Site, Token string
+		OnItsOwn    bool
+		WantResult  outcome
+	}{ // Step 0 to 5: Two tries on its own, one a person asked for, a rejected token, one more, then a success.
+		{Site: down.URL, Token: "good", OnItsOwn: true, WantResult: outcome{KindUnreachable, host, true, 1}},
+		{Site: down.URL, Token: "good", OnItsOwn: true, WantResult: outcome{KindUnreachable, host, true, 2}},
+		{Site: down.URL, Token: "good", WantResult: outcome{KindUnreachable, host, false, 2}},
+		{Site: good, Token: "wrong", OnItsOwn: true, WantResult: outcome{OnItsOwn: true}},
+		{Site: down.URL, Token: "good", OnItsOwn: true, WantResult: outcome{KindUnreachable, host, true, 1}},
+		{Site: good, Token: "good", OnItsOwn: true},
+	}
+	for stepNum, step := range steps {
+		site, token, x.OnItsOwn = step.Site, step.Token, step.OnItsOwn
+		clock = clock.Add(time.Hour)
+		_, _ = x.Refresh(context.Background(), nil, clock)
+		inv, err := store.LoadInvocations()
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := inv["jira"]["project:KAFKA"]
+		got := outcome{run.Kind, run.Host, run.OnItsOwn, run.Misses}
+		if diff := cmp.Diff(step.WantResult, got); diff != "" {
+			t.Errorf("step %d (-want +got):\n%s", stepNum, diff)
+		}
+	}
+	if strings.Contains(log.String(), "connection refused") || strings.Contains(log.String(), "http") {
+		t.Errorf("the app's log shows more than the sentence:\n%s", log)
+	}
+	log.Reset()
+	site, x.Causes = down.URL, true
+	_, _ = x.Refresh(context.Background(), nil, clock)
+	if !strings.Contains(log.String(), "(connection refused)") || strings.Contains(log.String(), "http") {
+		t.Errorf("the command line's log does not end with the cause alone:\n%s", log)
+	}
+}
+
+// TestLoadInvocationsFrom521 verifies a refresh record saved by 5.2.1 reads as a
+// failure with no kind.
+func TestLoadInvocationsFrom521(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const saved = `{"jira":{"project:A":{"flags":["--jira-project","A"],"ran_at":"2026-12-20T12:00:00Z",` +
+		`"attempted_at":"2026-12-21T12:00:00Z","error":"jira search: Get \"https://x.test/?a=b\": EOF"}}}`
+	if err := os.WriteFile(filepath.Join(dir, "refresh.json"), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := NewStore(Dir(dir), nil).LoadInvocations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := inv["jira"]["project:A"]
+	if run.Error == "" || run.Kind != "" || run.OnItsOwn || run.Misses != 0 {
+		t.Errorf("run = %+v, want a failure with no kind", run)
 	}
 }

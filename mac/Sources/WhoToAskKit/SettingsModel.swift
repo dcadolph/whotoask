@@ -220,17 +220,21 @@ public struct SourceAge: Equatable, Sendable, Identifiable {
         }
     }
 
-    // lastFailure says how the newest failed try in group went, nil when none failed.
+    // lastFailure says how the newest failed try in group went, nil when none failed. A source the
+    // app will try again on its own says that and nothing to fix.
     static func lastFailure(_ group: [IndexScope], now: Date) -> String? {
         let parser = ISO8601DateFormatter()
-        let failed = group.compactMap { scope -> (error: String, at: Date?)? in
-            scope.error.map { (SearchModel.reason($0), scope.attemptedAt.flatMap(parser.date(from:))) }
+        let failed = group.compactMap { scope -> (scope: IndexScope, error: String, at: Date?)? in
+            scope.error.map { error in
+                (scope, SearchModel.ended(SearchModel.reason(error)), scope.attemptedAt.flatMap(parser.date(from:)))
+            }
         }
         guard let newest = failed.max(by: { ($0.at ?? .distantPast) < ($1.at ?? .distantPast) }) else {
             return nil
         }
-        guard let at = newest.at else { return "Last try failed: \(newest.error)." }
-        return "Last try failed \(Age.words(Int64(now.timeIntervalSince(at)))): \(newest.error)."
+        let ago = newest.at.map { Age.words(Int64(now.timeIntervalSince($0))) }
+        if newest.scope.waiting { return newest.scope.waitingText(ago) }
+        return "Last try failed\(ago.map { " \($0)" } ?? ""): \(newest.error)"
     }
 }
 
@@ -256,6 +260,8 @@ public struct LastRun: Equatable, Sendable {
     public private(set) var failed: [String] = []
     // before is when a source last indexed successfully, set only when this run read none.
     public var before: Date?
+    // offline says the Mac had no network when the run started.
+    public var offline = false
 
     // init starts a run of kind at at, with no source tried yet.
     public init(kind: Kind, at: Date) {
@@ -279,7 +285,8 @@ public struct LastRun: Equatable, Sendable {
 
     // line says how the run went and when it started: "Indexed at 6:15 PM." when every source
     // was read, "Indexed 3 of 4 sources at 6:15 PM. Couldn't read Slack." when some were, and
-    // "Couldn't index at 6:15 PM. Last indexed Dec 21 at 6:02 PM." when none was.
+    // "Couldn't index at 6:15 PM. Last indexed Dec 21 at 6:02 PM." when none was. With no network
+    // it ends with "This Mac isn't online." in place of the online sources it could not read.
     public var line: String { line() }
 
     // line words the run as line does, with the last time that worked read in calendar.
@@ -291,12 +298,25 @@ public struct LastRun: Equatable, Sendable {
         }
         guard !read.isEmpty else {
             let missed = "Couldn't \(kind == .indexed ? "index" : "refresh")\(onItsOwn) at \(time)."
-            guard let before else { return missed }
-            return "\(missed) Last indexed \(IndexFooter.day(before, now: at, calendar: calendar))."
+            let last = before.map { " Last indexed \(IndexFooter.day($0, now: at, calendar: calendar))." } ?? ""
+            return missed + last + (cutOff ? " \(Self.notOnline)" : "")
         }
         let share = "\(read.count) of \(read.count + failed.count) sources"
-        return "\(kind == .indexed ? "Indexed" : "Refreshed") \(share)\(onItsOwn) at \(time). "
-            + "Couldn't read \(Self.names(failed))."
+        let named = cutOff ? failed.filter(Self.isLocal) : failed
+        return "\(kind == .indexed ? "Indexed" : "Refreshed") \(share)\(onItsOwn) at \(time)."
+            + (named.isEmpty ? "" : " Couldn't read \(Self.names(named)).")
+            + (cutOff ? " \(Self.notOnline)" : "")
+    }
+
+    // notOnline ends the line of a run that failed for want of a network.
+    static let notOnline = "This Mac isn't online."
+
+    // cutOff reports a run with no network in which a source that needs one failed.
+    private var cutOff: Bool { offline && !failed.allSatisfy(Self.isLocal) }
+
+    // isLocal reports whether source is read from a picked folder or file, with no network.
+    static func isLocal(_ source: String) -> Bool {
+        BookmarkSlot.allCases.contains { $0.source == source }
     }
 
     // names lists sources by label: one, both of two, or the first two and how many more.
@@ -477,6 +497,13 @@ public final class SettingsModel: ObservableObject {
     private let loginItem: LoginItem?
     // clock is the time a run starts at.
     private let clock: () -> Date
+    // network says whether the Mac is online, nil to take it as online.
+    private let network: NetworkPath?
+    // networkRest waits out the moments after the network comes back, before a VPN is up.
+    private let networkRest: @MainActor () async -> Void
+    // networkWait is that wait while it runs, nil when none does. No refresh starts on its own
+    // meanwhile.
+    private var networkWait: Task<Void, Never>?
     // ran is what the run going now did, nil until it reads a source.
     private var ran: LastRun?
     // logged is the kind of the run whose start was logged, so its end is logged even when the run
@@ -487,12 +514,16 @@ public final class SettingsModel: ObservableObject {
 
     // init opens dir with open and reads which secrets and places are saved. A store that refuses
     // the scopes read leaves them empty and unsaved until a later load succeeds. clock tells the
-    // time a run starts at.
+    // time a run starts at. network says whether the Mac is online, and networkRest is the wait
+    // between the network coming back and the check for a stale index.
     public init(dir: URL, open: @escaping () throws -> Core, secrets: SecretStore, places: PlaceStore,
                 defaults: UserDefaults = .standard, sampleDir: URL? = nil, loginItem: LoginItem? = nil,
-                clock: @escaping () -> Date = Date.init) {
+                clock: @escaping () -> Date = Date.init, network: NetworkPath? = nil,
+                networkRest: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(10)) }) {
         self.dir = dir
         self.clock = clock
+        self.network = network
+        self.networkRest = networkRest
         self.sampleDir = sampleDir
         self.loginItem = loginItem
         login = loginItem?.state
@@ -505,6 +536,19 @@ public final class SettingsModel: ObservableObject {
         scopesLoaded = stored != nil
         reopen()
         readSaved()
+        network?.onReturn = { [weak self] in self?.networkReturned() }
+    }
+
+    // networkReturned checks for a stale index once the network has been back a moment. A network
+    // that comes back again meanwhile starts the wait over.
+    private func networkReturned() {
+        networkWait?.cancel()
+        networkWait = Task { [weak self, networkRest] in
+            await networkRest()
+            guard !Task.isCancelled, let self else { return }
+            networkWait = nil
+            await refreshIfStale(now: clock())
+        }
     }
 
     // setOpensAtLogin asks the system to change the setting, then shows what the system says, so
@@ -891,6 +935,7 @@ public final class SettingsModel: ObservableObject {
                 return skipped.isEmpty ? ["Nothing to index yet. Pick a folder or add a token first."] : skipped
             }
             self.started(.indexed)
+            self.ran?.offline = await self.offline()
             var out: [String] = []
             for job in jobs {
                 guard !self.canceled else { break }
@@ -902,7 +947,7 @@ public final class SettingsModel: ObservableObject {
                 } catch {
                     guard !self.canceled else { break }
                     self.ran?.note(job.source, worked: false)
-                    out.append("\(SourceLabel.of(job.source)): \(SearchModel.describe(error))")
+                    out.append(SourceLabel.failed(job.source, SearchModel.plain(error)))
                 }
                 self.lines = out
             }
@@ -937,7 +982,7 @@ public final class SettingsModel: ObservableObject {
     // where it is now before the core replays every recorded scope of the sources in only, or of
     // every source when only is empty, and holds access to every place that resolves until the
     // run ends.
-    private func refresh(onItsOwn: Bool, only: [String] = []) async {
+    private func refresh(onItsOwn: Bool, only: [String] = [], now: Date = Date()) async {
         await run(onItsOwn ? "Refreshing on its own" : "Refreshing") { core in
             let status = try await core.status()
             if status.builtAt == nil {
@@ -949,6 +994,7 @@ public final class SettingsModel: ObservableObject {
                 opened[slot] = self.resolveAlone(slot)
             }
             self.started(onItsOwn ? .refreshedOnItsOwn : .refreshed)
+            self.ran?.offline = await self.offline()
             var moved: (lines: [String], canceled: Bool) = ([], false)
             if !status.sample {
                 let replayed = status.scopes.filter { only.isEmpty || only.contains($0.source) }
@@ -958,7 +1004,7 @@ public final class SettingsModel: ObservableObject {
                 self.ran = nil
                 return moved.lines + ["Canceled."]
             }
-            let result = try await core.refresh(only)
+            let result = try await core.refresh(only, now: now, onItsOwn: onItsOwn)
             if result.results.isEmpty, result.canceled != true {
                 self.ran = nil
                 return moved.lines + [Self.nothingRefreshed]
@@ -969,6 +1015,12 @@ public final class SettingsModel: ObservableObject {
             let done = moved.lines + result.results.map(\.line)
             return result.canceled == true ? done + ["Canceled."] : done
         }
+    }
+
+    // offline reports whether the Mac has no network now.
+    private func offline() async -> Bool {
+        guard let network else { return false }
+        return await !network.online()
     }
 
     // isSetUp reports whether every secret source needs is saved. A source missing one is skipped
@@ -1007,7 +1059,7 @@ public final class SettingsModel: ObservableObject {
                 ran?.note(job.source, worked: true)
             } catch {
                 guard !canceled else { return (out, true) }
-                out.append("\(SourceLabel.of(job.source)): \(SearchModel.describe(error))")
+                out.append(SourceLabel.failed(job.source, SearchModel.plain(error)))
             }
         }
         return (out, false)
@@ -1073,21 +1125,43 @@ public final class SettingsModel: ObservableObject {
     }
 
     // refreshIfStale refreshes when the index at now is older than the interval and no refresh
-    // started within the interval, and reports whether it refreshed. The menu opening, the Mac
-    // waking, and the timer all call it.
+    // started within the interval, and reports whether it refreshed. In between it tries again
+    // only the sources it could not reach, once each is due. It starts nothing that needs a
+    // network while the Mac has none, so being offline is never recorded as a source failing. The
+    // menu opening, the Mac waking, the network coming back, and the timer all call it.
     @discardableResult
     public func refreshIfStale(now: Date = Date()) async -> Bool {
-        guard busy == nil, let core else { return false }
-        let interval = refreshInterval
-        if let lastAttempt, now.timeIntervalSince(lastAttempt) < interval {
-            return false
-        }
-        guard let status = try? await core.status(now: now), status.builtAt != nil, !status.sample,
-              TimeInterval(status.ageSeconds) >= interval, busy == nil
+        guard busy == nil, networkWait == nil, let core,
+              let status = try? await core.status(now: now), status.builtAt != nil, !status.sample
         else { return false }
-        lastAttempt = now
-        await refresh(onItsOwn: true)
+        let interval = refreshInterval
+        let rested = lastAttempt.map { now.timeIntervalSince($0) >= interval } ?? true
+        let stale = rested && TimeInterval(status.ageSeconds) >= interval
+        let due = stale ? [] : Self.retriesDue(status.scopes, now: now, interval: interval)
+        guard stale || !due.isEmpty else { return false }
+        let reads = stale ? status.scopes.map(\.source) : due
+        if !reads.allSatisfy(LastRun.isLocal), await offline() { return false }
+        guard busy == nil, networkWait == nil else { return false }
+        if stale { lastAttempt = now }
+        await refresh(onItsOwn: true, only: due, now: now)
         return true
+    }
+
+    // firstRetry is how long after the app first could not reach a source it tries it again.
+    static let firstRetry: TimeInterval = 15 * 60
+    // laterRetry is how long it waits between the tries after that.
+    static let laterRetry: TimeInterval = 3600
+
+    // retriesDue names the sources in scopes the app could not reach on its own whose next try is
+    // due at now: 15 minutes after the first miss, then every hour, or every interval when that is
+    // shorter.
+    static func retriesDue(_ scopes: [IndexScope], now: Date, interval: TimeInterval) -> [String] {
+        let due = scopes.filter { scope in
+            guard scope.unreachable, let misses = scope.misses, misses > 0,
+                  let tried = scope.attemptedAt.flatMap(IndexFooter.date) else { return false }
+            return now.timeIntervalSince(tried) >= min(misses == 1 ? firstRetry : laterRetry, interval)
+        }
+        return Set(due.map(\.source)).sorted()
     }
 
     // clearIndex deletes the data directory and opens a fresh, empty one in its place. Tokens and
@@ -1163,10 +1237,11 @@ public final class SettingsModel: ObservableObject {
     // failedSources returns the sources in scopes whose last try failed, once each and sorted. A
     // source missing a secret it needs stays out: a person who forgot a token did that on purpose
     // and should not be told about it forever, and saving the token again picks the source back
-    // up. reading is what Settings has each source read, which says what secrets it needs.
+    // up. A source the app could not reach on its own and will try again stays out too, until a
+    // day has passed since it worked. reading is what Settings has each source read, which says what secrets it needs.
     static func failedSources(_ scopes: [IndexScope], saved: Set<String>, reading: Scopes) -> [String] {
         let failed = scopes.filter { scope in
-            scope.error != nil && SecretName.required(by: scope.source, in: reading).allSatisfy(saved.contains)
+            scope.error != nil && !scope.waiting && SecretName.required(by: scope.source, in: reading).allSatisfy(saved.contains)
         }
         return Set(failed.map(\.source)).sorted()
     }

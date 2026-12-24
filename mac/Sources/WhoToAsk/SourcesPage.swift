@@ -212,7 +212,7 @@ struct SourcesContent: View {
     // the failure symbol and "Failed." in crimson before the reason and the time of the try.
     @ViewBuilder private func result(_ result: SourcesData.Result) -> some View {
         switch result {
-        case .good(let sentence):
+        case .good(let sentence), .waiting(let sentence):
             Text(sentence).foregroundStyle(Palette.text.swiftUI).fixedSize(horizontal: false, vertical: true)
         case .notRun:
             Text(SourcesData.notRun).foregroundStyle(Palette.secondText.swiftUI)
@@ -221,9 +221,10 @@ struct SourcesContent: View {
         }
     }
 
-    // action is Retry on a failed row and nothing on any other.
+    // action is Retry on a row whose last try failed, one the app will try again included, and
+    // nothing on any other.
     @ViewBuilder private func action(_ row: SourcesData.SourceRow) -> some View {
-        if case .failed = row.result {
+        if row.canRetry {
             Button(Self.retryName) { retry(row.source) }
                 .controlSize(.small)
                 .disabled(working)
@@ -245,7 +246,9 @@ struct SourcesContent: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(width: tracks.sourceToLastRan, alignment: .leading)
                     Group {
-                        if host.failed {
+                        if host.waiting {
+                            Text("\(SourcesData.failedWord) \(host.what)").foregroundStyle(Palette.text.swiftUI)
+                        } else if host.failed {
                             FailedWords(rest: host.what)
                         } else {
                             Text(host.what).foregroundStyle(Palette.text.swiftUI)

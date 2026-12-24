@@ -35,6 +35,12 @@ public enum SourceLabel {
         default: source
         }
     }
+
+    // failed puts source's name ahead of why it failed, unless the sentence already opens with it.
+    static func failed(_ source: String, _ why: String) -> String {
+        let name = of(source)
+        return SearchModel.ended(why.hasPrefix("\(name) ") ? why : "\(name): \(why)")
+    }
 }
 
 // FailedSourceLine is the words of the line a page shows under its title when sources failed
@@ -747,13 +753,45 @@ public struct IndexScope: Codable, Sendable {
     public let found: Found?
     // conversations reports whether the run records who took part in each conversation.
     public var conversations = false
+    // kind is what sort of failure error is, such as unreachable, absent when it has none.
+    public var kind: String?
+    // host is the host that could not be reached, absent for any other failure.
+    public var host: String?
+    // onItsOwn reports a failed try the app started on its own, absent when a person asked for it.
+    public var onItsOwn: Bool?
+    // misses is how many tries the app started on its own could not reach the source since it
+    // last answered, absent when none.
+    public var misses: Int?
 
     // CodingKeys maps the core's snake case names.
     enum CodingKeys: String, CodingKey {
-        case source, scope, error, found, conversations
+        case source, scope, error, found, conversations, kind, host, misses
         case ranAt = "ran_at"
         case ageSeconds = "age_seconds"
         case attemptedAt = "attempted_at"
+        case onItsOwn = "on_its_own"
+    }
+
+    // unreachableKind is the kind of a source whose host could not be reached.
+    static let unreachableKind = "unreachable"
+    // graceSeconds is how long after it last worked a source may stay out of reach before that
+    // counts as something to fix.
+    static let graceSeconds: Int64 = 24 * 3600
+
+    // unreachable reports a last try that could not reach the source's host.
+    public var unreachable: Bool { error != nil && kind == Self.unreachableKind }
+
+    // waiting reports a source the app could not reach on its own that worked in the last 24
+    // hours. It is likely a Mac away from its network, so it carries no failure mark and the app
+    // tries again.
+    public var waiting: Bool {
+        unreachable && onItsOwn == true && ranAt != nil && ageSeconds < Self.graceSeconds
+    }
+
+    // waitingText says when the app last could not reach the source, ago being how long since, and
+    // that it will try again.
+    func waitingText(_ ago: String?) -> String {
+        "Couldn't reach \(host ?? SourceLabel.of(source))\(ago.map { " \($0)" } ?? ""). WhoToAsk will try again."
     }
 }
 
@@ -864,7 +902,7 @@ public struct RefreshScope: Codable, Sendable {
     // again and who each source found, or why it failed.
     public var line: String {
         let name = SourceLabel.of(source)
-        guard ok else { return "\(name): \(SearchModel.reason(error ?? "failed"))." }
+        guard ok else { return SourceLabel.failed(source, SearchModel.reason(error ?? "failed")) }
         guard let found else { return "\(name): refreshed." }
         if found.inNoChannel == true { return "\(name): \(Found.uninvited)" }
         if source == "git" {
