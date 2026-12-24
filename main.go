@@ -28,7 +28,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "whotoask: canceled")
 			os.Exit(interruptCode)
 		}
-		fmt.Fprintln(os.Stderr, "whotoask:", err)
+		fmt.Fprintln(os.Stderr, "whotoask:", cmd.ErrorText(err))
 		os.Exit(1)
 	}
 }

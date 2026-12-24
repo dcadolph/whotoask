@@ -1,12 +1,17 @@
 package github
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/dcadolph/whotoask/internal/httputil"
+)
 
 // ErrNotFound indicates the requested resource does not exist.
 var ErrNotFound = errors.New("github: not found")
 
 // ErrRateLimited indicates the API rate limit was exhausted.
-var ErrRateLimited = errors.New("github: rate limited")
+var ErrRateLimited = fmt.Errorf("github: %w", httputil.ErrRateLimited)
 
 // ErrStatus indicates an unexpected HTTP status.
 var ErrStatus = errors.New("github: unexpected status")

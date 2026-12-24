@@ -39,8 +39,12 @@ func FetchSource(
 // naming the source and what to check. A token that expired or lost a scope
 // otherwise surfaces as a bare status code next to an internal API path, which
 // tells a user nothing about what to do. The app and the command line both show
-// the message, so it names no environment variable. Other errors pass through.
+// the message, so it names no environment variable. A host that gave no usable
+// answer comes back as a *ConnFailure. Other errors pass through.
 func ExplainSourceError(source string, err error) error {
+	if out := explainOutage(source, err); out != nil {
+		return out
+	}
 	var page *httputil.WebPageError
 	if errors.As(err, &page) {
 		return fmt.Errorf(
@@ -129,10 +133,15 @@ func explainSignInError(err error) error {
 }
 
 // explainFetchError explains a fetch failure in the vocabulary of the source
-// that produced it: a Slack API code, a refused Microsoft sign-in, or a
-// rejected credential for a source whose registry entry names one. Other
-// errors pass through.
+// that produced it: a host that did not answer or could not serve, a Slack API
+// code, a refused Microsoft sign-in, or a rejected credential for a source whose
+// registry entry names one. Other errors pass through.
 func explainFetchError(spec SourceSpec, err error) error {
+	if spec.AuthName != "" {
+		if out := explainOutage(spec.AuthName, err); out != nil {
+			return out
+		}
+	}
 	if errors.Is(err, slack.ErrAPI) {
 		return explainSlackError(err)
 	}

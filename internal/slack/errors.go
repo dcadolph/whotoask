@@ -1,9 +1,14 @@
 package slack
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/dcadolph/whotoask/internal/httputil"
+)
 
 // ErrRateLimited indicates Slack kept returning 429 past the retry budget.
-var ErrRateLimited = errors.New("slack: rate limited")
+var ErrRateLimited = fmt.Errorf("slack: %w", httputil.ErrRateLimited)
 
 // ErrAPI indicates Slack returned a logical error (ok=false).
 var ErrAPI = errors.New("slack: api error")

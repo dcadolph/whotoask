@@ -1018,6 +1018,10 @@ func explainAuthError(spec sourceSpec, err error) string {
 		return "No answer came back from the browser within five minutes. Run connect on the machine " +
 			"that has your browser, then try again."
 	}
+	var conn *engine.ConnFailure
+	if errors.As(engine.ExplainSourceError(spec.title, err), &conn) {
+		return engine.Detail(conn)
+	}
 	var page *httputil.WebPageError
 	if errors.As(err, &page) {
 		return fmt.Sprintf("Got a web page, not data, at %s. Check the site URL is the address you open "+

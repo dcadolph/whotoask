@@ -82,6 +82,9 @@ type Indexer struct {
 	// person picks a new file or folder, sets it. Unset, a second file or a
 	// second set of repositories is kept beside the first.
 	SingleScope bool
+	// Causes adds why a connection failed to each failed scope in the log. The
+	// command line sets it; an app shows the plain sentence alone.
+	Causes bool
 	// unlocked is the codec an Unlock returned. It serves every later read and
 	// write, so one passphrase covers the rest of the run.
 	unlocked vault.Codec

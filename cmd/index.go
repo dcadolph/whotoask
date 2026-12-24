@@ -126,6 +126,7 @@ func (o *options) indexer(cmd *cobra.Command) *engine.Indexer {
 		Creds:    o.secrets().Resolve,
 		SaveCred: o.saveCred,
 		Log:      cmd.ErrOrStderr(),
+		Causes:   true,
 		Stdin:    cmd.InOrStdin(),
 		Now:      o.clock,
 	}

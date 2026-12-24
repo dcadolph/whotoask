@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/dcadolph/whotoask/internal/engine"
 )
 
 // Execute runs the whotoask root command and returns any error to the caller. It
@@ -16,3 +18,8 @@ func Execute() error {
 	defer stop()
 	return newRootCmd().ExecuteContext(ctx)
 }
+
+// ErrorText returns an error Execute gave as the command line prints it. A source
+// whose host did not answer is named ahead of what to check, with the cause in
+// brackets after it.
+func ErrorText(err error) string { return engine.Detail(err) }

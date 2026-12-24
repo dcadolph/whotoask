@@ -1,0 +1,136 @@
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/dcadolph/whotoask/internal/httputil"
+	"github.com/dcadolph/whotoask/internal/siteaddr"
+)
+
+// FailureKind says what sort of failure a source's last try was, for a host that
+// treats some of them differently. The zero value is any failure with no kind.
+type FailureKind string
+
+// KindUnreachable is a source whose host could not be reached, which can pass
+// with nobody fixing anything, as when a laptop is away from the company VPN.
+const KindUnreachable FailureKind = "unreachable"
+
+// ConnFailure is a read that failed because the source's host gave no usable
+// answer. Its text is a plain sentence that names the host and what to check. It
+// leaves out the source's name, which both the app and the command line put
+// ahead of it, and the cause, which only the command line shows.
+type ConnFailure struct {
+	// Source is the source's name as a person knows it.
+	Source string
+	// Host is the host that did not answer, with its port when it is not the
+	// usual one.
+	Host string
+	// Kind is KindUnreachable, or empty for a certificate that is not trusted.
+	Kind FailureKind
+	// Cause says in a few words why the connection failed.
+	Cause string
+	// text is the sentence.
+	text string
+	// err is the failure as the client reported it.
+	err error
+}
+
+// Error returns the sentence.
+func (f *ConnFailure) Error() string { return f.text }
+
+// Unwrap returns the failure as the client reported it.
+func (f *ConnFailure) Unwrap() error { return f.err }
+
+// Detail returns err as the command line prints it: its text, and for a source
+// whose host gave no usable answer the source's name ahead of the sentence and
+// the cause in brackets after it.
+func Detail(err error) string {
+	var f *ConnFailure
+	if !errors.As(err, &f) {
+		return err.Error()
+	}
+	return fmt.Sprintf("%s: %s (%s)", f.Source, f.text, f.Cause)
+}
+
+// explainOutage explains a failure that is not about a credential or a name: a
+// host that gave no usable answer, a server error, and a spent rate limit. It
+// returns nil for any other.
+func explainOutage(source string, err error) error {
+	var conn *httputil.ConnError
+	if errors.As(err, &conn) {
+		if f := connFailure(source, conn, err); f != nil {
+			return f
+		}
+		return nil
+	}
+	var status *httputil.StatusError
+	hasStatus := errors.As(err, &status)
+	switch {
+	case errors.Is(err, httputil.ErrRateLimited), hasStatus && status.Code == http.StatusTooManyRequests:
+		return outage{text: source + " asked WhoToAsk to slow down. Try again later.", err: err}
+	case hasStatus && status.Code >= http.StatusInternalServerError:
+		return outage{
+			text: fmt.Sprintf("%s had a problem on its end (HTTP %d). Try again later.", source, status.Code),
+			err:  err,
+		}
+	}
+	return nil
+}
+
+// connFailure words conn, met inside err, or returns nil when it is neither an
+// unreachable host nor an untrusted certificate, such as a canceled request.
+func connFailure(source string, conn *httputil.ConnError, err error) *ConnFailure {
+	f := &ConnFailure{Source: source, Host: conn.Host, Cause: conn.Cause(), err: err}
+	switch {
+	case conn.Untrusted():
+		f.text = "couldn't make a secure connection to " + conn.Host +
+			". Its certificate isn't trusted on this computer. Ask your IT team."
+	case conn.Unreachable():
+		f.Kind = KindUnreachable
+		f.text = "couldn't reach " + conn.Host + ". " + checkFirst(source, conn.Host)
+	default:
+		return nil
+	}
+	return f
+}
+
+// checkFirst says what to check when source's host cannot be reached. Only an
+// address a person typed can be wrong, and only a site outside Atlassian's cloud
+// can be behind a company VPN.
+func checkFirst(source, host string) string {
+	if !typedSite(source) {
+		return "Check your connection."
+	}
+	const check = "Check the site address and your connection."
+	if siteaddr.Clean(host).Cloud {
+		return check
+	}
+	return check + " If it only opens on your company's VPN, connect to that first."
+}
+
+// typedSite reports whether a person typed the site address of the source whose
+// AuthName is name.
+func typedSite(name string) bool {
+	for _, spec := range sourceSpecs {
+		if spec.AuthName == name {
+			return spec.TypedSite
+		}
+	}
+	return false
+}
+
+// outage is a failure on the source's side, in a sentence that names it.
+type outage struct {
+	// text is the sentence.
+	text string
+	// err is the failure as the client reported it.
+	err error
+}
+
+// Error returns the sentence.
+func (o outage) Error() string { return o.text }
+
+// Unwrap returns the failure as the client reported it.
+func (o outage) Unwrap() error { return o.err }

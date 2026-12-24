@@ -1,12 +1,17 @@
 package jira
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/dcadolph/whotoask/internal/httputil"
+)
 
 // ErrStatus indicates an unexpected HTTP status.
 var ErrStatus = errors.New("jira: unexpected status")
 
 // ErrRateLimited indicates the API rate limit was exhausted.
-var ErrRateLimited = errors.New("jira: rate limited")
+var ErrRateLimited = fmt.Errorf("jira: %w", httputil.ErrRateLimited)
 
 // ErrTruncated indicates a search hit its issue cap while more issues matched,
 // so the returned set is partial. The partial issues are returned alongside it,

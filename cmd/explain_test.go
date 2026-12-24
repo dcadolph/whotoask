@@ -29,9 +29,9 @@ func TestExplainSourceError(t *testing.T) {
 	}, { // Test 2: 404 points at the URL and scope.
 		In:       fmt.Errorf("wrap: %w", &httputil.StatusError{Code: http.StatusNotFound}),
 		WantAuth: true, WantHas: []string{"404", "not found"},
-	}, { // Test 3: A 500 is not remapped; the caller sees the original.
+	}, { // Test 3: A 500 is the source's own trouble, not the token's.
 		In:       fmt.Errorf("wrap: %w", &httputil.StatusError{Code: http.StatusInternalServerError}),
-		WantAuth: false,
+		WantAuth: false, WantHas: []string{"Jira had a problem on its end (HTTP 500). Try again later."},
 	}, { // Test 4: A 404 names the address that was asked.
 		In:       fmt.Errorf("wrap: %w", &httputil.StatusError{Code: http.StatusNotFound, URL: "https://x.test/a"}),
 		WantAuth: true, WantHas: []string{"404", "https://x.test/a"},

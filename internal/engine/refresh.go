@@ -211,7 +211,7 @@ func (x *Indexer) Refresh(ctx context.Context, sources []string, now time.Time) 
 			res := RefreshResult{Source: src, Scope: scope, RanAt: now, OK: err == nil, Err: err}
 			if err != nil {
 				failed++
-				fmt.Fprintf(x.log(), "refresh %s failed: %v\n", what, err)
+				fmt.Fprintf(x.log(), "refresh %s failed: %s\n", what, x.words(err))
 			}
 			if recErr := store.RecordAttempt(src, scope, now, err); recErr != nil {
 				fmt.Fprintf(x.log(), "warning: could not save how refresh %s went: %v\n", what, recErr)
@@ -229,6 +229,15 @@ func (x *Indexer) Refresh(ctx context.Context, sources []string, now time.Time) 
 		return results, fmt.Errorf("refresh: %d of %d run(s) failed", failed, len(results))
 	}
 	return results, nil
+}
+
+// words returns a failed scope's error for the log, with the cause of a failed
+// connection when Causes asks for it.
+func (x *Indexer) words(err error) string {
+	if x.Causes {
+		return Detail(err)
+	}
+	return err.Error()
 }
 
 // heldByFloor reports whether a refresh at now skips run because its source

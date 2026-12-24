@@ -484,7 +484,7 @@ func (c *Client) do(ctx context.Context, method string, params url.Values, out r
 	})
 	if errors.Is(err, httputil.ErrRateLimited) {
 		if last != http.StatusTooManyRequests {
-			return fmt.Errorf("slack %s: unexpected status %d", method, last)
+			return fmt.Errorf("slack %s: %w", method, &httputil.StatusError{Code: last})
 		}
 		return fmt.Errorf("slack %s: %w", method, ErrRateLimited)
 	}
@@ -492,7 +492,7 @@ func (c *Client) do(ctx context.Context, method string, params url.Values, out r
 		return fmt.Errorf("slack %s: %w", method, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("slack %s: unexpected status %d", method, resp.StatusCode)
+		return fmt.Errorf("slack %s: %w", method, &httputil.StatusError{Code: resp.StatusCode})
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("slack %s: decode: %w", method, err)

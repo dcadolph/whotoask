@@ -18,8 +18,8 @@ import (
 )
 
 // ErrRateLimited indicates the retry budget was spent on rate-limit responses.
-// Callers detect it to translate into their own package sentinel.
-var ErrRateLimited = errors.New("httputil: rate limited")
+// Each API client's own sentinel wraps it, so either one matches.
+var ErrRateLimited = errors.New("rate limited")
 
 // StatusError reports an unexpected HTTP status from an API call. A cheap
 // credential check returns it so a caller can map a specific status, such as
@@ -81,7 +81,8 @@ type Doer interface {
 // attempts. A nil retryable retries any HTTP 429. On success it returns the
 // final response and its body, already read under a size limit and closed; the
 // caller must not read resp.Body again. When the budget is spent it returns
-// ErrRateLimited. build runs once per attempt so each retry gets a fresh body.
+// ErrRateLimited. A connection that fails comes back as a *ConnError. build runs
+// once per attempt so each retry gets a fresh body.
 func Do(
 	ctx context.Context,
 	d Doer,
@@ -101,7 +102,7 @@ func Do(
 		}
 		resp, err := d.Do(req)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, newConnError(req.URL, err)
 		}
 		if retryable(resp) {
 			wait, ok := RetryAfter(resp)
@@ -121,7 +122,7 @@ func Do(
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 		_ = resp.Body.Close()
 		if err != nil {
-			return resp, nil, fmt.Errorf("read body: %w", err)
+			return resp, nil, fmt.Errorf("read body: %w", newConnError(req.URL, err))
 		}
 		return resp, body, nil
 	}
@@ -193,9 +194,9 @@ func Get(ctx context.Context, endpoint string, headers ...string) func() (*http.
 //
 // It reports the four failures every caller has to tell apart, and no more:
 // ErrRateLimited when the retries ran out, a *StatusError for any non-200, a
-// *WebPageError for a page of HTML, and the transport or decode error otherwise. Naming the source and labeling the
-// path is left to the caller, since that is the only part each API client does
-// differently.
+// *WebPageError for a page of HTML, and the *ConnError or decode error
+// otherwise. Naming the source and labeling the path is left to the caller,
+// since that is the only part each API client does differently.
 func GetJSON(ctx context.Context, d Doer, retries int, endpoint string, out any, headers ...string) error {
 	resp, body, err := Do(ctx, d, retries, nil, Get(ctx, endpoint, headers...))
 	if err != nil {

@@ -109,9 +109,12 @@ type SourceSpec struct {
 	Connectable bool
 	// Creds names the environment variables the caller resolves for it.
 	Creds []string
-	// AuthName names the service in a rejected-credentials message; empty
-	// leaves fetch errors as they are.
+	// AuthName names the service in a message about a failed read; empty leaves
+	// fetch errors as they are.
 	AuthName string
+	// TypedSite reports whether a person typed the source's site address, so a
+	// site that does not answer may be a mistake in it.
+	TypedSite bool
 	// PollFloor is the least time between two refreshes of a scope that last
 	// ran without error. Zero refreshes on every call. An index run ignores it.
 	PollFloor time.Duration
@@ -127,7 +130,7 @@ var sourceSpecs = []SourceSpec{
 	{Name: "matters", FileKeyed: true, Connectable: true, New: newMatters},
 	{
 		Name: "slack", Incremental: true, Connectable: true, Creds: []string{SlackTokenEnv},
-		New: newSlack,
+		AuthName: "Slack", New: newSlack,
 	},
 	{Name: "slack-export", FileKeyed: true, New: newSlackExport},
 	{
@@ -143,7 +146,7 @@ var sourceSpecs = []SourceSpec{
 	{
 		Name: "jira", Incremental: true, Connectable: true,
 		Creds:    []string{JiraURLEnv, JiraEmailEnv, JiraTokenEnv},
-		AuthName: "Jira", New: newJira,
+		AuthName: "Jira", TypedSite: true, New: newJira,
 	},
 	{
 		Name: "confluence", Incremental: true, Connectable: true,
@@ -151,7 +154,7 @@ var sourceSpecs = []SourceSpec{
 			ConfluenceURLEnv, ConfluenceEmailEnv, ConfluenceTokenEnv,
 			JiraURLEnv, JiraEmailEnv, JiraTokenEnv,
 		},
-		AuthName: "Confluence", New: newConfluence,
+		AuthName: "Confluence", TypedSite: true, New: newConfluence,
 	},
 	{
 		Name: "pagerduty", Connectable: true, Creds: []string{PagerDutyTokenEnv},
@@ -161,7 +164,7 @@ var sourceSpecs = []SourceSpec{
 	{Name: "json", FileKeyed: true, Stdin: true, New: newJSON},
 	{
 		Name: "graph", Connectable: true, Creds: []string{GraphTokenEnv, GraphURLEnv},
-		AuthName: "graph", New: newGraphSource,
+		AuthName: "Microsoft Graph", New: newGraphSource,
 	},
 }
 
