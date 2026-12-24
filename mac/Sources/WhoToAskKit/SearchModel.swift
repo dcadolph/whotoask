@@ -384,11 +384,11 @@ public final class SearchModel: ObservableObject {
     // question, and returns the id of the person whose page to open: the marked one, or the closest
     // by name when the answer has no one. It returns nil when there is no one to open, when it
     // opened the marked channel instead, and for an empty field. A question that could not be read
-    // is asked again.
+    // is asked again. A canceled task drops the key, though its answer still lands.
     public func submitOnPage() async -> String? {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         if answered == query, failure != nil { await ask(query) }
-        guard await settled() else { return nil }
+        guard await settled(), !Task.isCancelled else { return nil }
         commit()
         if openMarkedChannel() { return nil }
         return marked?.id ?? closest.first?.id

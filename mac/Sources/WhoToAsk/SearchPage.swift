@@ -22,6 +22,8 @@ struct SearchPage: View {
     @Environment(\.theme) private var theme
     // fieldFocused says the caret is in the question field.
     @FocusState private var fieldFocused: Bool
+    // returning is the last Return, still waiting for its answer or done. Leaving the page drops it.
+    @State private var returning: Task<Void, Never>?
     // width is the width the page is given.
     @State private var width = PageGrid.Kind.search.standard
 
@@ -72,6 +74,7 @@ struct SearchPage: View {
         .background(Palette.page.swiftUI)
         .grid(grid, width: $width)
         .onAppear { fieldFocused = true }
+        .onDisappear { returning?.cancel() }
         .onChange(of: askField) { fieldFocused = true }
     }
 
@@ -302,9 +305,10 @@ struct SearchPage: View {
     }
 
     // openMarked opens the page of the person Return acts on, once the answer is for what the field
-    // holds.
+    // holds and only while the page still shows.
     private func openMarked() {
-        Task {
+        returning?.cancel()
+        returning = Task {
             if let id = await model.submitOnPage() { openPerson(id) }
         }
     }
