@@ -29,6 +29,31 @@ struct SampleTests {
                              sampleDir: try sampleCompany.get())
     }
 
+    // Test 9: An index 5.2.1 saved still answers in Search: every sample question finds people, and
+    // the first of them opens. The files are what the released 5.2.1 command line wrote for its
+    // small made-up company.
+    @Test func searchOlderIndex() async throws {
+        let dir = tempDir("whotoask-data")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.copyItem(at: repoRoot.appendingPathComponent("core/testdata/index-5.2.1"), to: dir)
+        var opened: [URL] = []
+        let search = SearchModel(core: try Core.open(dir: dir, key: "", secrets: KeychainSecrets())) {
+            opened.append($0)
+            return true
+        }
+        for question in SampleAsks.questions {
+            await search.ask(question)
+            #expect(!search.people.isEmpty, "\(question): \(search.message ?? "no message")")
+        }
+        await search.ask("kafka consumer rebalance")
+        let first = try #require(search.people.first)
+        await search.select(first.id)
+        #expect(search.detail?.id == first.id && search.detail?.name == first.name)
+        #expect(search.risk != nil)
+        await search.open(first.id)
+        #expect(opened.count == 1, "\(opened)")
+    }
+
     // Test 0: A person loads the company from an empty index, it reads as sample data, every
     // planted question finds its known person first, nothing can index or refresh into it, and a
     // wipe takes it all.
