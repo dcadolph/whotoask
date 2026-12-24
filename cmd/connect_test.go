@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -703,6 +704,43 @@ func TestCollectSite(t *testing.T) {
 			}
 			if got := strings.Contains(shown.String(), "are Cloud sites"); got != test.WantWarn {
 				t.Errorf("warned = %v, want %v:\n%s", got, test.WantWarn, shown.String())
+			}
+		})
+	}
+}
+
+// TestExplainAuthErrorOutage verifies connect blames the source, and not the token,
+// when the server is in trouble or out of patience, and still blames the token when
+// the server refuses it.
+func TestExplainAuthErrorOutage(t *testing.T) {
+	t.Parallel()
+	const unchecked = " Try again later. Your token wasn't checked."
+	server := jiraSpec().server
+	tests := []struct {
+		Code       int
+		WantResult string
+	}{{ // Test 0: A server error.
+		Code: http.StatusServiceUnavailable, WantResult: "Jira had a problem on its end (HTTP 503)." + unchecked,
+	}, { // Test 1: Another server error.
+		Code: http.StatusInternalServerError, WantResult: "Jira had a problem on its end (HTTP 500)." + unchecked,
+	}, { // Test 2: A spent rate limit.
+		Code: http.StatusTooManyRequests, WantResult: "Jira asked WhoToAsk to slow down." + unchecked,
+	}, { // Test 3: A refused token.
+		Code: http.StatusUnauthorized, WantResult: server.authFix,
+	}, { // Test 4: A token without the access it needs.
+		Code: http.StatusForbidden, WantResult: server.authFix,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Retry-After", "0")
+				w.WriteHeader(test.Code)
+			}))
+			t.Cleanup(srv.Close)
+			err := server.validate(context.Background(), map[string]string{jiraURLEnv: srv.URL, jiraTokenEnv: "t"})
+			if got := explainAuthError(*server, err); got != test.WantResult {
+				t.Errorf("got %q from %v, want %q", got, err, test.WantResult)
 			}
 		})
 	}

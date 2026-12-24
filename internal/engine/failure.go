@@ -69,9 +69,9 @@ func explainOutage(source string, err error) error {
 	hasStatus := errors.As(err, &status)
 	switch {
 	case errors.Is(err, httputil.ErrRateLimited), hasStatus && status.Code == http.StatusTooManyRequests:
-		return outage{text: source + " asked WhoToAsk to slow down. Try again later.", err: err}
+		return &Outage{text: source + " asked WhoToAsk to slow down. Try again later.", err: err}
 	case hasStatus && status.Code >= http.StatusInternalServerError:
-		return outage{
+		return &Outage{
 			text: fmt.Sprintf("%s had a problem on its end (HTTP %d). Try again later.", source, status.Code),
 			err:  err,
 		}
@@ -121,8 +121,9 @@ func typedSite(name string) bool {
 	return false
 }
 
-// outage is a failure on the source's side, in a sentence that names it.
-type outage struct {
+// Outage is a failure on the source's side, a server error or a spent rate limit, in
+// a sentence that names it. The source answered without judging the credential.
+type Outage struct {
 	// text is the sentence.
 	text string
 	// err is the failure as the client reported it.
@@ -130,7 +131,7 @@ type outage struct {
 }
 
 // Error returns the sentence.
-func (o outage) Error() string { return o.text }
+func (o *Outage) Error() string { return o.text }
 
 // Unwrap returns the failure as the client reported it.
-func (o outage) Unwrap() error { return o.err }
+func (o *Outage) Unwrap() error { return o.err }

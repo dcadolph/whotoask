@@ -1008,8 +1008,9 @@ func allCredsSet(fields []credField) bool {
 
 // explainAuthError turns a validation error into a specific fix. A refused
 // Microsoft sign-in names Microsoft's code. A 401 or 403, or Slack's logical
-// auth error, points at the source's credential guidance; a transport error
-// points at the URL and network.
+// auth error, points at the source's credential guidance. A transport error
+// points at the URL and network. A server error or a spent rate limit says the
+// credential was never checked.
 func explainAuthError(spec sourceSpec, err error) string {
 	if errors.Is(err, graph.ErrSignIn) {
 		return fmt.Sprintf("Microsoft refused the sign-in (%s). %s", engine.SignInCode(err), spec.authFix)
@@ -1018,9 +1019,14 @@ func explainAuthError(spec sourceSpec, err error) string {
 		return "No answer came back from the browser within five minutes. Run connect on the machine " +
 			"that has your browser, then try again."
 	}
+	explained := engine.ExplainSourceError(spec.title, err)
 	var conn *engine.ConnFailure
-	if errors.As(engine.ExplainSourceError(spec.title, err), &conn) {
+	if errors.As(explained, &conn) {
 		return engine.Detail(conn)
+	}
+	var out *engine.Outage
+	if errors.As(explained, &out) {
+		return out.Error() + " Your token wasn't checked."
 	}
 	var page *httputil.WebPageError
 	if errors.As(err, &page) {
