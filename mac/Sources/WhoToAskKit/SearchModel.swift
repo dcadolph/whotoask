@@ -69,6 +69,18 @@ public final class SearchModel: ObservableObject {
     private let look: LastLook
     // pending is the debounced question waiting for typing to pause.
     private var pending: Task<Void, Never>?
+    // Flight is a question on its way to an answer.
+    private struct Flight {
+        // text is the question as the field held it.
+        let text: String
+        // generation is the step the question was asked in. A later step leaves its answer out.
+        let generation: Int
+        // task ends once the answer has landed or been left out.
+        let task: Task<Void, Never>
+    }
+
+    // flight is the last question asked, nil before the first.
+    private var flight: Flight?
     // answered is the query the shown results answer.
     public private(set) var answered = ""
     // generation counts questions asked and people looked up, so an older answer never replaces
@@ -81,6 +93,8 @@ public final class SearchModel: ObservableObject {
     private var committed = false
     // onCommit hears the answered question once per answer, at the points a person acts on it.
     public var onCommit: ((String) -> Void)?
+    // answering asks the core a question. Tests replace it to hold an answer on its way.
+    var answering: (Core, String) async throws -> AskAnswer = { try await $0.ask($1, limit: 5) }
     // openPin opens the window on a pin Return acts on while the field is empty.
     public var openPin: ((SavedPin) -> Void)?
 
@@ -200,10 +214,18 @@ public final class SearchModel: ObservableObject {
         look.move(now: now)
     }
 
-    // typed asks about text once typing pauses, replacing any question still waiting.
+    // typed asks about text once typing pauses, replacing any question still waiting. A question
+    // already answered, or already on its way, is not asked again, so the mark stays where it is.
+    // Typing back to the answered question leaves out the answer on its way to the one between.
     public func typed(_ text: String) {
         restMark = nil
         pending?.cancel()
+        pending = nil
+        if onItsWay(text) != nil { return }
+        if holds(text) {
+            if let flight, flight.generation == generation { drop() }
+            return
+        }
         pending = Task { [delay] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
@@ -211,10 +233,57 @@ public final class SearchModel: ObservableObject {
         }
     }
 
+    // holds reports whether the answer shown is for text. An empty field has no answer, and a
+    // question that could not be read is still to be asked.
+    private func holds(_ text: String) -> Bool {
+        answered == text && failure == nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    // onItsWay returns the question on its way when it is text and its answer will still land.
+    private func onItsWay(_ text: String) -> Flight? {
+        guard let flight, flight.generation == generation, flight.text == text else { return nil }
+        return flight
+    }
+
+    // drop leaves out the answer on its way.
+    private func drop() {
+        generation += 1
+        asks += 1
+        asking = false
+        flight = nil
+    }
+
+    // settled makes the answer shown the one for what the field holds, and reports whether it is.
+    // The question waiting for typing to pause is canceled. An answer for other text is replaced by
+    // asking now, or by waiting for the same question when it is already on its way. It reports
+    // false when the field or the window moved on meanwhile, so the key that asked is dropped.
+    private func settled() async -> Bool {
+        pending?.cancel()
+        pending = nil
+        let text = query
+        if answered != text {
+            if let flight = onItsWay(text) {
+                await flight.task.value
+            } else {
+                await ask(text)
+            }
+        }
+        return query == text && answered == text
+    }
+
     // ask answers text now and shows the result list.
     public func ask(_ text: String) async {
         generation += 1
         let mine = generation
+        let task = Task { await self.answer(text, mine) }
+        flight = Flight(text: text, generation: mine, task: task)
+        await task.value
+        if flight?.generation == mine { flight = nil }
+    }
+
+    // answer reads the answer to text and shows it, if step mine is still current.
+    private func answer(_ text: String, _ mine: Int) async {
+        guard mine == generation else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         detail = nil
         risk = nil
@@ -228,7 +297,7 @@ public final class SearchModel: ObservableObject {
         asking = true
         defer { if ticket == asks { asking = false } }
         do {
-            let answer = try await core.ask(trimmed, limit: 5)
+            let answer = try await answering(core, trimmed)
             guard mine == generation else { return }
             // The departed close the people list, so the order reads as one list with them at
             // the bottom, each marked.
@@ -281,7 +350,7 @@ public final class SearchModel: ObservableObject {
     // opening their first contact link, and does nothing when they have none. Otherwise it
     // answers the field if its results are stale, then opens the marked person's first link,
     // showing that person when there is no link. A team is never the target: with no person in
-    // the answer, Enter does nothing.
+    // the answer, Enter does nothing. Typing on before the answer lands drops the key.
     public func submit() async {
         pending?.cancel()
         if detail == nil, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -296,18 +365,33 @@ public final class SearchModel: ObservableObject {
             }
             return
         }
-        if answered != query {
-            await ask(query)
-        }
+        guard await settled() else { return }
         commit()
-        if let channel = markedChannel {
-            if let url = channel.url, Self.openable(url) != nil {
-                openLink(url)
-            }
-            return
-        }
+        if openMarkedChannel() { return }
         guard let target = marked else { return }
         await open(target.id)
+    }
+
+    // openMarkedChannel opens the marked channel's link, when it has one the app opens, and reports
+    // whether a channel is marked.
+    private func openMarkedChannel() -> Bool {
+        guard let channel = markedChannel else { return false }
+        if let url = channel.url, Self.openable(url) != nil { openLink(url) }
+        return true
+    }
+
+    // submitOnPage is Return on the Search page. It settles the answer as submit does, keeps the
+    // question, and returns the id of the person whose page to open: the marked one, or the closest
+    // by name when the answer has no one. It returns nil when there is no one to open, when it
+    // opened the marked channel instead, and for an empty field. A question that could not be read
+    // is asked again.
+    public func submitOnPage() async -> String? {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        if answered == query, failure != nil { await ask(query) }
+        guard await settled() else { return nil }
+        commit()
+        if openMarkedChannel() { return nil }
+        return marked?.id ?? closest.first?.id
     }
 
     // answerText is the shown answer as plain text, in the order and under the headings the
@@ -489,11 +573,7 @@ public final class SearchModel: ObservableObject {
     // with Enter, a question still waiting for typing to pause is asked first, so the person shown
     // is from the answer to what the field holds.
     public func showMarked() async {
-        guard detail == nil else { return }
-        pending?.cancel()
-        if answered != query {
-            await ask(query)
-        }
+        guard detail == nil, await settled() else { return }
         commit()
         guard let target = marked else { return }
         await select(target.id)

@@ -301,22 +301,11 @@ struct SearchPage: View {
         openPerson(id)
     }
 
-    // openMarked opens the marked person's page, asking first if the question is still waiting.
-    // The question is kept once its answer is in.
+    // openMarked opens the page of the person Return acts on, once the answer is for what the field
+    // holds.
     private func openMarked() {
         Task {
-            let channelMarked = model.channelMark != nil && model.answered == model.query
-            if (model.people.isEmpty || model.selected == nil) && !channelMarked { await model.ask(model.query) }
-            model.commit()
-            if let channel = model.markedChannel {
-                if let link = channel.url, SearchModel.openable(link) != nil { model.openLink(link) }
-                return
-            }
-            if let row = model.selected, model.people.indices.contains(row) {
-                openPerson(model.people[row].id)
-            } else if let first = model.closest.first {
-                openPerson(first.id)
-            }
+            if let id = await model.submitOnPage() { openPerson(id) }
         }
     }
 
