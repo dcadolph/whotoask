@@ -41,12 +41,73 @@ type Run struct {
 	// OnItsOwn reports whether the last try, when it failed, was one a host
 	// started on its own rather than one a person asked for.
 	OnItsOwn bool `json:"on_its_own,omitempty"`
-	// Misses is how many tries a host started on its own could not reach the
-	// source since it last answered. A try a person asked for adds nothing.
+	// Misses counts the tries that could not reach the source since it last
+	// answered. A try a person asked for counts only when it is the first.
 	Misses int `json:"misses,omitempty"`
+	// Offline reports whether the last try could not reach the source because
+	// the host had no network when it started.
+	Offline bool `json:"offline,omitempty"`
+	// Marked reports whether the source was shown as failed when the last try
+	// ended. It outlives later failures and only a success clears it. It is nil
+	// when the last try worked and in a record saved before runs kept it.
+	Marked *bool `json:"marked,omitempty"`
 	// Found is what the scope's last successful run read, nil when it was
 	// recorded before runs kept it or by a caller that does not keep it.
 	Found *Outcome `json:"found,omitempty"`
+}
+
+// markGrace is how long after it last worked a source may stay out of reach before
+// that counts as something to fix.
+const markGrace = 24 * time.Hour
+
+// Waiting reports whether the run's last try failed in a way that is likely to pass
+// with nobody fixing anything, so at now a host shows no failure for it.
+func (r Run) Waiting(now time.Time) bool { return r.Error != "" && !r.marked(now) }
+
+// marked reports whether the source counts as failed at now. A failure other than an
+// unreachable host does at once, and so does a source that never worked. An
+// unreachable one does after markGrace, except while the last try had no network. A
+// record with no Marked also counts a try a person asked for, as it did when saved.
+func (r Run) marked(now time.Time) bool {
+	switch {
+	case r.Error == "":
+		return false
+	case r.Marked != nil && *r.Marked, r.Kind != KindUnreachable, r.RanAt.IsZero():
+		return true
+	case r.Marked == nil && !r.OnItsOwn:
+		return true
+	}
+	return !r.Offline && now.Sub(r.RanAt) >= markGrace
+}
+
+// Try says who started a try and what the host knew about its network.
+type Try struct {
+	// OnItsOwn says the host started the try and no person asked for it.
+	OnItsOwn bool
+	// Offline says the host had no network when the try started.
+	Offline bool
+}
+
+// failed returns r after a try at now that ended in err, which is not nil.
+func (r Run) failed(now time.Time, err error, try Try) Run {
+	marked, misses := r.marked(now), r.Misses
+	r.AttemptedAt = now.UTC()
+	r.Error, r.OnItsOwn = err.Error(), try.OnItsOwn
+	r.Kind, r.Host, r.Misses, r.Offline = "", "", 0, false
+	var conn *ConnFailure
+	if errors.As(err, &conn) && conn.Kind == KindUnreachable {
+		r.Kind, r.Host, r.Offline = conn.Kind, conn.Host, try.Offline
+		if try.OnItsOwn {
+			r.Misses = misses + 1
+		} else {
+			r.Misses = max(misses, 1)
+			marked = marked || !try.Offline
+		}
+	}
+	r.Marked = &marked
+	due := r.marked(now)
+	r.Marked = &due
+	return r
 }
 
 // RecordsEpisodes reports whether a replay of the run records conversations. It
@@ -224,7 +285,7 @@ func (x *Indexer) Refresh(ctx context.Context, sources []string, now time.Time) 
 				failed++
 				fmt.Fprintf(x.log(), "refresh %s failed: %s\n", what, x.words(err))
 			}
-			if recErr := store.RecordAttempt(src, scope, now, err, x.OnItsOwn); recErr != nil {
+			if recErr := store.RecordAttempt(src, scope, now, err, x.Try); recErr != nil {
 				fmt.Fprintf(x.log(), "warning: could not save how refresh %s went: %v\n", what, recErr)
 			}
 			if err == nil {
@@ -444,32 +505,39 @@ func (s *Store) RecordInvocation(source, scope string, flags []string, now time.
 }
 
 // RecordAttempt saves how a replay of source's scope went at now: the try time
-// always, the success time only when attempt is nil, and the failure with its
-// kind when it is not. onItsOwn says no person asked for the try. A scope no
-// longer recorded stays gone.
-func (s *Store) RecordAttempt(source, scope string, now time.Time, attempt error, onItsOwn bool) error {
+// always, the success time only when attempt is nil, and the failure when it is
+// not. A scope no longer recorded stays gone.
+func (s *Store) RecordAttempt(source, scope string, now time.Time, attempt error, try Try) error {
 	return s.updateInvocations(func(inv Invocations) {
 		run, ok := inv[source][scope]
 		if !ok {
 			return
 		}
-		run.AttemptedAt = now.UTC()
-		misses := run.Misses
-		run.Error, run.Kind, run.Host, run.OnItsOwn, run.Misses = "", "", "", false, 0
-		if attempt == nil {
-			run.RanAt = now.UTC()
-			inv[source][scope] = run
+		if attempt != nil {
+			inv[source][scope] = run.failed(now, attempt, try)
 			return
 		}
-		run.Error, run.OnItsOwn = attempt.Error(), onItsOwn
-		var conn *ConnFailure
-		if errors.As(attempt, &conn) && conn.Kind == KindUnreachable {
-			run.Kind, run.Host, run.Misses = conn.Kind, conn.Host, misses
-			if onItsOwn {
-				run.Misses++
-			}
+		inv[source][scope] = Run{Flags: run.Flags, RanAt: now.UTC(), AttemptedAt: now.UTC(), Found: run.Found}
+	})
+}
+
+// RecordMiss saves on every scope recorded for source that an index run a person
+// asked for at now could not reach it. offline says the host had no network when
+// the run started. It saves nothing when attempt is another kind of failure or
+// nothing is recorded for source.
+func (s *Store) RecordMiss(source string, now time.Time, attempt error, offline bool) error {
+	var conn *ConnFailure
+	if !errors.As(attempt, &conn) || conn.Kind != KindUnreachable {
+		return nil
+	}
+	inv, err := s.LoadInvocations()
+	if err != nil || len(inv[source]) == 0 {
+		return err
+	}
+	return s.updateInvocations(func(inv Invocations) {
+		for scope, run := range inv[source] {
+			inv[source][scope] = run.failed(now, attempt, Try{Offline: offline})
 		}
-		inv[source][scope] = run
 	})
 }
 

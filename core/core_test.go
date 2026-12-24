@@ -416,8 +416,8 @@ func TestUnopenedHandle(t *testing.T) {
 			func() (string, error) { return h.Departure("angela@example.com") },
 			func() (string, error) { return h.Status(0) },
 			func() (string, error) { return h.ChangesSince(0) },
-			func() (string, error) { return h.Index("org-csv", "--file=people.csv", 0) },
-			func() (string, error) { return h.Refresh("", 0, false) },
+			func() (string, error) { return h.Index("org-csv", "--file=people.csv", 0, false) },
+			func() (string, error) { return h.Refresh("", 0, false, false) },
 			func() (string, error) { return h.Subjects() },
 			func() (string, error) { return h.Subject("billing") },
 			func() (string, error) { return h.Channels() },
@@ -680,7 +680,7 @@ func TestHandleIndexAndRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	raw, err := h.Index("git", flags, now.Unix())
+	raw, err := h.Index("git", flags, now.Unix(), false)
 	if err != nil {
 		t.Fatalf("Index: %v", err)
 	}
@@ -754,7 +754,7 @@ func TestHandleIndexAndRefresh(t *testing.T) {
 		t.Errorf("Search after Index: %v", err)
 	}
 	later := now.Add(time.Hour)
-	raw, err = h.Refresh("", later.Unix(), false)
+	raw, err = h.Refresh("", later.Unix(), false, false)
 	if err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
@@ -809,7 +809,7 @@ func TestHandleIndexRecordsAbsolutePath(t *testing.T) {
 	abs := filepath.Join(wd, "people.csv")
 	scope := "file:" + abs
 	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
-	raw, err := h.Index("org-csv", "--file=people.csv\n", now.Unix())
+	raw, err := h.Index("org-csv", "--file=people.csv\n", now.Unix(), false)
 	if err != nil {
 		t.Fatalf("Index: %v", err)
 	}
@@ -833,7 +833,7 @@ func TestHandleIndexRecordsAbsolutePath(t *testing.T) {
 	}
 	t.Chdir(t.TempDir())
 	later := now.Add(time.Hour)
-	raw, err = h.Refresh("", later.Unix(), false)
+	raw, err = h.Refresh("", later.Unix(), false, false)
 	if err != nil {
 		t.Fatalf("Refresh from another directory: %v", err)
 	}
@@ -884,7 +884,7 @@ func TestRefreshKeepsRecordedRelativePath(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	later := now.Add(time.Hour)
-	raw, err := h.Refresh("", later.Unix(), false)
+	raw, err := h.Refresh("", later.Unix(), false, false)
 	if err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
@@ -919,14 +919,14 @@ func TestStatusScopes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if _, err := h.Index("git", "--repo-path\n"+repo+"\n--git-since-days=10000\n", now.Unix()); err != nil {
+	if _, err := h.Index("git", "--repo-path\n"+repo+"\n--git-since-days=10000\n", now.Unix(), false); err != nil {
 		t.Fatalf("Index: %v", err)
 	}
 	if err := os.RemoveAll(repo); err != nil {
 		t.Fatal(err)
 	}
 	failedAt := now.Add(time.Hour)
-	if _, err := h.Refresh("", failedAt.Unix(), false); err != nil {
+	if _, err := h.Refresh("", failedAt.Unix(), false, false); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
 	store := h.store
@@ -979,14 +979,14 @@ func TestStatusAgeCountsFromLastRead(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	read := time.Date(2026, 12, 21, 18, 2, 0, 0, time.UTC)
-	if _, err := h.Index("git", "--repo-path\n"+repo+"\n--git-since-days=10000\n", read.Unix()); err != nil {
+	if _, err := h.Index("git", "--repo-path\n"+repo+"\n--git-since-days=10000\n", read.Unix(), false); err != nil {
 		t.Fatalf("Index: %v", err)
 	}
 	if err := os.RemoveAll(repo); err != nil {
 		t.Fatal(err)
 	}
 	failed := read.Add(2 * time.Hour)
-	if _, err := h.Refresh("", failed.Unix(), false); err != nil {
+	if _, err := h.Refresh("", failed.Unix(), false, false); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
 	// Written again with nothing read, as removing a person does.
@@ -1038,7 +1038,7 @@ func TestRefreshNothingRecorded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	_, err = h.Refresh("", 100, false)
+	_, err = h.Refresh("", 100, false, false)
 	if !errors.Is(err, engine.ErrNothingRecorded) || err.Error() != engine.ErrNothingRecorded.Error() {
 		t.Errorf("Refresh = %v, want only %v", err, engine.ErrNothingRecorded)
 	}
@@ -1107,10 +1107,10 @@ func TestImportSample(t *testing.T) {
 		t.Errorf("status scopes = %+v, want eight sample scopes", st.Scopes)
 	}
 
-	if _, err := h.Index("org-csv", "--file=x.csv", later.Unix()); !errors.Is(err, engine.ErrSample) {
+	if _, err := h.Index("org-csv", "--file=x.csv", later.Unix(), false); !errors.Is(err, engine.ErrSample) {
 		t.Errorf("Index over sample = %v, want ErrSample", err)
 	}
-	if _, err := h.Refresh("", later.Unix(), false); !errors.Is(err, engine.ErrSample) {
+	if _, err := h.Refresh("", later.Unix(), false, false); !errors.Is(err, engine.ErrSample) {
 		t.Errorf("Refresh over sample = %v, want ErrSample", err)
 	}
 
@@ -1230,7 +1230,7 @@ func TestImportSampleRefused(t *testing.T) {
 				t.Fatalf("Open: %v", err)
 			}
 			if test.Real {
-				if _, err := h.Index("git", "--repo-path\n"+newGitRepo(t)+"\n--git-since-days=10000\n", now.Unix()); err != nil {
+				if _, err := h.Index("git", "--repo-path\n"+newGitRepo(t)+"\n--git-since-days=10000\n", now.Unix(), false); err != nil {
 					t.Fatalf("Index: %v", err)
 				}
 			}
@@ -1293,7 +1293,7 @@ func TestHandleLostRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if _, err := h.Index("git", "--repo-path\n"+repo+"\n--git-since-days=10000\n", now.Unix()); err != nil {
+	if _, err := h.Index("git", "--repo-path\n"+repo+"\n--git-since-days=10000\n", now.Unix(), false); err != nil {
 		t.Fatalf("Index: %v", err)
 	}
 	before, err := os.ReadFile(engine.Dir(dir).Index())
@@ -1304,7 +1304,7 @@ func TestHandleLostRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	later := now.Add(time.Hour)
-	raw, err := h.Refresh("", later.Unix(), false)
+	raw, err := h.Refresh("", later.Unix(), false, false)
 	if err != nil {
 		t.Fatalf("Refresh = %v, want the failure reported per scope", err)
 	}
@@ -1316,7 +1316,7 @@ func TestHandleLostRepo(t *testing.T) {
 		!strings.Contains(rv.Results[0].Error, "none of the repository paths could be read") {
 		t.Errorf("refresh = %s, want the git scope failed as unreadable", raw)
 	}
-	_, err = h.Index("git", "--repo-path\n"+repo+"\n--git-since-days=10000\n", later.Unix())
+	_, err = h.Index("git", "--repo-path\n"+repo+"\n--git-since-days=10000\n", later.Unix(), false)
 	if !errors.Is(err, connector.ErrNoReadableRepo) {
 		t.Errorf("Index error = %v, want ErrNoReadableRepo", err)
 	}
@@ -1368,7 +1368,7 @@ func TestHandleIndexRefuses(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
-			_, err = h.Index(test.Source, test.Flags, 0)
+			_, err = h.Index(test.Source, test.Flags, 0, false)
 			if !errors.Is(err, test.Want) || !strings.Contains(fmt.Sprint(err), test.WantMsg) {
 				t.Errorf("Index error = %v, want %v containing %q", err, test.Want, test.WantMsg)
 			}
@@ -1435,7 +1435,7 @@ func TestHandleSecretsReachFetch(t *testing.T) {
 				t.Fatalf("Open: %v", err)
 			}
 			h.SetSecrets(mapSecrets{engine.JiraTokenEnv: test.Token})
-			_, err = h.Index("jira", flags, now)
+			_, err = h.Index("jira", flags, now, false)
 			if !errors.Is(err, test.WantIndexErr) {
 				t.Fatalf("Index error = %v, want %v", err, test.WantIndexErr)
 			}
@@ -1443,7 +1443,7 @@ func TestHandleSecretsReachFetch(t *testing.T) {
 				return
 			}
 			h.SetSecrets(mapSecrets{engine.JiraTokenEnv: test.RefreshToken})
-			raw, err := h.Refresh("jira", now+3600, false)
+			raw, err := h.Refresh("jira", now+3600, false, false)
 			if err != nil {
 				t.Fatalf("Refresh: %v", err)
 			}
@@ -1485,7 +1485,7 @@ func TestHandleRefreshErrors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
-			_, err = h.Refresh(test.Sources, 0, false)
+			_, err = h.Refresh(test.Sources, 0, false, false)
 			if !errors.Is(err, test.Want) || !strings.Contains(fmt.Sprint(err), test.WantMsg) {
 				t.Errorf("Refresh error = %v, want %v containing %q", err, test.Want, test.WantMsg)
 			}
@@ -1505,14 +1505,14 @@ func TestHandleAskDuringRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if _, err := h.Index("org-csv", "--file="+people, 0); err != nil {
+	if _, err := h.Index("org-csv", "--file="+people, 0, false); err != nil {
 		t.Fatalf("Index: %v", err)
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for i := range 5 {
-			if _, err := h.Refresh("", int64(i+1)*3600, false); err != nil {
+			if _, err := h.Refresh("", int64(i+1)*3600, false, false); err != nil {
 				t.Errorf("Refresh: %v", err)
 				return
 			}
@@ -1563,13 +1563,13 @@ func TestWipe(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
-			if _, err := h.Index("org-csv", "--file="+people, 0); err != nil {
+			if _, err := h.Index("org-csv", "--file="+people, 0, false); err != nil {
 				t.Fatalf("Index: %v", err)
 			}
 			if test.Jira {
 				h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "good"})
 				flags := "--jira-server\n--jira-url=" + authJira(t) + "\n--jira-project\nKAFKA\n--merge"
-				if _, err := h.Index("jira", flags, 0); err != nil {
+				if _, err := h.Index("jira", flags, 0, false); err != nil {
 					t.Fatalf("Index jira: %v", err)
 				}
 			}
@@ -1712,19 +1712,19 @@ func TestPanicInWriteLeavesHandleUsable(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	h.SetSecrets(panicSecrets{})
-	if _, err := h.Index("jira", flags, now); !errors.Is(err, errPanic) || !strings.Contains(err.Error(), "secret read blew up") {
+	if _, err := h.Index("jira", flags, now, false); !errors.Is(err, errPanic) || !strings.Contains(err.Error(), "secret read blew up") {
 		t.Errorf("Index error = %v, want %v naming the panic", err, errPanic)
 	}
 	h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "good"})
-	if _, err := h.Index("jira", flags, now); err != nil {
+	if _, err := h.Index("jira", flags, now, false); err != nil {
 		t.Fatalf("Index after a panic: %v", err)
 	}
 	h.SetSecrets(panicSecrets{})
-	if _, err := h.Refresh("jira", now+60, false); !errors.Is(err, errPanic) {
+	if _, err := h.Refresh("jira", now+60, false, false); !errors.Is(err, errPanic) {
 		t.Errorf("Refresh error = %v, want %v", err, errPanic)
 	}
 	h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "good"})
-	raw, err := h.Refresh("jira", now+120, false)
+	raw, err := h.Refresh("jira", now+120, false, false)
 	if err != nil || !strings.Contains(raw, `"ok":true`) {
 		t.Errorf("Refresh after a panic = %s, %v; want ok", raw, err)
 	}
@@ -1833,16 +1833,16 @@ func TestKeyedDataDirHoldsNoPlainScope(t *testing.T) {
 				t.Fatalf("Open: %v", err)
 			}
 			h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "good"})
-			if _, err := h.Index("jira", flags, now); err != nil {
+			if _, err := h.Index("jira", flags, now, false); err != nil {
 				t.Fatalf("Index: %v", err)
 			}
 			h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "wrong"})
-			if _, err := h.Refresh("jira", now+60, false); err != nil {
+			if _, err := h.Refresh("jira", now+60, false, false); err != nil {
 				t.Fatalf("failing Refresh: %v", err)
 			}
 			scanFor(t, dir, test.WantPlain, "KAFKA", strings.TrimPrefix(jira, "http://"), "127.0.0.1")
 			h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "good"})
-			if _, err := h.Refresh("jira", now+120, false); err != nil {
+			if _, err := h.Refresh("jira", now+120, false, false); err != nil {
 				t.Fatalf("Refresh: %v", err)
 			}
 			scanFor(t, dir, test.WantPlain, "KAFKA", strings.TrimPrefix(jira, "http://"), "127.0.0.1")
@@ -1968,7 +1968,7 @@ func TestProgressHearsIndex(t *testing.T) {
 	}
 	heard := &heardLines{}
 	h.SetProgress(heard)
-	raw, err := h.Index("org-csv", "--file="+people, 0)
+	raw, err := h.Index("org-csv", "--file="+people, 0, false)
 	if err != nil {
 		t.Fatalf("Index: %v", err)
 	}
@@ -1989,7 +1989,7 @@ func TestProgressHearsIndex(t *testing.T) {
 		t.Errorf("lines mismatch (-want +got):\n%s", diff)
 	}
 	h.SetProgress(nil)
-	if _, err := h.Index("org-csv", "--file="+people, 60); err != nil {
+	if _, err := h.Index("org-csv", "--file="+people, 60, false); err != nil {
 		t.Errorf("Index with no Progress: %v", err)
 	}
 }
@@ -2047,7 +2047,7 @@ func TestCancelIndex(t *testing.T) {
 	stall.Store(true)
 	run := make(chan error, 1)
 	go func() {
-		_, err := h.Index("jira", flags, now)
+		_, err := h.Index("jira", flags, now, false)
 		run <- err
 	}()
 	<-reached
@@ -2074,7 +2074,7 @@ func TestCancelIndex(t *testing.T) {
 		t.Errorf("host log after a cancel mismatch (-want +got):\n%s", diff)
 	}
 	stall.Store(false)
-	if _, err := h.Index("jira", flags, now); err != nil {
+	if _, err := h.Index("jira", flags, now, false); err != nil {
 		t.Errorf("Index after a cancel: %v", err)
 	}
 }
@@ -2105,12 +2105,12 @@ func TestCancelRefresh(t *testing.T) {
 			}
 			h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "good"})
 			if test.WithGit {
-				if _, err := h.Index("git", "--repo-path="+newGitRepo(t), start); err != nil {
+				if _, err := h.Index("git", "--repo-path="+newGitRepo(t), start, false); err != nil {
 					t.Fatalf("Index git: %v", err)
 				}
 			}
 			flags := "--jira-server\n--jira-url=" + site + "\n--jira-project\nKAFKA"
-			if _, err := h.Index("jira", flags, start); err != nil {
+			if _, err := h.Index("jira", flags, start, false); err != nil {
 				t.Fatalf("Index jira: %v", err)
 			}
 			heard := &heardLines{}
@@ -2120,7 +2120,7 @@ func TestCancelRefresh(t *testing.T) {
 			run := make(chan error, 1)
 			go func() {
 				var err error
-				raw, err = h.Refresh("", start+later, false)
+				raw, err = h.Refresh("", start+later, false, false)
 				run <- err
 			}()
 			<-reached
@@ -2176,11 +2176,11 @@ func TestCancelWithNoRun(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	h.Cancel()
-	if _, err := h.Index("org-csv", "--file="+people, 0); err != nil {
+	if _, err := h.Index("org-csv", "--file="+people, 0, false); err != nil {
 		t.Errorf("Index after a stale cancel: %v", err)
 	}
 	h.Cancel()
-	raw, err := h.Refresh("", 60, false)
+	raw, err := h.Refresh("", 60, false, false)
 	if err != nil {
 		t.Fatalf("Refresh after a stale cancel: %v", err)
 	}
@@ -2200,14 +2200,14 @@ func TestForgetScopes(t *testing.T) {
 	}
 	const now = int64(1_800_000_000)
 	for _, repo := range []string{kept, moved} {
-		if _, err := h.Index("git", "--repo-path\n"+repo+"\n--git-since-days=10000", now); err != nil {
+		if _, err := h.Index("git", "--repo-path\n"+repo+"\n--git-since-days=10000", now, false); err != nil {
 			t.Fatalf("Index %s: %v", repo, err)
 		}
 	}
 	if err := os.RemoveAll(moved); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := h.Refresh("git", now+60, false)
+	raw, err := h.Refresh("git", now+60, false, false)
 	if err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
@@ -2217,7 +2217,7 @@ func TestForgetScopes(t *testing.T) {
 	if err := h.ForgetScopes("git", "repo:"+kept); err != nil {
 		t.Fatalf("ForgetScopes keep: %v", err)
 	}
-	raw, err = h.Refresh("git", now+120, false)
+	raw, err = h.Refresh("git", now+120, false, false)
 	if err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
@@ -2231,7 +2231,7 @@ func TestForgetScopes(t *testing.T) {
 	if err := h.ForgetScopes("git", ""); err != nil {
 		t.Fatalf("ForgetScopes all: %v", err)
 	}
-	if _, err := h.Refresh("", now+180, false); !errors.Is(err, engine.ErrNothingRecorded) {
+	if _, err := h.Refresh("", now+180, false, false); !errors.Is(err, engine.ErrNothingRecorded) {
 		t.Errorf("Refresh with every scope forgotten = %v, want %v", err, engine.ErrNothingRecorded)
 	}
 	if raw, err := h.Status(now + 180); err != nil || !strings.Contains(raw, `"people":`) || strings.Contains(raw, `"people":0`) {
@@ -2276,14 +2276,14 @@ func TestHandlePeople(t *testing.T) {
 	if _, err := h.People(0); err == nil {
 		t.Error("People with no index returned nil")
 	}
-	if _, err := h.Index("org-csv", "--file="+csv, now.Unix()); err != nil {
+	if _, err := h.Index("org-csv", "--file="+csv, now.Unix(), false); err != nil {
 		t.Fatalf("Index: %v", err)
 	}
 	owners := filepath.Join(t.TempDir(), "CODEOWNERS")
 	if err := os.WriteFile(owners, []byte("/ledger/ @acme/ledger-squad\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Index("codeowners", "--file="+owners, now.Unix()); err != nil {
+	if _, err := h.Index("codeowners", "--file="+owners, now.Unix(), false); err != nil {
 		t.Fatalf("Index codeowners: %v", err)
 	}
 	status, err := h.Status(now.Unix())
@@ -2473,7 +2473,7 @@ func TestHandleSelf(t *testing.T) {
 			if test.Jira {
 				h.SetSecrets(mapSecrets{engine.JiraTokenEnv: "good"})
 				flags := "--jira-server\n--jira-url=" + selfJira(t) + "\n--jira-project\nPAY"
-				if _, err := h.Index("jira", flags, now.Unix()); err != nil {
+				if _, err := h.Index("jira", flags, now.Unix(), false); err != nil {
 					t.Fatalf("Index: %v", err)
 				}
 			}
@@ -3822,7 +3822,7 @@ func TestTeamsIndexStoresRenewedSignIn(t *testing.T) {
 			secrets.mu.Lock()
 			secrets.failSet = test.FailSet
 			secrets.mu.Unlock()
-			raw, err := h.Index("teams", "", now.Unix())
+			raw, err := h.Index("teams", "", now.Unix(), false)
 			if err != nil {
 				t.Fatalf("Index: %v", err)
 			}

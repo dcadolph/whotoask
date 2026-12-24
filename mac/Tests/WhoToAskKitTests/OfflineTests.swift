@@ -234,6 +234,26 @@ struct OfflineTests {
         #expect(await !bench.check(12.9))
     }
 
+    // Test 11: A mark a rejected token put up stays while the site cannot be reached, with the full
+    // sentence of the latest failure, and goes once the source works.
+    @Test func markOutlivesOutage() async throws {
+        let bench = try await Bench()
+        defer { bench.clean() }
+        try bench.secrets.set(SecretName.jiraToken, "revoked")
+        #expect(await bench.check(7))
+        #expect(bench.model.failedSources == ["jira"])
+        try bench.secrets.set(SecretName.jiraToken, "good")
+        bench.site.stop()
+        #expect(await bench.check(14))
+        #expect(bench.jira?.kind == "unreachable")
+        #expect(bench.model.failedSources == ["jira"])
+        let row = try #require(bench.model.sourceAges.first { $0.source == "jira" })
+        #expect(row.detail.contains("Last try failed just now: couldn't reach \(bench.site.host). Check the site"))
+        try bench.site.start()
+        #expect(await bench.check(14.26))
+        #expect(bench.jira?.error == nil && bench.model.failedSources.isEmpty)
+    }
+
     // Test 3: A refresh a person asks for always tries, marks an unreachable site at once, and
     // leaves the app's own tries going.
     @Test func askedForShowsAtOnce() async throws {
@@ -264,8 +284,50 @@ struct OfflineTests {
             let line = try #require(bench.model.lines.first)
             #expect(line.contains("1 of 2 sources at ") && line.hasSuffix(". This Mac isn't online."), "\(line)")
             #expect(!line.contains("Couldn't read"))
+            #expect(bench.model.failedSources.isEmpty)
+            #expect(bench.jira?.waiting == true && bench.jira?.misses == 1)
+            let row = try #require(bench.model.sourceAges.first { $0.source == "jira" })
+            #expect(row.detail.hasSuffix("Couldn't reach \(bench.site.host) just now. WhoToAsk will try again."))
         }
-        #expect(bench.model.failedSources == ["jira"])
+        try bench.site.start()
+        bench.network.up = true
+        #expect(await !bench.check(0.24))
+        #expect(await bench.check(0.27))
+        #expect(bench.model.lastRun?.read == ["jira"] && bench.jira?.error == nil)
+    }
+
+    // Test 12: Pressing a button again with the site down keeps the next try 15 minutes away. The
+    // app's own miss after that keeps the mark, and the first try that works clears it.
+    @Test func pressedAgainAndAgain() async throws {
+        let bench = try await Bench()
+        defer { bench.clean() }
+        bench.site.stop()
+        await bench.model.indexAll()
+        #expect(bench.jira?.misses == 1 && bench.model.failedSources == ["jira"])
+        await bench.model.refresh()
+        await bench.model.retry("jira")
+        #expect(bench.jira?.misses == 1 && bench.model.failedSources == ["jira"])
+        #expect(await !bench.check(0.24))
+        #expect(await bench.check(0.27))
+        #expect(bench.jira?.misses == 2 && bench.model.failedSources == ["jira"])
+        let row = try #require(bench.model.sourceAges.first { $0.source == "jira" })
+        #expect(row.detail.contains("Last try failed just now: couldn't reach \(bench.site.host). Check the site"))
+        try bench.site.start()
+        #expect(await !bench.check(1.2))
+        #expect(await bench.check(1.3))
+        #expect(bench.jira?.error == nil && bench.model.failedSources.isEmpty)
+    }
+
+    // Test 13: A mark that was there before the network went stays through a press with none.
+    @Test func markedThenOffline() async throws {
+        let bench = try await Bench()
+        defer { bench.clean() }
+        bench.site.stop()
+        await bench.model.refresh()
+        bench.network.up = false
+        await bench.model.refresh()
+        #expect(bench.model.lines.first?.hasSuffix("This Mac isn't online.") == true)
+        #expect(bench.model.failedSources == ["jira"] && bench.jira?.waiting == false)
     }
 
     // Test 5: An index of picked places alone refreshes on its own with no network.
@@ -293,21 +355,16 @@ struct OfflineTests {
         #expect(!due(nil, after: 90000) && !due(1, after: 90000, kind: nil))
     }
 
-    // Test 7: Only an unreachable source the app tried on its own, that worked within a day, waits
-    // without a mark. A record with no kind, as 5.2.1 saved it, is marked.
+    // Test 7: A failed try shows as waiting only when the core says it is.
     @Test func whoWaits() {
-        func waits(kind: String? = "unreachable", own: Bool? = true, ran: String? = "2026-12-23T12:00:00Z",
-                   age: Int64 = 86399) -> Bool {
-            var scope = IndexScope(source: "jira", scope: "a", ranAt: ran, ageSeconds: age, attemptedAt: nil,
+        for waiting in [true, false] {
+            var scope = IndexScope(source: "git", scope: "a", ranAt: nil, ageSeconds: 0, attemptedAt: nil,
                                    error: "x", found: nil)
-            (scope.kind, scope.onItsOwn) = (kind, own)
-            return scope.waiting
+            (scope.kind, scope.host, scope.waiting) = ("unreachable", "x.test", waiting)
+            #expect(SettingsModel.failedSources([scope], saved: [], reading: Scopes()) == (waiting ? [] : ["git"]))
+            #expect(SourceAge.lastFailure([scope], now: Date())
+                == (waiting ? "Couldn't reach x.test. WhoToAsk will try again." : "Last try failed: x."))
         }
-        #expect(waits())
-        #expect(!waits(age: 86400))
-        #expect(!waits(ran: nil, age: 0))
-        #expect(!waits(own: nil))
-        #expect(!waits(kind: nil))
     }
 
     // Test 8: The run line with no network names a picked place that failed and no online source.

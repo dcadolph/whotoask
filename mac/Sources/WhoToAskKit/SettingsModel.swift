@@ -220,8 +220,8 @@ public struct SourceAge: Equatable, Sendable, Identifiable {
         }
     }
 
-    // lastFailure says how the newest failed try in group went, nil when none failed. A source the
-    // app will try again on its own says that and nothing to fix.
+    // lastFailure says how the newest failed try in group went, nil when none failed. A source that is
+    // only waiting to be reached again says that and nothing to fix.
     static func lastFailure(_ group: [IndexScope], now: Date) -> String? {
         let parser = ISO8601DateFormatter()
         let failed = group.compactMap { scope -> (scope: IndexScope, error: String, at: Date?)? in
@@ -1004,7 +1004,7 @@ public final class SettingsModel: ObservableObject {
                 self.ran = nil
                 return moved.lines + ["Canceled."]
             }
-            let result = try await core.refresh(only, now: now, onItsOwn: onItsOwn)
+            let result = try await core.refresh(only, now: now, onItsOwn: onItsOwn, offline: self.ran?.offline == true)
             if result.results.isEmpty, result.canceled != true {
                 self.ran = nil
                 return moved.lines + [Self.nothingRefreshed]
@@ -1147,13 +1147,13 @@ public final class SettingsModel: ObservableObject {
         return true
     }
 
-    // firstRetry is how long after the app first could not reach a source it tries it again.
+    // firstRetry is how long after the first miss of a source the app tries it again.
     static let firstRetry: TimeInterval = 15 * 60
     // laterRetry is how long it waits between the tries after that.
     static let laterRetry: TimeInterval = 3600
 
-    // retriesDue names the sources in scopes the app could not reach on its own whose next try is
-    // due at now: 15 minutes after the first miss, then every hour, or every interval when that is
+    // retriesDue names the sources in scopes that could not be reached and whose next try is due
+    // at now: 15 minutes after the first miss, then every hour, or every interval when that is
     // shorter.
     static func retriesDue(_ scopes: [IndexScope], now: Date, interval: TimeInterval) -> [String] {
         let due = scopes.filter { scope in
@@ -1237,8 +1237,8 @@ public final class SettingsModel: ObservableObject {
     // failedSources returns the sources in scopes whose last try failed, once each and sorted. A
     // source missing a secret it needs stays out: a person who forgot a token did that on purpose
     // and should not be told about it forever, and saving the token again picks the source back
-    // up. A source the app could not reach on its own and will try again stays out too, until a
-    // day has passed since it worked. reading is what Settings has each source read, which says what secrets it needs.
+    // up. A source that is only waiting to be reached again stays out too. reading is what Settings
+    // has each source read, which says what secrets it needs.
     static func failedSources(_ scopes: [IndexScope], saved: Set<String>, reading: Scopes) -> [String] {
         let failed = scopes.filter { scope in
             scope.error != nil && !scope.waiting && SecretName.required(by: scope.source, in: reading).allSatisfy(saved.contains)
@@ -1451,7 +1451,7 @@ public final class SettingsModel: ObservableObject {
     // index runs job, stops refreshing what the source read before if that changed, such as a
     // project taken out of Settings, and says in plain words what it read.
     private func index(_ core: Core, _ job: IndexJob) async throws -> String {
-        let result = try await core.index(job.source, flags: job.flags)
+        let result = try await core.index(job.source, flags: job.flags, offline: ran?.offline == true)
         if !result.scope.isEmpty {
             try await core.forgetScopes(job.source, keep: result.scope)
         }

@@ -214,8 +214,9 @@ func TestExplainRealConnections(t *testing.T) {
 }
 
 // TestRefreshRecordsUnreachable verifies a source that cannot be reached is saved
-// with its kind and host, that only tries nobody asked for are counted, and that
-// another kind of failure or a success clears them.
+// with its kind and host, that a try a person asked for counts only when it is the
+// first, that another kind of failure starts the count again, and that only a
+// success clears a mark.
 func TestRefreshRecordsUnreachable(t *testing.T) {
 	t.Parallel()
 	good := authJira(t)
@@ -249,21 +250,24 @@ func TestRefreshRecordsUnreachable(t *testing.T) {
 		Host     string
 		OnItsOwn bool
 		Misses   int
+		// Marked is the saved mark, false when none is saved.
+		Marked bool
 	}
 	steps := []struct {
 		Site, Token string
 		OnItsOwn    bool
 		WantResult  outcome
-	}{ // Step 0 to 5: Two tries on its own, one a person asked for, a rejected token, one more, then a success.
-		{Site: down.URL, Token: "good", OnItsOwn: true, WantResult: outcome{KindUnreachable, host, true, 1}},
-		{Site: down.URL, Token: "good", OnItsOwn: true, WantResult: outcome{KindUnreachable, host, true, 2}},
-		{Site: down.URL, Token: "good", WantResult: outcome{KindUnreachable, host, false, 2}},
-		{Site: good, Token: "wrong", OnItsOwn: true, WantResult: outcome{OnItsOwn: true}},
-		{Site: down.URL, Token: "good", OnItsOwn: true, WantResult: outcome{KindUnreachable, host, true, 1}},
+	}{ // Step 0 to 6: Two tries on its own, a rejected token, one more, one a person asked for, a success, one more.
+		{Site: down.URL, Token: "good", OnItsOwn: true, WantResult: outcome{KindUnreachable, host, true, 1, false}},
+		{Site: down.URL, Token: "good", OnItsOwn: true, WantResult: outcome{KindUnreachable, host, true, 2, false}},
+		{Site: good, Token: "wrong", OnItsOwn: true, WantResult: outcome{OnItsOwn: true, Marked: true}},
+		{Site: down.URL, Token: "good", OnItsOwn: true, WantResult: outcome{KindUnreachable, host, true, 1, true}},
+		{Site: down.URL, Token: "good", WantResult: outcome{KindUnreachable, host, false, 1, true}},
 		{Site: good, Token: "good", OnItsOwn: true},
+		{Site: down.URL, Token: "good", OnItsOwn: true, WantResult: outcome{KindUnreachable, host, true, 1, false}},
 	}
 	for stepNum, step := range steps {
-		site, token, x.OnItsOwn = step.Site, step.Token, step.OnItsOwn
+		site, token, x.Try = step.Site, step.Token, Try{OnItsOwn: step.OnItsOwn}
 		clock = clock.Add(time.Hour)
 		_, _ = x.Refresh(context.Background(), nil, clock)
 		inv, err := store.LoadInvocations()
@@ -271,7 +275,7 @@ func TestRefreshRecordsUnreachable(t *testing.T) {
 			t.Fatal(err)
 		}
 		run := inv["jira"]["project:KAFKA"]
-		got := outcome{run.Kind, run.Host, run.OnItsOwn, run.Misses}
+		got := outcome{run.Kind, run.Host, run.OnItsOwn, run.Misses, run.Marked != nil && *run.Marked}
 		if diff := cmp.Diff(step.WantResult, got); diff != "" {
 			t.Errorf("step %d (-want +got):\n%s", stepNum, diff)
 		}
@@ -304,5 +308,168 @@ func TestLoadInvocationsFrom521(t *testing.T) {
 	run := inv["jira"]["project:A"]
 	if run.Error == "" || run.Kind != "" || run.OnItsOwn || run.Misses != 0 {
 		t.Errorf("run = %+v, want a failure with no kind", run)
+	}
+}
+
+// TestRunMarks verifies when a source is shown as failed: what puts a mark up, that
+// only a success takes it down, and how each try counts toward the next one.
+func TestRunMarks(t *testing.T) {
+	t.Parallel()
+	worked := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	own, person := Try{OnItsOwn: true}, Try{}
+	offline := Try{Offline: true}
+	yes := true
+	away := error(&ConnFailure{Kind: KindUnreachable, Host: "x.test", text: "couldn't reach x.test"})
+	refused := errors.New("token rejected")
+	untrusted := error(&ConnFailure{Host: "x.test", text: "not trusted"})
+	type step struct {
+		// After is how long after the source worked the try ran.
+		After time.Duration
+		// Err is how the try ended, nil for a success.
+		Err error
+		// Try is who started it and with what network.
+		Try Try
+	}
+	tests := []struct {
+		Start       Run
+		Steps       []step
+		At          time.Duration
+		WantWaiting bool
+		WantMisses  int
+	}{{ // Test 0: The app's own miss waits until a day after the source worked.
+		Start: Run{RanAt: worked}, Steps: []step{{time.Hour, away, own}}, At: 24*time.Hour - time.Second,
+		WantWaiting: true, WantMisses: 1,
+	}, { // Test 1: A day after it worked it is marked, with no try in between.
+		Start: Run{RanAt: worked}, Steps: []step{{time.Hour, away, own}}, At: 24 * time.Hour, WantMisses: 1,
+	}, { // Test 2: A person's miss marks at once, and the app's own miss after it keeps the mark.
+		Start: Run{RanAt: worked}, Steps: []step{{time.Hour, away, person}, {2 * time.Hour, away, own}},
+		At: 2 * time.Hour, WantMisses: 2,
+	}, { // Test 3: A rejected token, then an unreachable site.
+		Start: Run{RanAt: worked}, Steps: []step{{time.Hour, refused, own}, {2 * time.Hour, away, own}},
+		At: 2 * time.Hour, WantMisses: 1,
+	}, { // Test 4: An untrusted certificate marks at once and starts no early try.
+		Start: Run{RanAt: worked}, Steps: []step{{time.Hour, untrusted, own}}, At: time.Hour,
+	}, { // Test 5: Three presses count as one miss.
+		Start: Run{RanAt: worked}, Steps: []step{{1, away, person}, {2, away, person}, {3, away, person}}, At: 3,
+		WantMisses: 1,
+	}, { // Test 6: A press after two misses of the app's own leaves the count alone.
+		Start: Run{RanAt: worked}, Steps: []step{{1, away, own}, {2, away, own}, {3, away, person}}, At: 3,
+		WantMisses: 2,
+	}, { // Test 7: A press with no network waits.
+		Start: Run{RanAt: worked}, Steps: []step{{time.Hour, away, offline}}, At: time.Hour,
+		WantWaiting: true, WantMisses: 1,
+	}, { // Test 8: It puts up no new mark however long ago the source worked.
+		Start: Run{RanAt: worked}, Steps: []step{{30 * time.Hour, away, offline}}, At: 31 * time.Hour,
+		WantWaiting: true, WantMisses: 1,
+	}, { // Test 9: The next try that has a network marks it then.
+		Start: Run{RanAt: worked}, Steps: []step{{30 * time.Hour, away, offline}, {31 * time.Hour, away, own}},
+		At: 31 * time.Hour, WantMisses: 2,
+	}, { // Test 10: A mark already there stays with no network.
+		Start: Run{RanAt: worked}, Steps: []step{{time.Hour, refused, own}, {2 * time.Hour, away, offline}},
+		At: 2 * time.Hour, WantMisses: 1,
+	}, { // Test 11: So does one that came up because a day ran out.
+		Start: Run{RanAt: worked}, Steps: []step{{time.Hour, away, own}, {25 * time.Hour, away, offline}},
+		At: 25 * time.Hour, WantMisses: 1,
+	}, { // Test 12: A source that never worked is marked with no network.
+		Steps: []step{{time.Hour, away, offline}}, At: time.Hour, WantMisses: 1,
+	}, { // Test 13: A rejected token with no network is still marked.
+		Start: Run{RanAt: worked}, Steps: []step{{time.Hour, refused, offline}}, At: time.Hour,
+	}, { // Test 14: A success clears the mark, and the next miss waits.
+		Start: Run{RanAt: worked},
+		Steps: []step{{time.Hour, refused, own}, {2 * time.Hour, nil, own}, {3 * time.Hour, away, own}},
+		At:    3 * time.Hour, WantWaiting: true, WantMisses: 1,
+	}, { // Test 15: A 5.2.2 record of the app's own miss waits.
+		Start: Run{RanAt: worked, Error: "x", Kind: KindUnreachable, OnItsOwn: true, Misses: 1}, At: time.Hour,
+		WantWaiting: true, WantMisses: 1,
+	}, { // Test 16: A 5.2.2 record of a press is marked.
+		Start: Run{RanAt: worked, Error: "x", Kind: KindUnreachable}, At: time.Hour,
+	}, { // Test 17: The app's own miss after it keeps that mark.
+		Start: Run{RanAt: worked, Error: "x", Kind: KindUnreachable}, Steps: []step{{time.Hour, away, own}},
+		At: time.Hour, WantMisses: 1,
+	}, { // Test 18: A 5.2.1 record has no kind and is marked.
+		Start: Run{RanAt: worked, Error: "x"}, At: time.Hour,
+	}, { // Test 19: A saved mark holds on its own.
+		Start: Run{RanAt: worked, Error: "x", Kind: KindUnreachable, OnItsOwn: true, Marked: &yes}, At: time.Hour,
+	}, { // Test 20: A source that works is not waiting.
+		Start: Run{RanAt: worked}, At: 48 * time.Hour,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			store := NewStore(Dir(t.TempDir()), nil)
+			if err := store.SaveInvocations(Invocations{"jira": {"a": test.Start}}); err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range test.Steps {
+				if err := store.RecordAttempt("jira", "a", worked.Add(s.After), s.Err, s.Try); err != nil {
+					t.Fatal(err)
+				}
+			}
+			inv, err := store.LoadInvocations()
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := inv["jira"]["a"]
+			if got := run.Waiting(worked.Add(test.At)); got != test.WantWaiting || run.Misses != test.WantMisses {
+				t.Errorf("waiting = %t with %d misses, want %t with %d: %+v",
+					got, run.Misses, test.WantWaiting, test.WantMisses, run)
+			}
+		})
+	}
+}
+
+// TestRecordMiss verifies an index run that could not reach a source is saved only
+// on a source that has a record, and that no other failure is.
+func TestRecordMiss(t *testing.T) {
+	t.Parallel()
+	worked := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	away := error(&ConnFailure{Kind: KindUnreachable, Host: "x.test", text: "couldn't reach x.test"})
+	marked, unmarked := true, false
+	base := Run{Flags: []string{"--a"}, RanAt: worked, AttemptedAt: worked}
+	missed := base
+	missed.AttemptedAt, missed.Error = worked.Add(time.Hour), "couldn't reach x.test"
+	missed.Kind, missed.Host, missed.Misses, missed.Marked = KindUnreachable, "x.test", 1, &marked
+	offline := missed
+	offline.Offline, offline.Marked = true, &unmarked
+	tests := []struct {
+		Source     string
+		Err        error
+		Offline    bool
+		WantResult Run
+	}{{ // Test 0: Unreachable.
+		Source: "jira", Err: fmt.Errorf("wrapped: %w", away), WantResult: missed,
+	}, { // Test 1: Unreachable with no network.
+		Source: "jira", Err: away, Offline: true, WantResult: offline,
+	}, { // Test 2: Another failure.
+		Source: "jira", Err: errors.New("token rejected"), WantResult: base,
+	}, { // Test 3: A source with no record.
+		Source: "slack", Err: away, WantResult: base,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			store := NewStore(Dir(t.TempDir()), nil)
+			if err := store.SaveInvocations(Invocations{"jira": {"a": base}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.RecordMiss(test.Source, worked.Add(time.Hour), test.Err, test.Offline); err != nil {
+				t.Fatal(err)
+			}
+			got, err := store.LoadInvocations()
+			if err != nil {
+				t.Fatal(err)
+			}
+			test.WantResult.Error = got["jira"]["a"].Error
+			if diff := cmp.Diff(Invocations{"jira": {"a": test.WantResult}}, got); diff != "" {
+				t.Errorf("mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+	empty := NewStore(Dir(t.TempDir()), nil)
+	if err := empty.RecordMiss("jira", worked, away, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(empty.Dir().Refresh()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a miss with nothing recorded wrote a file: %v", err)
 	}
 }

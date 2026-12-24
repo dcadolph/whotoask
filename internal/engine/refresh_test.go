@@ -167,7 +167,7 @@ func TestRecordInvocationStampsAndClears(t *testing.T) {
 func TestRecordAttemptMissingScope(t *testing.T) {
 	t.Parallel()
 	store := NewStore(Dir(t.TempDir()), nil)
-	if err := store.RecordAttempt("git", "repo:/a", time.Now(), nil, false); err != nil {
+	if err := store.RecordAttempt("git", "repo:/a", time.Now(), nil, Try{}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.LoadInvocations()
@@ -377,9 +377,11 @@ func TestRefreshRecordsAttempts(t *testing.T) {
 	if failure == "" {
 		t.Error("the failed scope recorded no error")
 	}
+	marked := true
 	want := Invocations{
 		"jira": {"project:KAFKA": {
-			Flags: jiraFlags, RanAt: then, AttemptedAt: clock, Error: failure, Found: &Outcome{People: 3},
+			Flags: jiraFlags, RanAt: then, AttemptedAt: clock, Error: failure, Marked: &marked,
+			Found: &Outcome{People: 3},
 		}},
 		"org-csv": {"file:" + people: {Flags: csvFlags, RanAt: clock, AttemptedAt: clock, Found: &Outcome{People: 7}}},
 	}

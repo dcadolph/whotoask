@@ -757,36 +757,26 @@ public struct IndexScope: Codable, Sendable {
     public var kind: String?
     // host is the host that could not be reached, absent for any other failure.
     public var host: String?
-    // onItsOwn reports a failed try the app started on its own, absent when a person asked for it.
-    public var onItsOwn: Bool?
-    // misses is how many tries the app started on its own could not reach the source since it
-    // last answered, absent when none.
+    // misses counts the tries that could not reach the source since it last answered, absent when
+    // none. A try a person asked for counts only when it is the first.
     public var misses: Int?
+    // waiting reports a failed last try that is likely to pass on its own, such as a Mac away from
+    // its network. The core decides it. It carries no failure mark and the app tries again.
+    public var waiting = false
 
     // CodingKeys maps the core's snake case names.
     enum CodingKeys: String, CodingKey {
-        case source, scope, error, found, conversations, kind, host, misses
+        case source, scope, error, found, conversations, kind, host, misses, waiting
         case ranAt = "ran_at"
         case ageSeconds = "age_seconds"
         case attemptedAt = "attempted_at"
-        case onItsOwn = "on_its_own"
     }
 
     // unreachableKind is the kind of a source whose host could not be reached.
     static let unreachableKind = "unreachable"
-    // graceSeconds is how long after it last worked a source may stay out of reach before that
-    // counts as something to fix.
-    static let graceSeconds: Int64 = 24 * 3600
 
     // unreachable reports a last try that could not reach the source's host.
     public var unreachable: Bool { error != nil && kind == Self.unreachableKind }
-
-    // waiting reports a source the app could not reach on its own that worked in the last 24
-    // hours. It is likely a Mac away from its network, so it carries no failure mark and the app
-    // tries again.
-    public var waiting: Bool {
-        unreachable && onItsOwn == true && ranAt != nil && ageSeconds < Self.graceSeconds
-    }
 
     // waitingText says when the app last could not reach the source, ago being how long since, and
     // that it will try again.

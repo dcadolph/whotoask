@@ -198,17 +198,24 @@ public final class Core: @unchecked Sendable {
     }
 
     // index reads one source with the command line's index flags and merges it into the index.
-    public func index(_ source: String, flags: [String], now: Date = Date()) async throws -> IndexResult {
+    // offline says the Mac had no network when the run started, which the core records when it
+    // cannot reach a source it read before.
+    public func index(_ source: String, flags: [String], now: Date = Date(),
+                      offline: Bool = false) async throws -> IndexResult {
         let joined = flags.joined(separator: "\n")
-        return try await run(on: writes) { self.handle.index(source, flags: joined, nowUnix: Self.unix(now), error: $0) }
+        return try await run(on: writes) {
+            self.handle.index(source, flags: joined, nowUnix: Self.unix(now), offline: offline, error: $0)
+        }
     }
 
     // refresh replays every recorded run of sources, or of every source when sources is empty.
-    // onItsOwn says no person asked for it, which the core records with each failure.
-    public func refresh(_ sources: [String] = [], now: Date = Date(), onItsOwn: Bool = false) async throws -> RefreshResult {
+    // onItsOwn says no person asked for it, and offline that the Mac had no network when it
+    // started. The core records both with each failure.
+    public func refresh(_ sources: [String] = [], now: Date = Date(), onItsOwn: Bool = false,
+                        offline: Bool = false) async throws -> RefreshResult {
         let joined = sources.joined(separator: ",")
         return try await run(on: writes) { 
-            self.handle.refresh(joined, nowUnix: Self.unix(now), onItsOwn: onItsOwn, error: $0)
+            self.handle.refresh(joined, nowUnix: Self.unix(now), onItsOwn: onItsOwn, offline: offline, error: $0)
         }
     }
 

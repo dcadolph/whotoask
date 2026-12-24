@@ -50,9 +50,8 @@ account are on record for it, the four counts the `risk --area` command prints. 
 ⌘]) walk the pages shown. A closed account is marked "Account closed" in ink beside a name that
 keeps its full strength. A source that failed its last run is named in crimson with a symbol
 near the top of each page, with a link to Sources and data, and the Sources and data row in the
-sidebar carries the same symbol until the source works again. A source the app could not reach on
-its own carries no symbol until a day after it last worked, as below. A read that fails shows why
-with Retry.
+sidebar carries the same symbol until the source works again. A source that is only waiting to be
+reached again carries no symbol, as below. A read that fails shows why with Retry.
 
 The window's colors come from the theme in use, Socrates unless a person picks another on the
 Appearance tab in Settings, as Themes below describes. Socrates is WhoToAsk's warm browns and
@@ -129,8 +128,8 @@ the user asked. A link that does not parse is dropped with no window and no soun
 
 Sources and data says what this Mac reads and what it holds. Each recorded run of a source shows
 its scope, the day and time it last worked, and what it found, or "Failed." in crimson with the
-reason, the time of the try, and Retry, which runs that source again. A source the app could not
-reach on its own and will try again says so in text color, with Retry. Under it are the hosts each
+reason, the time of the try, and Retry, which runs that source again. A source that is only waiting
+to be reached again says so in text color, with Retry. Under it are the hosts each
 source contacted, from the host log, with the source and when, and a host that gave no answer
 marked failed. Then the totals the index holds: people, people kept out, subjects, channels,
 conversations, the policy in force, and whether it is sealed. None of it names a person. Copy as
@@ -245,12 +244,21 @@ whose token was forgotten. A failed refresh waits a full interval before it runs
 Being offline is not a failure. With no network the app starts no refresh that needs one and
 records nothing, and it checks again 10 seconds after the network returns. An index of picked
 folders and files alone still refreshes. When the Mac is online and one site cannot be reached,
-only that site is tried again, 15 minutes later and then every hour until it answers. Meanwhile
-Settings and Sources and data say "Couldn't reach jira.company.com 5 minutes ago. WhoToAsk will try
-again.", and nothing is marked failed until 24 hours after the site last worked. A rejected token,
-a wrong address, or an untrusted certificate is marked at once and waits the full interval. Index
-Now and Refresh Now always try and show every failure at once. With no network their line ends with
-"This Mac isn't online." in place of the online sources it could not read.
+only that site is tried again, 15 minutes later and then every hour until it answers. Any first miss
+starts those tries, whether the app or a person asked, and pressing a button again puts the next one
+15 minutes after the last press. A miss the app had on its own is not marked failed until 24 hours
+after the site last worked. Until then Settings and Sources and data say "Couldn't reach
+jira.company.com 5 minutes ago. WhoToAsk will try again." A rejected token, a wrong address, or an
+untrusted certificate is marked at once and waits the full interval.
+
+Index Now, Refresh Now, and Retry always try, and a site they cannot reach is marked at once. With
+no network they mark nothing new: the source waits, and their line ends with "This Mac isn't online."
+in place of the online sources it could not read. A source that never worked still shows its mark.
+Index Now saves a miss only for a source that was read before.
+
+A mark stays until the source works. Another failure changes its words to the latest one and never
+takes it down. `refresh.json` keeps the mark with the run, and the core says in each status whether a
+failed source is waiting or marked.
 
 The interval is a default in seconds, and one shorter than those waits wins:
 

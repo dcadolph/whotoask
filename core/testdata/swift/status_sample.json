@@ -19,56 +19,64 @@
       "conversations": false,
       "ran_at": "2026-11-01T12:00:00Z",
       "scope": "sample",
-      "source": "codeowners"
+      "source": "codeowners",
+      "waiting": false
     },
     {
       "age_seconds": 180,
       "conversations": false,
       "ran_at": "2026-11-01T12:00:00Z",
       "scope": "sample",
-      "source": "confluence"
+      "source": "confluence",
+      "waiting": false
     },
     {
       "age_seconds": 180,
       "conversations": false,
       "ran_at": "2026-11-01T12:00:00Z",
       "scope": "sample",
-      "source": "git"
+      "source": "git",
+      "waiting": false
     },
     {
       "age_seconds": 180,
       "conversations": false,
       "ran_at": "2026-11-01T12:00:00Z",
       "scope": "sample",
-      "source": "github"
+      "source": "github",
+      "waiting": false
     },
     {
       "age_seconds": 180,
       "conversations": false,
       "ran_at": "2026-11-01T12:00:00Z",
       "scope": "sample",
-      "source": "jira"
+      "source": "jira",
+      "waiting": false
     },
     {
       "age_seconds": 180,
       "conversations": false,
       "ran_at": "2026-11-01T12:00:00Z",
       "scope": "sample",
-      "source": "org-csv"
+      "source": "org-csv",
+      "waiting": false
     },
     {
       "age_seconds": 180,
       "conversations": false,
       "ran_at": "2026-11-01T12:00:00Z",
       "scope": "sample",
-      "source": "pagerduty"
+      "source": "pagerduty",
+      "waiting": false
     },
     {
       "age_seconds": 180,
       "conversations": false,
       "ran_at": "2026-11-01T12:00:00Z",
       "scope": "sample",
-      "source": "slack"
+      "source": "slack",
+      "waiting": false
     }
   ],
   "sealed": false,

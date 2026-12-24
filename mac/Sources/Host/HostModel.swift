@@ -102,7 +102,7 @@ final class HostModel: ObservableObject {
         guard let handle else { return }
         do {
             let joined = flags.joined(separator: "\n")
-            let raw = try call { handle.index(source, flags: joined, nowUnix: self.now, error: $0) }
+            let raw = try call { handle.index(source, flags: joined, nowUnix: self.now, offline: false, error: $0) }
             let view = decode(raw)
             say("index \(source): ok, scope \(view?["scope"] as? String ?? "?")")
         } catch {
@@ -131,7 +131,7 @@ final class HostModel: ObservableObject {
     private func refreshNow() {
         guard let handle else { return }
         do {
-            let raw = try call { handle.refresh("", nowUnix: self.now, onItsOwn: false, error: $0) }
+            let raw = try call { handle.refresh("", nowUnix: self.now, onItsOwn: false, offline: false, error: $0) }
             let view = decode(raw)
             let ok = view?["ok"] as? Bool ?? false
             say("refresh: ok \(ok)")

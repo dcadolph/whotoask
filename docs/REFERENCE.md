@@ -1174,7 +1174,7 @@ A directory with no index yet, or none at all, opens unbuilt. Questions return
 a "no index yet" error, `Status` reports zero counts and no build time, and
 `Index` or `Refresh` builds the index.
 
-`Index(source, flags, nowUnix)` reads one source and merges it into the index.
+`Index(source, flags, nowUnix, offline)` reads one source and merges it into the index.
 `flags` holds the flags `whotoask index` takes, one argument per line, so a
 path with a space needs no quoting: `--repo-path`, then the path on the next
 line, or `--file=/path/people.csv` on one. Every run merges, so to start over
@@ -1182,13 +1182,16 @@ call `Wipe` and index again. `--policy` is refused, since the core runs only
 under the strict policy, and so is a source that would read standard input.
 The run is recorded in `refresh.json` the way the command line records it,
 and the answer is `{"source", "scope", "log"}`, the log being the last 64 KiB
-of progress output.
+of progress output. `offline` says the host had no network when the run
+started. A source read before that cannot be reached has the miss saved on its
+record.
 
-`Refresh(sources, nowUnix)` replays every recorded run of the comma-separated
+`Refresh(sources, nowUnix, onItsOwn, offline)` replays every recorded run of the comma-separated
 sources, or of all of them when `sources` is empty. One run failing, such as
 on an expired token, does not stop the others: the answer is `{"ok",
 "results", "log"}`, each result naming its source, scope, time, and error,
-and `ok` is false when any failed. The call returns an error only when nothing
+and `ok` is false when any failed. `onItsOwn` says no person asked for the run,
+and `offline` that the host had no network when it started. The call returns an error only when nothing
 could run, such as when nothing was ever indexed. Questions asked while either
 call runs answer from the index as it was until the new one is loaded.
 

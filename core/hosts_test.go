@@ -57,10 +57,10 @@ func TestStatusHosts(t *testing.T) {
 		now := start.Add(time.Duration(testNum) * time.Hour)
 		h.SetSecrets(mapSecrets{engine.JiraTokenEnv: test.Token})
 		if test.Refresh {
-			if _, err := h.Refresh("jira", now.Unix(), false); err != nil {
+			if _, err := h.Refresh("jira", now.Unix(), false, false); err != nil {
 				t.Fatalf("test %d: Refresh: %v", testNum, err)
 			}
-		} else if _, err := h.Index("jira", flags, now.Unix()); (err == nil) != test.WantIndex {
+		} else if _, err := h.Index("jira", flags, now.Unix(), false); (err == nil) != test.WantIndex {
 			t.Fatalf("test %d: Index error = %v, want success %t", testNum, err, test.WantIndex)
 		}
 		if _, err := os.Stat(engine.Dir(dir).Index()); (err == nil) != test.WantIndex {
@@ -86,7 +86,7 @@ func TestStatusExcludedAndPolicy(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC).Unix()
-	if _, err := h.Index("org-csv", "--file="+people, now); err != nil {
+	if _, err := h.Index("org-csv", "--file="+people, now, false); err != nil {
 		t.Fatalf("Index: %v", err)
 	}
 	got := statusOf(t, h, now)

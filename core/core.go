@@ -1428,11 +1428,12 @@ type scopeView struct {
 	Kind engine.FailureKind `json:"kind,omitempty"`
 	// Host is the host that could not be reached when Kind is unreachable.
 	Host string `json:"host,omitempty"`
-	// OnItsOwn reports whether the failed try was one the app started on its own.
-	OnItsOwn bool `json:"on_its_own,omitempty"`
-	// Misses is how many tries the app started on its own could not reach the
-	// source since it last answered.
+	// Misses counts the tries that could not reach the source since it last
+	// answered. A try a person asked for counts only when it is the first.
 	Misses int `json:"misses,omitempty"`
+	// Waiting reports a failed last try that is likely to pass on its own, which
+	// the app shows with no failure mark.
+	Waiting bool `json:"waiting"`
 	// Found is what the scope's last successful run read, absent when the run
 	// was recorded without it.
 	Found *engine.Outcome `json:"found,omitempty"`
@@ -1453,7 +1454,7 @@ func (h *Handle) scopeViews(now time.Time) ([]scopeView, error) {
 			run := inv[source][scope]
 			v := scopeView{
 				Source: source, Scope: scope, Error: run.Error, Found: run.Found,
-				Kind: run.Kind, Host: run.Host, OnItsOwn: run.OnItsOwn, Misses: run.Misses,
+				Kind: run.Kind, Host: run.Host, Misses: run.Misses, Waiting: run.Waiting(now),
 				Conversations: run.RecordsEpisodes(source),
 			}
 			if !run.RanAt.IsZero() {
@@ -1700,8 +1701,10 @@ type indexView struct {
 // recorded the way the command line records it, so Refresh replays it later.
 // Every run merges, so a second source adds to the first; to start over, Wipe
 // then Index. Credentials come from the handle's Secrets. --policy is refused,
-// since the core runs only under the strict policy.
-func (h *Handle) Index(source, flags string, nowUnix int64) (out string, err error) {
+// since the core runs only under the strict policy. offline says the host had no
+// network when the run started. A source with a recorded run that cannot be reached
+// has that saved on it.
+func (h *Handle) Index(source, flags string, nowUnix int64, offline bool) (out string, err error) {
 	defer rescue("index", &err)
 	if err := h.ready(); err != nil {
 		return "", err
@@ -1740,6 +1743,9 @@ func (h *Handle) Index(source, flags string, nowUnix int64) (out string, err err
 	if err := x.Index(ctx, run.Request); err != nil {
 		if ctx.Err() != nil {
 			return "", engine.ErrCanceled
+		}
+		if recErr := h.store.RecordMiss(source, now, err, offline); recErr != nil {
+			fmt.Fprintf(log, "warning: could not save how index %s went: %v\n", source, recErr)
 		}
 		return "", fmt.Errorf("core: index %s: %w", source, err)
 	}
@@ -1792,9 +1798,9 @@ type refreshView struct {
 // and ok is false. An error is returned only when nothing could run, or when
 // Cancel stopped the run before any scope finished, which is engine.ErrCanceled.
 // Canceled later, the answer lists what finished and canceled is true. onItsOwn
-// says the host started the run and no person asked for it, which is recorded
-// with each failure.
-func (h *Handle) Refresh(sources string, nowUnix int64, onItsOwn bool) (out string, err error) {
+// says the host started the run and no person asked for it, and offline that it had
+// no network when the run started. Both are recorded with each failure.
+func (h *Handle) Refresh(sources string, nowUnix int64, onItsOwn, offline bool) (out string, err error) {
 	defer rescue("refresh", &err)
 	if err := h.ready(); err != nil {
 		return "", err
@@ -1821,7 +1827,7 @@ func (h *Handle) Refresh(sources string, nowUnix int64, onItsOwn bool) (out stri
 	ctx, done := h.begin()
 	defer done()
 	x := h.indexer(now, log)
-	x.OnItsOwn = onItsOwn
+	x.Try = engine.Try{OnItsOwn: onItsOwn, Offline: offline}
 	results, err := x.Refresh(ctx, names, now)
 	if errors.Is(err, engine.ErrNothingRecorded) {
 		return "", engine.ErrNothingRecorded
