@@ -18,6 +18,8 @@ struct MyRecordPage: View {
     var openSources: () -> Void = {}
     // openSubject opens a subject's page.
     var openSubject: (String) -> Void = { _ in }
+    // opener opens a conversation's link in its own app and reports whether it did.
+    var opener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     // conversations are the user's most recent conversations, newest first.
     @State private var conversations: [Episode] = []
     // picking shows the sheet that picks the user's record by hand.
@@ -42,6 +44,9 @@ struct MyRecordPage: View {
                 if let me = model.me, let person = model.detail { tied(me, person) }
             case .untied:
                 untied
+            case .empty:
+                EmptySection(symbol: SidebarItem.myRecord.symbol, sentence: MainWindowView.emptySentence(.myRecord),
+                             link: MainWindowView.emptyLink, action: openSources)
             case .failed(let error):
                 FailedRead(error: error) { Task { await load() } }
             case .loading:
@@ -50,7 +55,7 @@ struct MyRecordPage: View {
         }
         .background(Palette.page.swiftUI)
         .grid(grid, width: $width)
-        .task { await load() }
+        .task(id: people.count) { await load() }
         .sheet(isPresented: $picking) { PickSheet(people: people, model: model) { Task { await load() } } }
     }
 
@@ -165,7 +170,7 @@ struct MyRecordPage: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let link = episode.permalink, let url = URL(string: link) {
-                    Button("Open in \(source)") { NSWorkspace.shared.open(url) }
+                    Button("Open in \(source)") { _ = opener(url) }
                         .buttonStyle(.plain)
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.link.swiftUI)
@@ -294,6 +299,8 @@ enum MyRecordState: Equatable {
     case tied
     // untied is an index with no record tied to the user.
     case untied
+    // empty is an index not built yet, which holds no record to tie.
+    case empty
     // failed is a read that failed, with why.
     case failed(String)
     // loading is the record still being read.
@@ -301,8 +308,10 @@ enum MyRecordState: Equatable {
 
     // pick chooses the state from the tie me, the id of the person read, and the message a failed
     // read left. A tie with its person read is shown even beside a message, such as a failed read
-    // of what rests on them, since the record itself is there.
+    // of what rests on them, since the record itself is there. An index not built yet is empty, not
+    // failed.
     static func pick(me: MyRecord?, shown: String?, message: String?) -> MyRecordState {
+        if message == SearchModel.noIndex { return .empty }
         guard let me else { return message.map { .failed($0) } ?? .loading }
         guard me.isTied else { return .untied }
         if shown == me.person { return .tied }

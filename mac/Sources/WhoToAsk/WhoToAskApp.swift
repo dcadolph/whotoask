@@ -122,6 +122,27 @@ final class AppModel: ObservableObject {
         search = SearchModel(core: settings.core, openError: settings.lines.first) { NSWorkspace.shared.open($0) }
         saved = SavedModel(core: settings.core)
         history = HistoryModel(core: settings.core)
+        Self.connect(settings, search: search, saved: saved, history: history, themes: themes)
+        shortcut.start()
+        let tick = max(15, min(settings.refreshInterval / 4, 300))
+        timer = Timer.scheduledTimer(withTimeInterval: tick, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.settings.refreshIfStale() }
+        }
+        wake = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.settings.reopenIfClosed()
+                await self?.settings.refreshIfStale()
+            }
+        }
+    }
+}
+
+extension AppModel {
+    // connect has search, saved, history, and themes follow every core and status settings opens.
+    static func connect(_ settings: SettingsModel, search: SearchModel, saved: SavedModel, history: HistoryModel,
+                        themes: ThemeStore) {
         settings.onCore = { [weak search, weak saved, weak history] core in
             search?.use(core)
             saved?.use(core)
@@ -136,19 +157,6 @@ final class AppModel: ObservableObject {
         settings.onEmpty = { [weak search] empty in search?.empty = empty }
         settings.onFailedSources = { [weak search] sources in search?.failedSources = sources }
         settings.onIndexChanged = { [weak search] in await search?.reask() }
-        shortcut.start()
-        let tick = max(15, min(settings.refreshInterval / 4, 300))
-        timer = Timer.scheduledTimer(withTimeInterval: tick, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.settings.refreshIfStale() }
-        }
-        wake = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.settings.reopenIfClosed()
-                await self?.settings.refreshIfStale()
-            }
-        }
     }
 }
 

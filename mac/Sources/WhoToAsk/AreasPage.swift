@@ -19,8 +19,23 @@ struct AreasPage: View {
     // grid is the page's grid at its width.
     private var grid: PageGrid { PageGrid(.areas, width: width) }
 
-    // body stacks the title, the sub line, the field, the note, the columns, and the notice.
+    // body is the page, or what stands in its place while the index is not built yet.
     var body: some View {
+        Group {
+            if model.error == SearchModel.noIndex {
+                EmptySection(symbol: SidebarItem.areas.symbol, sentence: MainWindowView.emptySentence(.areas),
+                             link: MainWindowView.emptyLink, action: openSources)
+            } else {
+                content
+            }
+        }
+        .background(Palette.page.swiftUI)
+        .grid(grid, width: $width)
+        .task { if model.choices.isEmpty { await model.loadChoices() } }
+    }
+
+    // content stacks the title, the sub line, the field, the note, the columns, and the notice.
+    private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 PageTitle(text: model.title)
@@ -59,9 +74,6 @@ struct AreasPage: View {
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Palette.page.swiftUI)
-        .grid(grid, width: $width)
-        .task { if model.choices.isEmpty { await model.loadChoices() } }
     }
 
     // columns lays the four heads in one grid row so their rules stay level, and each column's

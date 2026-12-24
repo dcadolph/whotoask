@@ -228,7 +228,7 @@ public final class SearchModel: ObservableObject {
         }
         pending = Task { [delay] in
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !self.holds(text), self.onItsWay(text) == nil else { return }
             await self.ask(text)
         }
     }

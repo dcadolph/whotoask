@@ -23,6 +23,8 @@ struct HomePage: View {
     var openSources: () -> Void = {}
     // sheet opens the window's page or group sheet.
     var sheet: (SavedSheet) -> Void = { _ in }
+    // pickFolder asks for one folder, nil when none was picked.
+    var pickFolder: () -> URL? = HomeFirstRun.askForFolder
     // statusRead says Home's own read of the status finished.
     @State private var statusRead = false
 
@@ -46,7 +48,7 @@ struct HomePage: View {
                     FailedLines(error: error) { Task { await read(status: true) } }.padding(.top, 16)
                 }
             case .firstRun:
-                HomeFirstRun(settings: settings, openSettings: openSettings)
+                HomeFirstRun(settings: settings, openSettings: openSettings, pickFolder: pickFolder)
             case .ready:
                 HomeReady(footer: IndexFooter(settings.status), sample: settings.status?.sample == true,
                           failed: settings.failedSources,
@@ -433,6 +435,8 @@ struct HomeFirstRun: View {
     @ObservedObject var settings: SettingsModel
     // openSettings opens the settings window.
     let openSettings: () -> Void
+    // pickFolder asks for one folder, nil when none was picked.
+    var pickFolder: () -> URL? = Self.askForFolder
 
     // sentence is the page's title line.
     static let sentence = "I know nothing yet."
@@ -528,7 +532,6 @@ struct HomeFirstRun: View {
             Text(way.text)
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.secondText.swiftUI)
-                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 4)
         }
@@ -579,12 +582,17 @@ struct HomeFirstRun: View {
 
     // chooseFolder asks for one folder of repositories and indexes it as the git source.
     private func chooseFolder() {
+        guard let url = pickFolder() else { return }
+        Task { await settings.pick(url, as: .git) }
+    }
+
+    // askForFolder asks for one folder of repositories in the system's panel.
+    static func askForFolder() -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.message = BookmarkSlot.gitMessage
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task { await settings.pick(url, as: .git) }
+        return panel.runModal() == .OK ? panel.url : nil
     }
 }

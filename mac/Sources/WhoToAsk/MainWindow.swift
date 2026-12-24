@@ -182,7 +182,7 @@ struct MainWindowView: View {
     // kept holds the questions kept on this Mac and the switch that keeps them.
     @ObservedObject var kept: HistoryModel
     // home reads what changed since the last look for Home.
-    @StateObject private var home = HomeModel()
+    @StateObject private var home: HomeModel
     // person reads the person the page shows and what rests on them.
     @StateObject private var person: SearchModel
     // search asks the questions the Search page shows.
@@ -228,18 +228,37 @@ struct MainWindowView: View {
     @State private var deleting: PageRef?
     // openSettings opens the settings window.
     @Environment(\.openSettings) private var openSettings
+    // defaults keeps the section last shown and the last look.
+    private let defaults: UserDefaults
+    // opener opens a link in its own app and reports whether it did.
+    private let opener: (URL) -> Bool
+    // pickFolder asks for one folder on the first run, nil when none was picked.
+    private let pickFolder: () -> URL?
+    // presence hears true when the window opens and false when it closes.
+    private let presence: @MainActor (Bool) -> Void
 
-    // init reads people and answers through the core settings holds.
-    init(settings: SettingsModel, owl: SearchModel, request: WindowRequest, saved: SavedModel, history: HistoryModel) {
+    // init reads people and answers through the core settings holds. It keeps what it remembers in
+    // defaults, opens links with opener, asks for a folder with pickFolder, and tells presence when it
+    // opens and closes, which puts the app in the Dock and takes it out. search answers the Search page,
+    // the window's own model when nil.
+    init(settings: SettingsModel, owl: SearchModel, request: WindowRequest, saved: SavedModel, history: HistoryModel,
+         defaults: UserDefaults = .standard, opener: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
+         search: SearchModel? = nil, pickFolder: @escaping () -> URL? = HomeFirstRun.askForFolder,
+         presence: @escaping @MainActor (Bool) -> Void = DockPresence.follow) {
+        self.defaults = defaults
+        self.opener = opener
+        self.pickFolder = pickFolder
+        self.presence = presence
         self.settings = settings
         self.owl = owl
         self.request = request
         self.saved = saved
         kept = history
-        _open = State(initialValue: SidebarItem.first(UserDefaults.standard.string(forKey: SidebarItem.storeKey)))
-        _person = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
-        _search = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
-        _mine = StateObject(wrappedValue: SearchModel(core: settings.core) { NSWorkspace.shared.open($0) })
+        _open = State(initialValue: SidebarItem.first(defaults.string(forKey: SidebarItem.storeKey)))
+        _home = StateObject(wrappedValue: HomeModel(defaults: defaults))
+        _person = StateObject(wrappedValue: SearchModel(core: settings.core, defaults: defaults, opener: opener))
+        _search = StateObject(wrappedValue: search ?? SearchModel(core: settings.core, defaults: defaults, opener: opener))
+        _mine = StateObject(wrappedValue: SearchModel(core: settings.core, defaults: defaults, opener: opener))
         _record = StateObject(wrappedValue: RecordModel(core: settings.core))
         _area = StateObject(wrappedValue: AreaModel(core: settings.core))
     }
@@ -261,7 +280,7 @@ struct MainWindowView: View {
                 } detail: {
                     HomePage(settings: settings, saved: saved, home: home, openSubject: openSubject,
                              openChannel: openChannel, ask: ask, openSettings: showSettings,
-                             openSources: openSources, sheet: { sheet = $0 })
+                             openSources: openSources, sheet: { sheet = $0 }, pickFolder: pickFolder)
                         .toolbar { pageToolbar }
                 }
             } else if open == .history {
@@ -284,7 +303,7 @@ struct MainWindowView: View {
                 } detail: {
                     MyRecordPage(model: mine, people: people, core: settings.core,
                                  failed: settings.failedSources, openSources: openSources,
-                                 openSubject: openSubject)
+                                 openSubject: openSubject, opener: opener)
                         .toolbar { pageToolbar }
                 }
             } else if open == .areas {
@@ -359,11 +378,11 @@ struct MainWindowView: View {
             Text(PagesList.deleteMessage)
         }
         .onChange(of: request.pending) { _, ask in if ask != nil { take() } }
-        .onChange(of: open) { _, item in UserDefaults.standard.set(item.rawValue, forKey: SidebarItem.storeKey) }
-        .onAppear { DockPresence.windowOpened() }
+        .onChange(of: open) { _, item in defaults.set(item.rawValue, forKey: SidebarItem.storeKey) }
+        .onAppear { presence(true) }
         .onDisappear {
             if open == .search { search.commit() }
-            DockPresence.windowClosed()
+            presence(false)
         }
     }
 
@@ -465,7 +484,7 @@ struct MainWindowView: View {
     // emptySentence says a section holds nothing yet, by section 11.2.
     static func emptySentence(_ item: SidebarItem) -> String {
         switch item {
-        case .subjects: "No subjects yet. Index a source and they show here."
+        case .subjects, .areas: "No subjects yet. Index a source and they show here."
         case .channels: "No channels yet. Channels come from Slack or Microsoft Teams."
         case .teams: "No teams yet. Teams come from the org chart and CODEOWNERS."
         default: "Nobody is in the index yet."
@@ -582,12 +601,13 @@ struct MainWindowView: View {
         search.empty = owl.empty
     }
 
-    // reread reads every list and answer the window holds again, after a run or on a new core.
+    // reread reads every list and answer the window holds again, after a run or on a new core. The
+    // question in Search goes first, so one asked while the lists are read is not asked again.
     private func reread() async {
+        await search.reask()
         await readPeople()
         await readRecord()
         await area.reread()
-        await search.reask()
     }
 
     // readRecord reads the Subjects, Channels, and Teams lists, keeps each section on the item it
@@ -1943,6 +1963,11 @@ enum NotSaved {
 // it out when the window closes.
 @MainActor
 enum DockPresence {
+    // follow puts the app in the Dock when the window opens and takes it out when it closes.
+    static func follow(_ open: Bool) {
+        if open { windowOpened() } else { windowClosed() }
+    }
+
     // windowOpened makes the app a regular app and brings it forward on the next run loop turn,
     // so its menus arrive with it.
     static func windowOpened() {

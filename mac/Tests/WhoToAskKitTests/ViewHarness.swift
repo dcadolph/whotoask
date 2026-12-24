@@ -52,6 +52,63 @@ final class TerminationGuard: NSObject, NSApplicationDelegate {
     }
 }
 
+// ScreenFence keeps every window and modal dialog this process makes off the screen, such as a
+// folder panel, a sheet, or an alert a hosted view opens for itself, and lists what it stopped.
+@MainActor
+enum ScreenFence {
+    // stopped names each thing kept off the screen, in order.
+    static var stopped: [String] = []
+
+    // up puts the fence up, once, by replacing the calls AppKit shows a window or a dialog through.
+    static let up: Void = {
+        replace(NSWindow.self, "orderWindow:relativeTo:", with: { (window: NSWindow, place: Int, _: Int) in
+            if place != 0 { note("window \(type(of: window))") }
+        } as @convention(block) (NSWindow, Int, Int) -> Void)
+        for name in ["makeKeyAndOrderFront:", "orderFront:"] {
+            replace(NSWindow.self, name, with: { (window: NSWindow, _: Any?) in
+                note("window \(type(of: window))")
+            } as @convention(block) (NSWindow, Any?) -> Void)
+        }
+        replace(NSWindow.self, "orderFrontRegardless", with: { (window: NSWindow) in
+            note("window \(type(of: window))")
+        } as @convention(block) (NSWindow) -> Void)
+        replace(NSApplication.self, "runModalForWindow:", with: { (_: NSApplication, window: NSWindow) in
+            note("modal \(type(of: window))")
+            return NSApplication.ModalResponse.cancel.rawValue
+        } as @convention(block) (NSApplication, NSWindow) -> Int)
+        for name in ["runModal"] {
+            replace(NSSavePanel.self, name, with: { (_: NSSavePanel) in
+                note("panel")
+                return NSApplication.ModalResponse.cancel.rawValue
+            } as @convention(block) (NSSavePanel) -> Int)
+            replace(NSAlert.self, name, with: { (_: NSAlert) in
+                note("alert")
+                return NSApplication.ModalResponse.cancel.rawValue
+            } as @convention(block) (NSAlert) -> Int)
+        }
+        replace(NSWindow.self, "beginSheet:completionHandler:", with: { (_: NSWindow, sheet: NSWindow, _: Any?) in
+            note("sheet \(type(of: sheet))")
+        } as @convention(block) (NSWindow, NSWindow, Any?) -> Void)
+        replace(NSApplication.self, "activateIgnoringOtherApps:", with: { (_: NSApplication, _: Bool) in
+            note("activate")
+        } as @convention(block) (NSApplication, Bool) -> Void)
+        replace(NSApplication.self, "activate", with: { (_: NSApplication) in
+            note("activate")
+        } as @convention(block) (NSApplication) -> Void)
+    }()
+
+    // note records one thing kept off the screen.
+    nonisolated private static func note(_ what: String) {
+        MainActor.assumeIsolated { stopped.append(what) }
+    }
+
+    // replace makes block what kind does when it is sent name.
+    private static func replace(_ kind: AnyClass, _ name: String, with block: Any) {
+        guard let method = class_getInstanceMethod(kind, Selector((name))) else { return }
+        class_replaceMethod(kind, Selector((name)), imp_implementationWithBlock(block), method_getTypeEncoding(method))
+    }
+}
+
 // terminationGuard is held here because NSApplication keeps its delegate weakly.
 @MainActor let terminationGuard = TerminationGuard()
 
@@ -150,21 +207,24 @@ struct Hosted<V: View> {
     }
 }
 
-// host puts view in a fenced window of size, under the light appearance, with this process kept
-// from ever becoming active and from quitting.
+// host puts view in a fenced window of size and style, under the light appearance, with this process
+// kept from ever becoming active and from quitting. The view's toolbar and title land in the window.
 @MainActor
-func host<V: View>(_ view: V, size: NSSize) -> Hosted<V> {
+func host<V: View>(_ view: V, size: NSSize, style: NSWindow.StyleMask = [.titled, .closable]) -> Hosted<V> {
     _ = NSApplication.shared.setActivationPolicy(.prohibited)
+    ScreenFence.up
     NSApp.delegate = terminationGuard
     let window = FencedWindow(
         contentRect: NSRect(x: -30000, y: -30000, width: size.width, height: size.height),
-        styleMask: [.titled, .closable], backing: .buffered, defer: false
+        styleMask: style, backing: .buffered, defer: false
     )
     window.isReleasedWhenClosed = false
     window.appearance = NSAppearance(named: .aqua)
     let hosting = NSHostingView(rootView: view)
     hosting.frame = NSRect(origin: .zero, size: size)
+    if style.contains(.fullSizeContentView) { hosting.sceneBridgingOptions = .all }
     window.contentView = hosting
+    if style.contains(.fullSizeContentView) { window.setContentSize(size) }
     settle(0.2)
     return Hosted(window: window, view: hosting)
 }
@@ -236,6 +296,25 @@ extension ViewTests {
             hosted.window.orderFrontRegardless()
             #expect(hosted.window.fenced == ["makeKeyAndOrderFront", "orderFrontRegardless"])
             #expect(!hosted.window.isVisible)
+        }
+
+        // Test 3: A folder panel, an alert, and a window a view opens for itself are all kept off the
+        // screen, and each asks for nothing.
+        @Test func fenceStopsDialogs() {
+            let hosted = host(Text("Fenced"), size: NSSize(width: 100, height: 40))
+            defer { hosted.window.close() }
+            ScreenFence.stopped = []
+            defer { ScreenFence.stopped = [] }
+            #expect(HomeFirstRun.askForFolder() == nil)
+            #expect(NSAlert().runModal() == .cancel)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.titled],
+                                  backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+            #expect(NSApp.runModal(for: window) == .cancel)
+            #expect(!window.isVisible)
+            #expect(ScreenFence.stopped.count == 5, "\(ScreenFence.stopped)")
         }
 
         // Test 2: The Quit button's request to quit is refused while views are hosted.

@@ -41,10 +41,12 @@ extension PageGrid {
 extension View {
     // grid hands grid to every view inside and keeps width at the width this view is given. The
     // page asks for no height of its own, since text that sets its own height wraps to a letter a
-    // line at the least width, and the window would grow the split view past its own edges for it.
+    // line at the least width, and the window would grow the split view past its own edges for it. It
+    // asks for no width either, since its tracks start at the default width and would hold a smaller
+    // window's page there, past both edges.
     func grid(_ grid: PageGrid, width: Binding<CGFloat>) -> some View {
         environment(\.pageGrid, grid)
-            .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width.wrappedValue = $0 }
     }
 
