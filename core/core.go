@@ -1423,13 +1423,14 @@ type scopeView struct {
 	AttemptedAt string `json:"attempted_at,omitempty"`
 	// Error is why the last try failed, empty when it succeeded.
 	Error string `json:"error,omitempty"`
-	// Kind is what sort of failure Error is, such as unreachable, empty when it
-	// has none.
+	// Kind is what sort of failure Error is, unreachable, outage, or rate_limit, empty
+	// when it has none.
 	Kind engine.FailureKind `json:"kind,omitempty"`
 	// Host is the host that could not be reached when Kind is unreachable.
 	Host string `json:"host,omitempty"`
-	// Misses counts the tries that could not reach the source since it last
-	// answered. A try a person asked for counts only when it is the first.
+	// Misses counts the tries since the source last worked that could not reach it
+	// or met trouble of its own, back to back. A try a person asked for counts
+	// only when it is the first.
 	Misses int `json:"misses,omitempty"`
 	// Waiting reports a failed last try that is likely to pass on its own, which
 	// the app shows with no failure mark.
@@ -1702,8 +1703,8 @@ type indexView struct {
 // Every run merges, so a second source adds to the first; to start over, Wipe
 // then Index. Credentials come from the handle's Secrets. --policy is refused,
 // since the core runs only under the strict policy. offline says the host had no
-// network when the run started. A source with a recorded run that cannot be reached
-// has that saved on it.
+// network when the run started. A failure that would stop the source's recorded runs
+// too, such as a rejected token, is saved on each of them.
 func (h *Handle) Index(source, flags string, nowUnix int64, offline bool) (out string, err error) {
 	defer rescue("index", &err)
 	if err := h.ready(); err != nil {
@@ -1744,7 +1745,7 @@ func (h *Handle) Index(source, flags string, nowUnix int64, offline bool) (out s
 		if ctx.Err() != nil {
 			return "", engine.ErrCanceled
 		}
-		if recErr := h.store.RecordMiss(source, now, err, offline); recErr != nil {
+		if recErr := h.store.RecordIndexFailure(source, now, err, offline); recErr != nil {
 			fmt.Fprintf(log, "warning: could not save how index %s went: %v\n", source, recErr)
 		}
 		return "", fmt.Errorf("core: index %s: %w", source, err)

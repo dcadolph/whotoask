@@ -3,9 +3,9 @@ import Testing
 
 @testable import WhoToAskKit
 
-// OfflineTests check what the app does when the Mac has no network or one site cannot be reached:
-// being offline is recorded as no source's failure, and only a source out of reach for a day is
-// marked as something to fix.
+// OfflineTests check what the app does when the Mac has no network, one site cannot be reached, or
+// a site has trouble of its own: being offline is recorded as no source's failure, and only a
+// source that stays that way for a day is marked as something to fix.
 @MainActor
 struct OfflineTests {
     // TestNetwork is a network path the test switches.
@@ -20,12 +20,14 @@ struct OfflineTests {
     }
 
     // Site is a Jira site on this Mac that can be stopped and started again at one address. It
-    // answers the token "good" with one issue and refuses any other.
+    // answers the token "good" with one issue and refuses any other. It knows no project named NOPE.
     final class Site: @unchecked Sendable {
         // port is where it listens.
         private var port: UInt16 = 0
         // socket is the listening socket, negative while stopped.
         private var socket: Int32 = -1
+        // code is the HTTP status it answers everything with, nil to answer as usual.
+        var code: Int?
         // host is its address as a message names it.
         var host: String { "127.0.0.1:\(port)" }
 
@@ -50,11 +52,11 @@ struct OfflineTests {
             guard fd >= 0, bound else { throw POSIXError(.EADDRNOTAVAIL) }
             port = UInt16(bigEndian: addr.sin_port)
             socket = fd
-            Thread.detachNewThread {
+            Thread.detachNewThread { [self] in
                 while true {
                     let conn = accept(fd, nil, nil)
                     guard conn >= 0 else { return }
-                    Self.answer(conn)
+                    answer(conn)
                 }
             }
         }
@@ -67,7 +69,7 @@ struct OfflineTests {
         }
 
         // answer reads one request from conn, answers it, and closes conn.
-        private static func answer(_ conn: Int32) {
+        private func answer(_ conn: Int32) {
             defer { Darwin.close(conn) }
             var asked = Data()
             var buffer = [UInt8](repeating: 0, count: 4096)
@@ -76,12 +78,13 @@ struct OfflineTests {
                 guard n > 0 else { return }
                 asked.append(contentsOf: buffer[..<n])
             }
-            let good = String(decoding: asked, as: UTF8.self).contains("Bearer good")
-            let body = good ? #"{"startAt":0,"maxResults":100,"total":1,"issues":[{"key":"A-1","fields":{"#
+            let request = String(decoding: asked, as: UTF8.self)
+            let status = code ?? (!request.contains("Bearer good") ? 401 : request.contains("NOPE") ? 400 : 200)
+            let body = status == 200 ? #"{"startAt":0,"maxResults":100,"total":1,"issues":[{"key":"A-1","fields":{"#
                 + #""summary":"consumer rebalance","updated":"2026-06-20T09:30:00.000+0000","#
                 + #""project":{"key":"A","name":"Apps"},"assignee":{"name":"dana","displayName":"Dana Roe","#
                 + #""emailAddress":"dana@example.invalid"}}}]}"# : "{}"
-            let reply = "HTTP/1.1 \(good ? "200 OK" : "401 Unauthorized")\r\nContent-Type: application/json\r\n"
+            let reply = "HTTP/1.1 \(status) Status\r\nContent-Type: application/json\r\nRetry-After: 0\r\n"
                 + "Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
             _ = reply.withCString { write(conn, $0, strlen($0)) }
         }
@@ -330,6 +333,108 @@ struct OfflineTests {
         #expect(bench.model.failedSources == ["jira"] && bench.jira?.waiting == false)
     }
 
+    // Test 14: A site with trouble of its own waits like one out of reach: a server error and then a
+    // spent rate limit show no mark, say so in plain words, and are tried again early.
+    @Test func siteHasTrouble() async throws {
+        let bench = try await Bench()
+        defer { bench.clean() }
+        bench.site.code = 503
+        #expect(await bench.check(7))
+        #expect(bench.model.failedSources.isEmpty)
+        var row = try #require(bench.model.sourceAges.first { $0.source == "jira" })
+        #expect(row.detail.hasSuffix(" Jira had a problem on its end just now. WhoToAsk will try again."), "\(row.detail)")
+        #expect(await !bench.check(7.24))
+        bench.site.code = 429
+        #expect(await bench.check(7.26))
+        #expect(bench.model.failedSources.isEmpty && bench.jira?.misses == 2)
+        row = try #require(bench.model.sourceAges.first { $0.source == "jira" })
+        #expect(row.detail.hasSuffix(" Jira asked WhoToAsk to slow down just now. WhoToAsk will try again."), "\(row.detail)")
+        #expect(await !bench.check(8.2))
+        bench.site.code = nil
+        #expect(await bench.check(8.3))
+        #expect(bench.jira?.error == nil && bench.model.failedSources.isEmpty)
+    }
+
+    // Test 15: Trouble that lasts more than a day is marked with the full sentence until a read
+    // works, and trouble a person's own try meets is marked at once.
+    @Test func troubleLasts() async throws {
+        let bench = try await Bench()
+        defer { bench.clean() }
+        bench.site.code = 503
+        #expect(await bench.check(23.9))
+        #expect(bench.model.failedSources.isEmpty)
+        #expect(await bench.check(25))
+        #expect(bench.model.failedSources == ["jira"])
+        let row = try #require(bench.model.sourceAges.first { $0.source == "jira" })
+        #expect(row.detail.hasSuffix("Last try failed just now: Jira had a problem on its end (HTTP 503). Try again later."))
+        bench.site.code = nil
+        #expect(await bench.check(26.1))
+        #expect(bench.model.failedSources.isEmpty)
+        bench.site.code = 503
+        await bench.model.refresh()
+        #expect(bench.model.failedSources == ["jira"] && bench.jira?.misses == 1)
+    }
+
+    // Test 16: A rejected token's mark stays when the site then has trouble of its own.
+    @Test func rejectedThenTrouble() async throws {
+        let bench = try await Bench()
+        defer { bench.clean() }
+        bench.site.code = 401
+        #expect(await bench.check(7))
+        bench.site.code = 503
+        #expect(await bench.check(14))
+        #expect(bench.model.failedSources == ["jira"] && bench.jira?.misses == 1)
+    }
+
+    // Test 17: The count of tries carries on when an unreachable site comes back in trouble, so
+    // hourly tries stay hourly.
+    @Test func unreachableThenTrouble() async throws {
+        let bench = try await Bench()
+        defer { bench.clean() }
+        bench.site.stop()
+        #expect(await bench.check(7))
+        #expect(await bench.check(7.3))
+        try bench.site.start()
+        bench.site.code = 503
+        #expect(await bench.check(8.4))
+        #expect(bench.jira?.misses == 3 && bench.model.failedSources.isEmpty)
+        #expect(await !bench.check(8.9))
+    }
+
+    // Test 18: Index Now with a rejected token marks every recorded run of the source, and Index
+    // Now with a good one leaves no mark.
+    @Test func indexNowRejected() async throws {
+        let bench = try await Bench()
+        defer { bench.clean() }
+        let core = try Core.open(dir: bench.dir, key: "", secrets: CoreMemorySecrets(bench.secrets))
+        _ = try await core.index("jira", flags: ["--jira-server", "--jira-project", "B"])
+        try bench.secrets.set(SecretName.jiraToken, "revoked")
+        await bench.model.indexAll()
+        var runs = bench.model.status?.scopes.filter { $0.source == "jira" } ?? []
+        #expect(runs.count == 2 && runs.allSatisfy { $0.error != nil && !$0.waiting })
+        #expect(bench.model.failedSources == ["jira"])
+        try bench.secrets.set(SecretName.jiraToken, "good")
+        await bench.model.indexAll()
+        runs = bench.model.status?.scopes.filter { $0.source == "jira" } ?? []
+        #expect(!runs.isEmpty && runs.allSatisfy { $0.error == nil })
+        #expect(bench.model.failedSources.isEmpty)
+    }
+
+    // Test 19: Index Now that fails over what was asked for says so and marks nothing, since the
+    // recorded run may still work.
+    @Test func indexNowAskedForTooMuch() async throws {
+        let bench = try await Bench()
+        defer { bench.clean() }
+        bench.model.scopes.jiraProjects = "NOPE"
+        await bench.model.indexAll()
+        #expect(bench.model.lines.contains { $0.hasPrefix("Jira: ") }, "\(bench.model.lines)")
+        #expect(bench.jira?.error == nil && bench.model.failedSources.isEmpty)
+        bench.site.code = 403
+        await bench.model.indexAll()
+        #expect(bench.model.lines.contains { $0.contains("HTTP 403") }, "\(bench.model.lines)")
+        #expect(bench.jira?.error == nil && bench.model.failedSources.isEmpty)
+    }
+
     // Test 5: An index of picked places alone refreshes on its own with no network.
     @Test func localSourcesNeedNoNetwork() async throws {
         let bench = try await Bench()
@@ -343,16 +448,16 @@ struct OfflineTests {
     // Test 6: A shorter interval wins over both waits, and a source with no miss is never due.
     @Test func retryTimes() {
         let tried = Date(timeIntervalSince1970: 1_800_000_000)
-        func due(_ misses: Int?, after: TimeInterval, interval: TimeInterval = 21600, kind: String? = "unreachable") -> Bool {
+        func due(_ misses: Int?, after: TimeInterval, interval: TimeInterval = 21600) -> Bool {
             var scope = IndexScope(source: "jira", scope: "project:A", ranAt: nil, ageSeconds: 0,
                                    attemptedAt: tried.formatted(.iso8601), error: "x", found: nil)
-            (scope.kind, scope.misses) = (kind, misses)
+            scope.misses = misses
             return !SettingsModel.retriesDue([scope], now: tried.addingTimeInterval(after), interval: interval).isEmpty
         }
         #expect(!due(1, after: 899) && due(1, after: 900))
         #expect(!due(2, after: 3599) && due(2, after: 3600))
         #expect(due(2, after: 60, interval: 60) && due(1, after: 60, interval: 60))
-        #expect(!due(nil, after: 90000) && !due(1, after: 90000, kind: nil))
+        #expect(!due(nil, after: 90000))
     }
 
     // Test 7: A failed try shows as waiting only when the core says it is.

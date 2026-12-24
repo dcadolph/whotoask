@@ -47,9 +47,9 @@ func ExplainSourceError(source string, err error) error {
 	}
 	var page *httputil.WebPageError
 	if errors.As(err, &page) {
-		return fmt.Errorf(
+		return &wholeSource{err: fmt.Errorf(
 			"%w: %s answered with a web page, not data, at %s. Check the site URL is the address you "+
-				"open %s at, not one of its pages", ErrAuth, source, page.URL, source)
+				"open %s at, not one of its pages", ErrAuth, source, page.URL, source)}
 	}
 	var se *httputil.StatusError
 	if !errors.As(err, &se) {
@@ -57,9 +57,14 @@ func ExplainSourceError(source string, err error) error {
 	}
 	switch se.Code {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Errorf(
+		rejected := fmt.Errorf(
 			"%w: %s rejected the token (HTTP %d). It is wrong, expired, or lacks the read access "+
 				"this needs. Create a new one and connect %s again", ErrAuth, source, se.Code, source)
+		// A 403 can be about one repository or project the token cannot see.
+		if se.Code == http.StatusForbidden {
+			return rejected
+		}
+		return &wholeSource{err: rejected}
 	case http.StatusNotFound:
 		at := ""
 		if se.URL != "" {
@@ -88,13 +93,13 @@ func explainSlackError(err error) error {
 	switch {
 	case strings.Contains(code, "invalid_auth"), strings.Contains(code, "not_authed"),
 		strings.Contains(code, "token_revoked"), strings.Contains(code, "account_inactive"):
-		return fmt.Errorf(
+		return &wholeSource{err: fmt.Errorf(
 			"%w: Slack rejected the token (%s). It is wrong, expired, or revoked. Copy the bot token "+
-				"from your Slack app and connect Slack again", ErrAuth, code)
+				"from your Slack app and connect Slack again", ErrAuth, code)}
 	case strings.Contains(code, "missing_scope"), strings.Contains(code, "not_allowed_token_type"):
-		return fmt.Errorf(
+		return &wholeSource{err: fmt.Errorf(
 			"%w: the Slack token is missing a required scope (%s). Add users:read, users:read.email, "+
-				"channels:read, and channels:history in your Slack app and reinstall", ErrAuth, code)
+				"channels:read, and channels:history in your Slack app and reinstall", ErrAuth, code)}
 	}
 	return err
 }
@@ -129,7 +134,7 @@ func explainSignInError(err error) error {
 	case strings.Contains(code, "AADSTS65001"):
 		fix = "An admin has to grant consent for the app registration in Microsoft Entra first"
 	}
-	return fmt.Errorf("%w: Microsoft refused the Teams sign-in (%s). %s", ErrAuth, code, fix)
+	return &wholeSource{err: fmt.Errorf("%w: Microsoft refused the Teams sign-in (%s). %s", ErrAuth, code, fix)}
 }
 
 // explainFetchError explains a fetch failure in the vocabulary of the source

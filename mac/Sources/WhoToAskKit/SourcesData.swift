@@ -10,7 +10,7 @@ public struct SourcesData: Equatable, Sendable {
         case good(String)
         // notRun is a source with no run on record.
         case notRun
-        // waiting is a source that could not be reached and will be tried again, in a sentence.
+        // waiting is a source that is likely to work again soon and will be tried again, in a sentence.
         case waiting(String)
         // failed is a last try that failed, with why and when it was tried, nil when not known.
         case failed(reason: String, tried: String?)

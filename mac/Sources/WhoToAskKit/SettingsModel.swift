@@ -221,7 +221,7 @@ public struct SourceAge: Equatable, Sendable, Identifiable {
     }
 
     // lastFailure says how the newest failed try in group went, nil when none failed. A source that is
-    // only waiting to be reached again says that and nothing to fix.
+    // only waiting to be tried again says that and nothing to fix.
     static func lastFailure(_ group: [IndexScope], now: Date) -> String? {
         let parser = ISO8601DateFormatter()
         let failed = group.compactMap { scope -> (scope: IndexScope, error: String, at: Date?)? in
@@ -1126,7 +1126,7 @@ public final class SettingsModel: ObservableObject {
 
     // refreshIfStale refreshes when the index at now is older than the interval and no refresh
     // started within the interval, and reports whether it refreshed. In between it tries again
-    // only the sources it could not reach, once each is due. It starts nothing that needs a
+    // only the sources it could not reach or that had trouble of their own, once each is due. It starts nothing that needs a
     // network while the Mac has none, so being offline is never recorded as a source failing. The
     // menu opening, the Mac waking, the network coming back, and the timer all call it.
     @discardableResult
@@ -1152,12 +1152,12 @@ public final class SettingsModel: ObservableObject {
     // laterRetry is how long it waits between the tries after that.
     static let laterRetry: TimeInterval = 3600
 
-    // retriesDue names the sources in scopes that could not be reached and whose next try is due
-    // at now: 15 minutes after the first miss, then every hour, or every interval when that is
+    // retriesDue names the sources in scopes that could not be reached, or had trouble of their
+    // own, and whose next try is due at now: 15 minutes after the first miss, then every hour, or every interval when that is
     // shorter.
     static func retriesDue(_ scopes: [IndexScope], now: Date, interval: TimeInterval) -> [String] {
         let due = scopes.filter { scope in
-            guard scope.unreachable, let misses = scope.misses, misses > 0,
+            guard let misses = scope.misses, misses > 0,
                   let tried = scope.attemptedAt.flatMap(IndexFooter.date) else { return false }
             return now.timeIntervalSince(tried) >= min(misses == 1 ? firstRetry : laterRetry, interval)
         }
@@ -1237,7 +1237,7 @@ public final class SettingsModel: ObservableObject {
     // failedSources returns the sources in scopes whose last try failed, once each and sorted. A
     // source missing a secret it needs stays out: a person who forgot a token did that on purpose
     // and should not be told about it forever, and saving the token again picks the source back
-    // up. A source that is only waiting to be reached again stays out too. reading is what Settings
+    // up. A source that is only waiting to be tried again stays out too. reading is what Settings
     // has each source read, which says what secrets it needs.
     static func failedSources(_ scopes: [IndexScope], saved: Set<String>, reading: Scopes) -> [String] {
         let failed = scopes.filter { scope in

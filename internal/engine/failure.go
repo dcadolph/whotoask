@@ -17,6 +17,55 @@ type FailureKind string
 // with nobody fixing anything, as when a laptop is away from the company VPN.
 const KindUnreachable FailureKind = "unreachable"
 
+// KindOutage is a source that answered with a server error.
+const KindOutage FailureKind = "outage"
+
+// KindRateLimit is a source that asked for fewer requests than the run needed.
+const KindRateLimit FailureKind = "rate_limit"
+
+// passes reports whether a failure of kind k can pass with nobody fixing anything,
+// so a host waits and tries again before it shows the source as failed.
+func (k FailureKind) passes() bool {
+	return k == KindUnreachable || k == KindOutage || k == KindRateLimit
+}
+
+// kindOf returns the kind of failure err is, and the host when it could not be
+// reached. The kind is empty for a failure that has none.
+func kindOf(err error) (kind FailureKind, host string) {
+	var conn *ConnFailure
+	if errors.As(err, &conn) && conn.Kind == KindUnreachable {
+		return conn.Kind, conn.Host
+	}
+	var out *Outage
+	if errors.As(err, &out) {
+		return out.Kind, ""
+	}
+	return "", ""
+}
+
+// wholeSource is a failure that would stop every run of its source, such as a
+// rejected token, and not only the run that met it.
+type wholeSource struct {
+	// err is the failure as a person reads it.
+	err error
+}
+
+// Error returns the failure's text.
+func (w *wholeSource) Error() string { return w.err.Error() }
+
+// Unwrap returns the failure.
+func (w *wholeSource) Unwrap() error { return w.err }
+
+// stopsSource reports whether err would stop every run of its source. A failure
+// about what one run asked for, such as a project the source does not know, would
+// not.
+func stopsSource(err error) bool {
+	var whole *wholeSource
+	var conn *ConnFailure
+	var out *Outage
+	return errors.As(err, &whole) || errors.As(err, &conn) || errors.As(err, &out)
+}
+
 // ConnFailure is a read that failed because the source's host gave no usable
 // answer. Its text is a plain sentence that names the host and what to check. It
 // leaves out the source's name, which both the app and the command line put
@@ -69,9 +118,12 @@ func explainOutage(source string, err error) error {
 	hasStatus := errors.As(err, &status)
 	switch {
 	case errors.Is(err, httputil.ErrRateLimited), hasStatus && status.Code == http.StatusTooManyRequests:
-		return &Outage{text: source + " asked WhoToAsk to slow down. Try again later.", err: err}
+		return &Outage{
+			Kind: KindRateLimit, text: source + " asked WhoToAsk to slow down. Try again later.", err: err,
+		}
 	case hasStatus && status.Code >= http.StatusInternalServerError:
 		return &Outage{
+			Kind: KindOutage,
 			text: fmt.Sprintf("%s had a problem on its end (HTTP %d). Try again later.", source, status.Code),
 			err:  err,
 		}
@@ -124,6 +176,8 @@ func typedSite(name string) bool {
 // Outage is a failure on the source's side, a server error or a spent rate limit, in
 // a sentence that names it. The source answered without judging the credential.
 type Outage struct {
+	// Kind is KindOutage or KindRateLimit.
+	Kind FailureKind
 	// text is the sentence.
 	text string
 	// err is the failure as the client reported it.

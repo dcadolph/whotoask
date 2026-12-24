@@ -41,8 +41,9 @@ type Run struct {
 	// OnItsOwn reports whether the last try, when it failed, was one a host
 	// started on its own rather than one a person asked for.
 	OnItsOwn bool `json:"on_its_own,omitempty"`
-	// Misses counts the tries that could not reach the source since it last
-	// answered. A try a person asked for counts only when it is the first.
+	// Misses counts the tries since the source last worked that could not reach it
+	// or met trouble of its own, back to back. A try a person asked for counts
+	// only when it is the first.
 	Misses int `json:"misses,omitempty"`
 	// Offline reports whether the last try could not reach the source because
 	// the host had no network when it started.
@@ -56,23 +57,23 @@ type Run struct {
 	Found *Outcome `json:"found,omitempty"`
 }
 
-// markGrace is how long after it last worked a source may stay out of reach before
-// that counts as something to fix.
+// markGrace is how long after it last worked a source may stay out of reach or in
+// trouble of its own before that counts as something to fix.
 const markGrace = 24 * time.Hour
 
 // Waiting reports whether the run's last try failed in a way that is likely to pass
 // with nobody fixing anything, so at now a host shows no failure for it.
 func (r Run) Waiting(now time.Time) bool { return r.Error != "" && !r.marked(now) }
 
-// marked reports whether the source counts as failed at now. A failure other than an
-// unreachable host does at once, and so does a source that never worked. An
-// unreachable one does after markGrace, except while the last try had no network. A
-// record with no Marked also counts a try a person asked for, as it did when saved.
+// marked reports whether the source counts as failed at now. A failure that will not
+// pass on its own does at once, and so does a source that never worked. One that can
+// pass does after markGrace, except while the last try had no network. A record with
+// no Marked also counts a try a person asked for, as it did when saved.
 func (r Run) marked(now time.Time) bool {
 	switch {
 	case r.Error == "":
 		return false
-	case r.Marked != nil && *r.Marked, r.Kind != KindUnreachable, r.RanAt.IsZero():
+	case r.Marked != nil && *r.Marked, !r.Kind.passes(), r.RanAt.IsZero():
 		return true
 	case r.Marked == nil && !r.OnItsOwn:
 		return true
@@ -93,16 +94,16 @@ func (r Run) failed(now time.Time, err error, try Try) Run {
 	marked, misses := r.marked(now), r.Misses
 	r.AttemptedAt = now.UTC()
 	r.Error, r.OnItsOwn = err.Error(), try.OnItsOwn
-	r.Kind, r.Host, r.Misses, r.Offline = "", "", 0, false
-	var conn *ConnFailure
-	if errors.As(err, &conn) && conn.Kind == KindUnreachable {
-		r.Kind, r.Host, r.Offline = conn.Kind, conn.Host, try.Offline
-		if try.OnItsOwn {
-			r.Misses = misses + 1
-		} else {
-			r.Misses = max(misses, 1)
-			marked = marked || !try.Offline
-		}
+	r.Kind, r.Host = kindOf(err)
+	r.Offline = try.Offline && r.Kind == KindUnreachable
+	switch {
+	case !r.Kind.passes():
+		r.Misses = 0
+	case try.OnItsOwn:
+		r.Misses = misses + 1
+	default:
+		r.Misses = max(misses, 1)
+		marked = marked || !r.Offline
 	}
 	r.Marked = &marked
 	due := r.marked(now)
@@ -521,13 +522,13 @@ func (s *Store) RecordAttempt(source, scope string, now time.Time, attempt error
 	})
 }
 
-// RecordMiss saves on every scope recorded for source that an index run a person
-// asked for at now could not reach it. offline says the host had no network when
-// the run started. It saves nothing when attempt is another kind of failure or
-// nothing is recorded for source.
-func (s *Store) RecordMiss(source string, now time.Time, attempt error, offline bool) error {
-	var conn *ConnFailure
-	if !errors.As(attempt, &conn) || conn.Kind != KindUnreachable {
+// RecordIndexFailure saves on every scope recorded for source that an index run a
+// person asked for at now failed in a way that would stop those scopes too, such as
+// a rejected token or a host that cannot be reached. offline says the host had no
+// network when the run started. It saves nothing for a failure about what that run
+// asked for, or when nothing is recorded for source.
+func (s *Store) RecordIndexFailure(source string, now time.Time, attempt error, offline bool) error {
+	if !stopsSource(attempt) {
 		return nil
 	}
 	inv, err := s.LoadInvocations()

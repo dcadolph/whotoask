@@ -1183,8 +1183,8 @@ under the strict policy, and so is a source that would read standard input.
 The run is recorded in `refresh.json` the way the command line records it,
 and the answer is `{"source", "scope", "log"}`, the log being the last 64 KiB
 of progress output. `offline` says the host had no network when the run
-started. A source read before that cannot be reached has the miss saved on its
-record.
+started. A failure that would stop the source's recorded runs too, such as a
+rejected token or a host that cannot be reached, is saved on each of them.
 
 `Refresh(sources, nowUnix, onItsOwn, offline)` replays every recorded run of the comma-separated
 sources, or of all of them when `sources` is empty. One run failing, such as
@@ -1226,7 +1226,7 @@ Everything lives under `--data-dir` (default `~/.whotoask`):
 | `episodes.json` | Past conversations: who took part, where, when, the link back, and matched terms. Written by `whotoask index --episodes`, and by `whotoask connect`, which records conversations as a matter of course. Holds the words themselves only after an `--archive` index. Encrypted with the same key as the index. |
 | `index.sources.json` | The per-source records the index was built from, redacted to stemmed terms, so a `--merge` rebuilds without re-reading every source. Encrypted with the same key as the index. |
 | `index.state.json` | Where each source's last read stopped, for each scope and for each channel or repository within it, so a `--merge` fetches only what changed. Encrypted with the same key as the index. |
-| `refresh.json` | The flags each source and scope was last indexed with, when each last ran, and why its last try failed, so a refresh replays them. Encrypted with the same key as the index. |
+| `refresh.json` | The flags each source and scope was last indexed with, when each last ran, why its last try failed, and whether the source is marked as failed, so a refresh replays them. Encrypted with the same key as the index. |
 | `excluded.json` | The people `forget` removed, as HMAC-SHA256 hashes of each identifier under a random per-install salt, so every index leaves them out. Encrypted with the same key as the index. |
 | `self.json` | Which record in the index is yours: the person a GitHub, Jira, or Confluence token named on its last index run, and any record picked by hand in the app, with when. Encrypted with the same key as the index. |
 | `stale.json` | The subjects you marked out of date in the app, each with when. It holds subject names only, and only that subject's own page reads it. No ranking, count, command, or export does. Encrypted with the same key as the index. |

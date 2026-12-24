@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/dcadolph/whotoask/internal/graph"
 	"github.com/dcadolph/whotoask/internal/httputil"
 	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/slack"
@@ -322,6 +323,8 @@ func TestRunMarks(t *testing.T) {
 	away := error(&ConnFailure{Kind: KindUnreachable, Host: "x.test", text: "couldn't reach x.test"})
 	refused := errors.New("token rejected")
 	untrusted := error(&ConnFailure{Host: "x.test", text: "not trusted"})
+	down, busy := error(&Outage{Kind: KindOutage, text: "down"}), error(&Outage{Kind: KindRateLimit, text: "busy"})
+	no := false
 	type step struct {
 		// After is how long after the source worked the try ran.
 		After time.Duration
@@ -392,6 +395,26 @@ func TestRunMarks(t *testing.T) {
 		Start: Run{RanAt: worked, Error: "x", Kind: KindUnreachable, OnItsOwn: true, Marked: &yes}, At: time.Hour,
 	}, { // Test 20: A source that works is not waiting.
 		Start: Run{RanAt: worked}, At: 48 * time.Hour,
+	}, { // Test 21: A server error and then a spent rate limit wait, and both count.
+		Start: Run{RanAt: worked}, Steps: []step{{time.Hour, down, own}, {2 * time.Hour, busy, own}},
+		At: 2 * time.Hour, WantWaiting: true, WantMisses: 2,
+	}, { // Test 22: They are marked a day after the source worked.
+		Start: Run{RanAt: worked}, Steps: []step{{time.Hour, down, own}}, At: 24 * time.Hour, WantMisses: 1,
+	}, { // Test 23: A person's try marks a server error at once, whatever the network looked like.
+		Start: Run{RanAt: worked}, Steps: []step{{time.Hour, down, offline}}, At: time.Hour, WantMisses: 1,
+	}, { // Test 24: The count carries on from an unreachable host to a server error.
+		Start: Run{RanAt: worked}, Steps: []step{{1, away, own}, {2, away, own}, {3, down, own}}, At: 3,
+		WantWaiting: true, WantMisses: 3,
+	}, { // Test 25: A rejected token, then a server error.
+		Start: Run{RanAt: worked}, Steps: []step{{time.Hour, refused, own}, {2 * time.Hour, down, own}},
+		At: 2 * time.Hour, WantMisses: 1,
+	}, { // Test 26: A source that never worked is marked by a server error.
+		Steps: []step{{time.Hour, down, own}}, At: time.Hour, WantMisses: 1,
+	}, { // Test 27: A server error 5.2.3 saved has no kind and is marked.
+		Start: Run{RanAt: worked, Error: "x", OnItsOwn: true, Marked: &yes}, At: time.Hour,
+	}, { // Test 28: A 5.2.3 record that waits still waits.
+		Start: Run{RanAt: worked, Error: "x", Kind: KindUnreachable, Misses: 1, Marked: &no}, At: time.Hour,
+		WantWaiting: true, WantMisses: 1,
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
@@ -418,9 +441,9 @@ func TestRunMarks(t *testing.T) {
 	}
 }
 
-// TestRecordMiss verifies an index run that could not reach a source is saved only
-// on a source that has a record, and that no other failure is.
-func TestRecordMiss(t *testing.T) {
+// TestRecordIndexFailure verifies a failed index run is saved on every recorded scope
+// of its source when it would stop them too, and on none when it would not.
+func TestRecordIndexFailure(t *testing.T) {
 	t.Parallel()
 	worked := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	away := error(&ConnFailure{Kind: KindUnreachable, Host: "x.test", text: "couldn't reach x.test"})
@@ -429,6 +452,10 @@ func TestRecordMiss(t *testing.T) {
 	missed := base
 	missed.AttemptedAt, missed.Error = worked.Add(time.Hour), "couldn't reach x.test"
 	missed.Kind, missed.Host, missed.Misses, missed.Marked = KindUnreachable, "x.test", 1, &marked
+	rejected := missed
+	rejected.Kind, rejected.Host, rejected.Misses = "", "", 0
+	down := rejected
+	down.Kind, down.Misses = KindOutage, 1
 	offline := missed
 	offline.Offline, offline.Marked = true, &unmarked
 	tests := []struct {
@@ -444,15 +471,20 @@ func TestRecordMiss(t *testing.T) {
 		Source: "jira", Err: errors.New("token rejected"), WantResult: base,
 	}, { // Test 3: A source with no record.
 		Source: "slack", Err: away, WantResult: base,
+	}, { // Test 4: A failure that stops the whole source.
+		Source: "jira", Err: fmt.Errorf("wrapped: %w", &wholeSource{err: errors.New("token rejected")}),
+		WantResult: rejected,
+	}, { // Test 5: A server error.
+		Source: "jira", Err: &Outage{Kind: KindOutage, text: "down"}, WantResult: down,
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
 			t.Parallel()
 			store := NewStore(Dir(t.TempDir()), nil)
-			if err := store.SaveInvocations(Invocations{"jira": {"a": base}}); err != nil {
+			if err := store.SaveInvocations(Invocations{"jira": {"a": base, "b": base}}); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.RecordMiss(test.Source, worked.Add(time.Hour), test.Err, test.Offline); err != nil {
+			if err := store.RecordIndexFailure(test.Source, worked.Add(time.Hour), test.Err, test.Offline); err != nil {
 				t.Fatal(err)
 			}
 			got, err := store.LoadInvocations()
@@ -460,16 +492,67 @@ func TestRecordMiss(t *testing.T) {
 				t.Fatal(err)
 			}
 			test.WantResult.Error = got["jira"]["a"].Error
-			if diff := cmp.Diff(Invocations{"jira": {"a": test.WantResult}}, got); diff != "" {
+			if diff := cmp.Diff(Invocations{"jira": {"a": test.WantResult, "b": test.WantResult}}, got); diff != "" {
 				t.Errorf("mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
 	empty := NewStore(Dir(t.TempDir()), nil)
-	if err := empty.RecordMiss("jira", worked, away, false); err != nil {
+	if err := empty.RecordIndexFailure("jira", worked, away, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(empty.Dir().Refresh()); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a miss with nothing recorded wrote a file: %v", err)
+	}
+}
+
+// TestStopsSource verifies which failures would stop every run of a source, and
+// which are only about what one run asked for.
+func TestStopsSource(t *testing.T) {
+	t.Parallel()
+	status := func(code int) error { return fmt.Errorf("get: %w", &httputil.StatusError{Code: code}) }
+	api := func(code string) error { return fmt.Errorf("slack users.list: %w: %s", slack.ErrAPI, code) }
+	conn := func(err error) error {
+		return httputil.GetJSON(context.Background(), testDoer{err: err}, 0, "https://jira.company.com/a", nil)
+	}
+	tests := []struct {
+		Source     string
+		In         error
+		WantResult bool
+		WantKind   FailureKind
+	}{ // Test 0 to 5: What a status says about the source.
+		{Source: "jira", In: status(http.StatusUnauthorized), WantResult: true},
+		{Source: "jira", In: status(http.StatusForbidden)},
+		{Source: "jira", In: status(http.StatusNotFound)},
+		{Source: "jira", In: status(http.StatusBadRequest)},
+		{Source: "jira", In: status(http.StatusBadGateway), WantResult: true, WantKind: KindOutage},
+		{Source: "jira", In: status(http.StatusTooManyRequests), WantResult: true, WantKind: KindRateLimit},
+		// Test 6 to 10: What Slack's own codes say.
+		{Source: "slack", In: api("invalid_auth"), WantResult: true},
+		{Source: "slack", In: api("token_revoked"), WantResult: true},
+		{Source: "slack", In: api("missing_scope"), WantResult: true},
+		{Source: "slack", In: api("channel_not_found")},
+		{Source: "slack", In: slack.ErrRateLimited, WantResult: true, WantKind: KindRateLimit},
+		// Test 11 to 16: A sign-in, a web page, two connections, a bad request, and a local file.
+		{Source: "teams", In: fmt.Errorf("graph: %w: invalid_grant", graph.ErrSignIn), WantResult: true},
+		{Source: "jira", In: &httputil.WebPageError{URL: "https://x.test/a"}, WantResult: true},
+		{Source: "jira", In: conn(&tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}), WantResult: true},
+		{Source: "jira", In: conn(io.EOF), WantResult: true, WantKind: KindUnreachable},
+		{Source: "jira", In: ErrBadArgs},
+		{Source: "org-csv", In: os.ErrNotExist},
+	}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			spec, ok := SourceByName(test.Source)
+			if !ok {
+				t.Fatalf("no source %q", test.Source)
+			}
+			got := fmt.Errorf("index: %w", explainFetchError(spec, test.In))
+			if kind, _ := kindOf(got); stopsSource(got) != test.WantResult || kind != test.WantKind {
+				t.Errorf("stops = %t with kind %q, want %t with %q: %v",
+					stopsSource(got), kind, test.WantResult, test.WantKind, got)
+			}
+		})
 	}
 }

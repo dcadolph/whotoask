@@ -753,12 +753,13 @@ public struct IndexScope: Codable, Sendable {
     public let found: Found?
     // conversations reports whether the run records who took part in each conversation.
     public var conversations = false
-    // kind is what sort of failure error is, such as unreachable, absent when it has none.
+    // kind is what sort of failure error is, unreachable, outage, or rate_limit, absent when it has
+    // none.
     public var kind: String?
     // host is the host that could not be reached, absent for any other failure.
     public var host: String?
-    // misses counts the tries that could not reach the source since it last answered, absent when
-    // none. A try a person asked for counts only when it is the first.
+    // misses counts the tries since the source last worked that could not reach it or met trouble
+    // of its own, back to back, absent when none. A try a person asked for counts only when it is the first.
     public var misses: Int?
     // waiting reports a failed last try that is likely to pass on its own, such as a Mac away from
     // its network. The core decides it. It carries no failure mark and the app tries again.
@@ -772,16 +773,17 @@ public struct IndexScope: Codable, Sendable {
         case attemptedAt = "attempted_at"
     }
 
-    // unreachableKind is the kind of a source whose host could not be reached.
-    static let unreachableKind = "unreachable"
 
-    // unreachable reports a last try that could not reach the source's host.
-    public var unreachable: Bool { error != nil && kind == Self.unreachableKind }
-
-    // waitingText says when the app last could not reach the source, ago being how long since, and
-    // that it will try again.
+    // waitingText says what kept the app from reading the source and when, ago being how long
+    // since, and that it will try again.
     func waitingText(_ ago: String?) -> String {
-        "Couldn't reach \(host ?? SourceLabel.of(source))\(ago.map { " \($0)" } ?? ""). WhoToAsk will try again."
+        let name = SourceLabel.of(source)
+        let what = switch kind {
+        case "outage": "\(name) had a problem on its end"
+        case "rate_limit": "\(name) asked WhoToAsk to slow down"
+        default: "Couldn't reach \(host ?? name)"
+        }
+        return "\(what)\(ago.map { " \($0)" } ?? ""). WhoToAsk will try again."
     }
 }
 
