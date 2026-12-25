@@ -56,20 +56,22 @@ A failed check exits non-zero, so this can be chained in a script.`,
 	return cmd
 }
 
-// renderVerify writes the verdict on a sealed directory for a person.
+// renderVerify writes the verdict on a sealed directory for a person. The directory may
+// come from anyone, so a control character in a file name is shown and never sent to
+// the terminal, where it could write over the verdict.
 func renderVerify(w io.Writer, r seal.Report, pinned bool, s style) {
 	for _, p := range r.Altered {
-		fmt.Fprintf(w, "%s %s\n", s.Warn("altered:"), p)
+		fmt.Fprintf(w, "%s %s\n", s.Warn("altered:"), render.EscapeControls(p))
 	}
 	for _, p := range r.Missing {
-		fmt.Fprintf(w, "%s %s\n", s.Warn("missing:"), p)
+		fmt.Fprintf(w, "%s %s\n", s.Warn("missing:"), render.EscapeControls(p))
 	}
 	for _, p := range r.Unlisted {
-		fmt.Fprintf(w, "%s %s\n", s.Warn("unlisted:"), p)
+		fmt.Fprintf(w, "%s %s\n", s.Warn("unlisted:"), render.EscapeControls(p))
 	}
-	signer := "the key it names, " + r.KeyID
+	signer := "the key it names, " + render.EscapeControls(r.KeyID)
 	if pinned {
-		signer = "the key you gave, " + r.KeyID
+		signer = "the key you gave, " + render.EscapeControls(r.KeyID)
 	}
 	if r.OK() {
 		fmt.Fprintf(w, "%s %d file%s %s the seal, signed by %s\n", s.Accent("verified:"),

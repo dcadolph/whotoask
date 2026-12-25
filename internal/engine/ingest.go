@@ -1134,7 +1134,7 @@ func (x *Indexer) joinIdentities(ix *index.Index) {
 	if len(res.Ambiguous) > 0 {
 		fmt.Fprintf(x.log(),
 			"%d handle(s) share a name with more than one person and were left unresolved; add them to the alias file: %s\n",
-			len(res.Ambiguous), strings.Join(res.Ambiguous, ", "))
+			len(res.Ambiguous), text.EscapeControls(strings.Join(res.Ambiguous, ", ")))
 	}
 	ix.Canonicalize()
 }

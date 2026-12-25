@@ -127,3 +127,20 @@ func TestVerifyUnlisted(t *testing.T) {
 		})
 	}
 }
+
+// TestVerifyEscapesFileNames checks that a file name in a sealed directory cannot write
+// over the verdict with terminal control characters.
+func TestVerifyEscapesFileNames(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	const forged = "x\x1b[1A\x1b[2Kverified: 9 files"
+	renderVerify(&out, seal.Report{
+		KeyID: forged, Altered: []string{forged}, Missing: []string{forged}, Unlisted: []string{forged},
+	}, false, style{})
+	if strings.ContainsRune(out.String(), '\x1b') {
+		t.Errorf("sent a control character to the terminal: %q", out.String())
+	}
+	if got := strings.Count(out.String(), `x\x1b[1A`); got != 4 {
+		t.Errorf("shows the name %d times, want 4:\n%s", got, out.String())
+	}
+}
