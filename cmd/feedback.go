@@ -129,6 +129,7 @@ func newFeedbackListCmd(opts *options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "Show recorded votes by question",
+		Args:  noArgs(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			store, err := opts.loadFeedback()
 			if err != nil {
@@ -158,6 +159,7 @@ func newFeedbackClearCmd(opts *options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "clear",
 		Short: "Remove recorded votes",
+		Args:  noArgs(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !all && filter == (feedback.Filter{}) {
 				return fmt.Errorf("%w: pass --query, --person, --channel, or --all", ErrBadArgs)

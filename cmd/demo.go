@@ -77,6 +77,7 @@ To try cloud AI on the sample data, export a provider key (such as
 WHOTOASK_ANTHROPIC_KEY) and add --policy redacted. Only do this for a demo you keep
 to yourself: the demo serves with no token, so a publicly reachable one with a key
 set becomes an open relay to your paid account.`,
+		Args: noArgs("repo"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg.memoryKey = true
 			if len(repoPaths) > 0 {

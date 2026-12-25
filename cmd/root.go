@@ -157,6 +157,7 @@ built-in sample company first, run whotoask demo.`,
 		newFeedbackCmd(opts), newFactCmd(opts), newForgetCmd(opts), newDemoCmd(opts), newMCPCmd(opts), newVaultCmd(opts),
 		newRefreshCmd(opts), newScheduleCmd(opts),
 		newArchiveCmd(opts), newWipeCmd(opts), newVersionCmd())
+	refuseUnknownSubcommands(root)
 	return root
 }
 

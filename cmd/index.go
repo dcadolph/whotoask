@@ -73,6 +73,7 @@ Start with the org chart, then merge everything else onto it:
   whotoask index --source org-csv --file people.csv
   whotoask index --source slack --merge
   whotoask index --source git --repo-path ~/src/billing --merge`,
+		Args: noArgs("repo-path"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runIndex(cmd, opts, &req)
 		},

@@ -96,6 +96,7 @@ key exported (WHOTOASK_ANTHROPIC_KEY, WHOTOASK_OPENAI_KEY, WHOTOASK_GEMINI_KEY) 
 Binding beyond localhost requires WHOTOASK_SERVE_TOKEN; every request must then
 carry the token as a bearer header or a token query parameter, which sets a
 session cookie. Put TLS in front of it for anything beyond a trusted network.`,
+		Args: noArgs(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ix, err := opts.loadIndex(cmd)
 			if err != nil {
