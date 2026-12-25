@@ -603,6 +603,7 @@ func (c *Client) enumerateV2(ctx context.Context, spaceKeys []string, max int) (
 			return nil, err
 		}
 		var p Page
+		p.ID = r.ID
 		p.Title = r.Title
 		p.Space.Key = sp.Key
 		p.Space.Name = sp.Name
