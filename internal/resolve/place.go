@@ -227,7 +227,12 @@ func PlaceLeads(
 			if holders[i].work != holders[j].work {
 				return holders[i].work > holders[j].work
 			}
-			return holders[i].name < holders[j].name
+			if holders[i].name != holders[j].name {
+				return holders[i].name < holders[j].name
+			}
+			// Two people can share a name, and the id is what keeps them in the
+			// same order every run.
+			return holders[i].id < holders[j].id
 		})
 		// Shares are worked out against the discounted total over every
 		// holder, before the list is cut to k. Dividing by Work instead would

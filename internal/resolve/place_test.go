@@ -293,3 +293,22 @@ func TestMostFragileRanksExposureNotSize(t *testing.T) {
 		t.Error("MostFragile reordered its input; callers share the slice with the deliverable")
 	}
 }
+
+// TestPlaceLeadsOrdersNamesakesTheSameEveryRun checks two people with one name
+// and equal work in a place are listed in the same order however the tally
+// happens to be walked.
+func TestPlaceLeadsOrdersNamesakesTheSameEveryRun(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Build([]connector.Record{
+		{Kind: connector.KindPerson, Source: "git", Name: "Kim Lee", Email: "kim@a.com", Topics: []string{"ledger"}},
+		{Kind: connector.KindPerson, Source: "git", Name: "Kim Lee", Email: "kim@b.org", Topics: []string{"ledger"}},
+	})
+	for range 100 {
+		places := PlaceLeads(ix, map[string]map[string]float64{"pay": {"kim@a.com": 5, "kim@b.org": 5}},
+			map[string]float64{"kim@a.com": 5, "kim@b.org": 5}, 1, 3)
+		if got := places[0].Holders[0].ID; got != "kim@a.com" {
+			t.Fatalf("first holder = %s, want kim@a.com, the lower id", got)
+		}
+	}
+}
