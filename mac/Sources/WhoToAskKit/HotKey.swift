@@ -173,6 +173,14 @@ public final class ShortcutModel: ObservableObject {
     // start takes the shortcut when the switch is on.
     public func start() { apply() }
 
+    // reread reads the switch and the keys from defaults again, such as after a Reset removed them,
+    // and takes or gives back the shortcut to match.
+    public func reread() {
+        enabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
+        combo = Self.read(defaults) ?? .standard
+        apply()
+    }
+
     // setEnabled turns the shortcut on or off and keeps the choice.
     public func setEnabled(_ on: Bool) {
         enabled = on

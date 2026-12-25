@@ -188,8 +188,9 @@ extension ViewTests {
         }
 
         // Test 5: Clear Index keeps the History switch, the last look, the window's section, when
-        // Teams was signed in, the theme in use, and the custom themes, and says it deletes the
-        // history. Reset removes all six, and the switch is back on without being written.
+        // Teams was signed in, the theme in use, the custom themes, and the owl's shortcut, and says
+        // it deletes the history. Reset removes them all, and the switch is back on without being
+        // written.
         @Test func resetForgetsSwitch() async throws {
             #expect(SettingsView.clearSentence == "This deletes everything WhoToAsk has indexed on this Mac, with your "
                 + "pins, saved asks, pages, and history. Your tokens and picked folders stay, so Index Now can build "
@@ -197,7 +198,8 @@ extension ViewTests {
             #expect(SidebarItem.storeKey == SettingsModel.sectionKey)
             #expect(Set(SettingsModel.resetKeys) == [HistoryModel.keepKey, LastLook.key, SidebarItem.storeKey,
                                                      SettingsModel.teamsSignedInKey, "WhoToAskTheme",
-                                                     "WhoToAskCustomThemes"])
+                                                     "WhoToAskCustomThemes", ShortcutModel.enabledKey,
+                                                     ShortcutModel.comboKey])
             let defaults = try #require(UserDefaults(suiteName: "whotoask-test-\(UUID().uuidString)"))
             let dir = tempDir("whotoask-reset")
             defer { try? FileManager.default.removeItem(at: dir) }
@@ -212,6 +214,8 @@ extension ViewTests {
             defaults.set(Date(), forKey: SettingsModel.teamsSignedInKey)
             defaults.set("moss", forKey: "WhoToAskTheme")
             defaults.set(Data("[]".utf8), forKey: "WhoToAskCustomThemes")
+            defaults.set(false, forKey: ShortcutModel.enabledKey)
+            defaults.set(["code": 40, "modifiers": 9, "key": "K"], forKey: ShortcutModel.comboKey)
 
             await settings.clearIndex()
             for key in SettingsModel.resetKeys {
@@ -264,6 +268,39 @@ extension ViewTests {
             await model.reask()
             model.commit()
             #expect(kept == ["kafka"])
+        }
+
+        // Test 7: Reset puts the owl's shortcut back to a first install's: on, Control Option Space,
+        // and taken from the system. Clear Index leaves it as picked.
+        @Test func resetRestoresShortcut() async throws {
+            let defaults = try #require(UserDefaults(suiteName: "whotoask-test-\(UUID().uuidString)"))
+            let dir = tempDir("whotoask-reset")
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let settings = SettingsModel(
+                dir: dir, open: { try Core.open(dir: dir, key: "", secrets: CoreMemorySecrets(MemorySecrets())) },
+                secrets: MemorySecrets(), places: MemoryPlaces(), defaults: defaults)
+            let keys = MockHotKey()
+            let shortcut = ShortcutModel(defaults: defaults, registrar: keys) {}
+            let search = SearchModel(core: settings.core, defaults: defaults, opener: Opened().open)
+            let saved = SavedModel(core: settings.core)
+            let history = HistoryModel(core: settings.core, defaults: defaults)
+            let themes = ThemeStore(defaults: defaults)
+            AppModel.connect(settings, search: search, saved: saved, history: history, themes: themes,
+                             shortcut: shortcut)
+            let picked = KeyCombo(keyCode: 40, modifiers: [.command, .option], key: "K")
+            #expect(shortcut.set(picked))
+            shortcut.setEnabled(false)
+            #expect(keys.taken == nil)
+
+            await settings.clearIndex()
+            #expect(!shortcut.enabled && shortcut.combo == picked)
+
+            await settings.reset()
+            #expect(shortcut.enabled)
+            #expect(shortcut.combo == .standard)
+            #expect(keys.taken == .standard)
+            #expect(defaults.object(forKey: ShortcutModel.enabledKey) == nil)
+            #expect(defaults.object(forKey: ShortcutModel.comboKey) == nil)
         }
     }
 }

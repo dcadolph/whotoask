@@ -287,8 +287,8 @@ with a key the app makes on first launch and keeps in its Keychain. It is the ap
 index, and the sandbox keeps it from reading the command line's `~/.whotoask`.
 
 Reset WhoToAsk on the Privacy tab deletes the index, every token and site address, every picked
-folder and file, and the app's settings, custom themes and the theme in use among them. It asks
-first, and when custom themes exist its dialog says how many go with it, such as "Your 2 custom
+folder and file, and the app's settings, custom themes, the theme in use, and the owl's shortcut
+among them. The shortcut goes back to Control Option Space, turned on. It asks first, and when custom themes exist its dialog says how many go with it, such as "Your 2 custom
 themes are deleted too." Clear Index keeps themes.
 
 ### Themes

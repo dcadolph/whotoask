@@ -123,7 +123,8 @@ final class AppModel: ObservableObject {
         search = SearchModel(core: settings.core, openError: settings.lines.first) { NSWorkspace.shared.open($0) }
         saved = SavedModel(core: settings.core)
         history = HistoryModel(core: settings.core)
-        Self.connect(settings, search: search, saved: saved, history: history, themes: themes)
+        Self.connect(settings, search: search, saved: saved, history: history, themes: themes,
+                     shortcut: shortcut)
         shortcut.start()
         let tick = max(15, min(settings.refreshInterval / 4, 300))
         timer = Timer.scheduledTimer(withTimeInterval: tick, repeats: true) { [weak self] _ in
@@ -141,17 +142,19 @@ final class AppModel: ObservableObject {
 }
 
 extension AppModel {
-    // connect has search, saved, history, and themes follow every core and status settings opens.
+    // connect has search, saved, and history follow every core and status settings opens, and
+    // history, themes, and shortcut read their settings again after a Reset.
     static func connect(_ settings: SettingsModel, search: SearchModel, saved: SavedModel, history: HistoryModel,
-                        themes: ThemeStore) {
+                        themes: ThemeStore, shortcut: ShortcutModel) {
         settings.onCore = { [weak search, weak saved, weak history] core in
             search?.use(core)
             saved?.use(core)
             history?.use(core)
         }
-        settings.onReset = { [weak history, weak themes] in
+        settings.onReset = { [weak history, weak themes, weak shortcut] in
             history?.reread()
             themes?.reread()
+            shortcut?.reread()
         }
         search.onCommit = { [weak history] question in Task { await history?.record(question) } }
         settings.onSample = { [weak search] sample in search?.sample = sample }

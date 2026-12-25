@@ -62,6 +62,11 @@ extension Hosted {
 }
 
 extension Element {
+    // read says something reads the app's elements, since SwiftUI lists them only then.
+    static func read() {
+        NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+    }
+
     // all lists everything window shows, as VoiceOver walks it.
     static func all(in window: NSWindow) -> [Element] {
         var found: [Element] = []
@@ -202,7 +207,7 @@ final class WindowBench {
     // size is the window's content size.
     let size: NSSize
     // owl is the owl's search.
-    private let owl: SearchModel
+    let owl: SearchModel
     // saved holds the pins, saved asks, and pages.
     let saved: SavedModel
     // themes holds the theme in use.
@@ -212,8 +217,10 @@ final class WindowBench {
     // dir is the walk's own data directory, removed by close.
     private let dir: URL
 
-    // init sets up index in a new directory and opens the window over it at size.
-    init(_ index: WalkIndex, size: NSSize) throws {
+    // init sets up index in a new directory and opens the window over it at size. places and secrets
+    // are what Settings holds, for a test that reads its own sources.
+    init(_ index: WalkIndex, size: NSSize, places: MemoryPlaces = MemoryPlaces(),
+         secrets: MemorySecrets = MemorySecrets()) throws {
         self.size = size
         dir = tempDir("whotoask-walk")
         let dir = dir
@@ -224,8 +231,8 @@ final class WindowBench {
         if index == .sealed { try Self.seal(dir, key: key) }
         defaults = try #require(UserDefaults(suiteName: "whotoask-test-\(UUID().uuidString)"))
         settings = SettingsModel(
-            dir: dir, open: { try Core.open(dir: dir, key: key, secrets: CoreMemorySecrets(MemorySecrets())) },
-            secrets: MemorySecrets(), places: MemoryPlaces(), defaults: defaults, sampleDir: try sampleCompany.get(),
+            dir: dir, open: { try Core.open(dir: dir, key: key, secrets: CoreMemorySecrets(secrets)) },
+            secrets: secrets, places: places, defaults: defaults, sampleDir: try sampleCompany.get(),
             loginItem: MockLoginItem())
         try #require(settings.core != nil, "\(settings.lines)")
         owl = SearchModel(core: settings.core, defaults: defaults, opener: opened.open)
@@ -235,7 +242,8 @@ final class WindowBench {
         saved = SavedModel(core: settings.core)
         history = HistoryModel(core: settings.core, defaults: defaults)
         themes = ThemeStore(defaults: defaults)
-        AppModel.connect(settings, search: owl, saved: saved, history: history, themes: themes)
+        AppModel.connect(settings, search: owl, saved: saved, history: history, themes: themes,
+                         shortcut: ShortcutModel(defaults: defaults, registrar: MockHotKey()) {})
         gate.stand(before: search)
         reads.stand(before: person, record)
         Unfinished.watch
@@ -271,8 +279,7 @@ final class WindowBench {
             }, presence: { [weak self] in self?.presence.append($0) })
         let read = KeysReader { [weak self] in self?.keys = $0 }
         hosted = host(AnyView(view.background(read)), size: size, style: [.titled, .closable, .resizable, .fullSizeContentView])
-        // SwiftUI lists its elements only once something says it reads them.
-        NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+        Element.read()
     }
 
     // shut closes the window and takes its view down, as the system does.

@@ -461,6 +461,7 @@ public final class SettingsModel: ObservableObject {
     // a first install. Clear Index keeps them.
     public static let resetKeys = [
         HistoryModel.keepKey, LastLook.key, sectionKey, teamsSignedInKey, ThemeStore.themeKey, ThemeStore.customKey,
+        ShortcutModel.enabledKey, ShortcutModel.comboKey,
     ]
     // teamsSignedInKey is the UserDefaults key the time of the last Teams sign-in is kept under,
     // so a read refused before it no longer asks for another.
