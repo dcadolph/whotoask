@@ -5,7 +5,9 @@ walkthrough, start with [GETTING_STARTED.md](GETTING_STARTED.md) instead.
 
 ## Global flags
 
-Every command accepts these.
+Every command takes these. `--json`, `--human`, and `--pretty` steer commands that
+print a result. `version`, `vault keygen`, `schedule --status`, and
+`forget --excluded` always print plain text, and `archive status` always prints JSON.
 
 | Flag         | Default     | What it does                                        |
 | ------------ | ----------- | --------------------------------------------------- |
@@ -17,7 +19,8 @@ Every command accepts these.
 
 Without `--human` or `--json`, output is human-readable at a terminal and JSON
 when piped or redirected, so a person reads a clean answer and a script gets the
-same machine format as before.
+same machine format as before. Color is off when `NO_COLOR` is set or `TERM` is
+`dumb`.
 
 ## Sources
 
@@ -42,11 +45,13 @@ into one index with `--merge`. People join across sources by email, or by an
 
 Dated sources decay: see [recency](#recency). Undated sources describe the
 present and keep full weight. Bot accounts (dependabot and friends) are
-skipped in the git and github sources.
+skipped in the git and github sources, and apps in the jira and confluence
+sources.
 
 A `--repo-path` that cannot be read is logged and skipped. When every path is
 skipped the git source fails, even under `--merge`, and the existing index is
-left as it was.
+left as it was. A read of any other source that gets nothing it was asked for
+fails the same way, and what the source held is kept.
 
 With `--episodes`, five of them also record the past work behind the graph, which
 is what [`whotoask recall`](#whotoask-recall) points back at: Slack threads and runs
@@ -82,7 +87,7 @@ With `--merge`, what a run replaces depends on the source:
 | `--source`          | `org-csv` | all        | Which source to ingest.                          |
 | `--merge`           | off       | all        | Add to the existing index instead of replacing. Re-indexing an incremental source this way fetches only what changed. |
 | `--full`            | off       | git, jira, confluence, github, slack, teams | With `--merge`, re-read everything and recompact instead of only what changed. |
-| `--allow-shrink`    | off       | all        | Accept a source returning far less than last time, otherwise refused as a truncated read. |
+| `--allow-shrink`    | off       | all        | Accept a source returning far less than last time, or nothing, or without a repository or channel the index holds. Otherwise refused as a truncated read. |
 | `--aliases`         |           | all        | JSON alias file joining one person across sources. |
 | `--half-life-days`  | `180`     | all        | Days for a dated record's weight to halve; `0` disables decay. |
 | `--changes-file`    |           | all        | Write the joiner and leaver diff as JSON.        |
@@ -107,7 +112,7 @@ With `--merge`, what a run replaces depends on the source:
 | `--jira-url`        |           | jira       | Site URL; or `WHOTOASK_JIRA_URL`.                  |
 | `--max-issues`      | `1000`    | jira       | Cap issues read.                                 |
 | `--jira-server`     | `false`   | jira       | Self-hosted Server/DC (v2 API, bearer/anonymous).|
-| `--confluence-space`|           | confluence | Space key, repeatable.                           |
+| `--confluence-space`|           | confluence | Space key, repeatable. A key that names no space is reported and never widens the read. |
 | `--confluence-url`  |           | confluence | Site URL; or `WHOTOASK_CONFLUENCE_URL` (falls back to the Jira URL). |
 | `--confluence-cql`  |           | confluence | CQL query; overrides `--confluence-space`.       |
 | `--max-pages`       | `2000`    | confluence | Cap pages read.                                  |
@@ -115,7 +120,7 @@ With `--merge`, what a run replaces depends on the source:
 | `--repo-path`       |           | git        | Local repository root, repeatable.               |
 | `--git-since-days`  | `365`     | git        | History window in days.                          |
 | `--git-until-days`  | `0`       | git        | Stop the window short of today, for a past view. |
-| `--max-commits`     | `2000`    | git        | Commit cap per repository.                       |
+| `--max-commits`     | `2000`    | git        | Commit cap per repository. The newest are kept.  |
 | `--git-workers`     | machine   | git        | Commits diffed at once; a walk's whole cost.     |
 
 ### Incremental re-indexing
@@ -144,20 +149,26 @@ keeping everyone it did not re-read. Where each read stopped is kept in
   once. An archived channel is read for its people and history, and is never offered
   as a place to ask.
 - Git resumes from the last commit it read, per repository, rather than from a
-  time. A pull request branched three weeks ago and merged today carries
-  three-week-old dates, so a time would step straight over it. Reading two years
+  time. It reads every commit that was not in the history of that commit, so a
+  pull request branched three weeks ago and merged today is read whatever dates
+  it carries. Reading two years
   of a large repository takes minutes and a refresh takes about a second, since
-  almost nothing is new. A history that has been rewritten no longer contains
-  the commit, which is the signal to read the window again, and a window ending
+  almost nothing is new. A history that has been rewritten, or another branch,
+  no longer contains the commit. That is the signal to read the window again, and
+  every repository of that run is then read whole and replaces what it gave
+  before. A window ending
   short of today records no position at all: its newest commit is not the tip,
   so resuming there would skip everything in between.
 
-A channel or repository that could not be read, because of rate limiting or an
-outage, is skipped and named in the output. It keeps its own position, so the
+A channel or repository that could not be read, because of rate limiting, an
+outage, or a missing scope, is skipped and named in the output. It keeps its own position, so the
 next run reads it from where it really stopped and nothing posted there in
 between is lost. A channel or repository with no position yet, such as a channel
 the bot was just invited to, is read over the whole window the first time it is
-seen.
+seen. A full read that could not read something the index holds does not replace
+the source. It adds what is new elsewhere, and the full read is tried again a day
+later. Once that repository or channel has been out of reach for a week, the full
+read goes ahead without it.
 
 An item edited after it was read is counted again on each edit, so a `--merge`
 run reads the source in full once the last full read is more than seven days
@@ -186,7 +197,10 @@ skips it. A run that failed is retried on the next refresh. `whotoask index
 
 Install a launchd agent that runs `whotoask refresh` every Sunday at 3am, so the
 graph stays current without remembering to. macOS only; on other systems run
-`whotoask refresh` from cron. Logs go to ~/Library/Logs/whotoask-refresh.log.
+`whotoask refresh` from cron. Logs go to `~/Library/Logs/whotoask-refresh.log`,
+which names people who joined or left. launchd does not read your shell profile,
+so the refresh sees only credentials saved to your keychain, and it cannot open
+an encrypted index. `--install` warns when either applies.
 
 ## whotoask connect
 
@@ -210,7 +224,9 @@ line for it.
 
 With no argument it shows a menu of every source, marked configured or not. With a
 source (`org-csv`, `matters`, `codeowners`, `git`, `slack`, `teams`, `github`, `jira`,
-`confluence`, `pagerduty`, or `graph`) it sets up just that one.
+`confluence`, `pagerduty`, or `graph`) it sets up just that one. A path at a prompt
+may start with `~`. Quote one that holds a space. `--forget` fails and names the
+credential when the keychain refuses to answer.
 
 ## whotoask vault
 
@@ -224,8 +240,9 @@ your people graph. Encryption turns on whenever a key is configured, through
     whotoask vault decrypt    # rewrite the index back to plain JSON
 
 With a key set, every `whotoask index` write is encrypted and every read decrypts.
-`encrypt` and `decrypt` rewrite every store beside the index too: the
-conversations, facts, feedback, and the change log, and `status` reports each.
+`encrypt` and `decrypt` rewrite every store beside the index too, as
+[PRIVACY.md](PRIVACY.md) lists them, and `status` reports each. One that was cut
+short is finished by running it again.
 Piped or with `--json`, `status` prints the key's source (never the key) and
 each store's name, path, and state: `encrypted`, `plain`, or `absent`.
 Reading an encrypted index without the key fails rather than exposing anything. See
@@ -251,14 +268,19 @@ Answers a question from the index.
 Modes: `keyword` needs no model and always works. `semantic` blends meaning with
 your exact words, using embeddings built with `index --embed`, so a paraphrase
 can find what the words alone would miss without losing the matches the words
-already had. `llm` retrieves candidates, then lets a model set their order.
+already had. `llm` retrieves candidates by your words, and by meaning too when the
+index has embeddings, then lets a model set their order. A person the question
+names comes first in every mode.
 WhoToAsk writes the short summary locally from that order, and the model cannot
 invent people. The default provider is a local Ollama server. The `anthropic`
 (Claude), `openai`, and `gemini` providers are cloud models gated by the egress
 policy: strict refuses them, `--policy redacted` sends the question and
-anonymized numbered candidates (people as title, team, and matched terms;
-channels as matched terms only) and writes the summary locally, and
-`--policy open` sends candidates as-is. The `openai` provider also speaks to any
+anonymized numbered candidates (people as title, team, and the words of your
+question they matched; channels as those words only) and writes the summary
+locally. People in the index named in a title or team name are replaced with
+`[name]`. A single name that is also a subject or a common job word, such as Lead,
+stays. `--policy open` sends candidates as-is. When a model fails, `ask` still
+answers and prints the cause on stderr. The `openai` provider also speaks to any
 compatible server via `--openai-url`; a local one, such as LM Studio, needs no
 policy opt-in, while a remote one needs `--policy open`.
 
@@ -561,6 +583,7 @@ tokens and no network.
 | `--codeowners`     |                        | CODEOWNERS file or a repo root holding one.     |
 | `--out`            | `whotoask-assessment-<date>` | Output directory.                           |
 | `--git-since-days` | `730`                  | How far back to read git history.               |
+| `--max-commits`    | `100000`               | Commit cap per repository. The newest are kept. |
 
 Pointing it at a GitHub repository with `--github-repo` reads who reviewed
 each change, and credits them with the directories that pull request touched
@@ -706,15 +729,15 @@ exactly what you name.
 
 Records, reviews, and clears votes on answers.
 
-    whotoask feedback record QUESTION --person ID (--helpful | --not-helpful)
+    whotoask feedback record QUESTION --person PERSON (--helpful | --not-helpful)
     whotoask feedback record QUESTION --channel NAME (--helpful | --not-helpful) \
       [--comment TEXT]
     whotoask feedback list [--query Q | --channel NAME]
-    whotoask feedback clear (--query Q | --person ID | --channel NAME | --all)
+    whotoask feedback clear (--query Q | --person PERSON | --channel NAME | --all)
 
 | Flag            | Applies to     | What it does                                    |
 | --------------- | -------------- | ----------------------------------------------- |
-| `--person`      | record, clear  | Person identifier from the answer.              |
+| `--person`      | record, clear  | Person from the answer, by name, email, or id. A name that matches nobody or several people is refused. |
 | `--channel`     | all            | Channel name from the answer.                   |
 | `--query`       | list, clear    | Match votes for this exact question.            |
 | `--helpful`     | record         | The result answered the question.               |
@@ -760,7 +783,7 @@ was written to be read by someone fixing the product.
 
 An organization can pin even this manual path off with
 `"feedback_bundle": "deny"` in its policy file; the lock enforces what a
-promise only asserts. `whotoask feedback summary` shows the same arithmetic in
+promise only asserts. `--out` names the file, `whotoask-feedback.json` by default. `whotoask feedback summary` shows the same arithmetic in
 place without writing anything.
 
 ## whotoask forget
@@ -785,13 +808,17 @@ are deleted, conversations where they were the only participant are
 forgotten, the change log stops naming them, every feedback vote cast on
 them is deleted, and if they were the record tied to you in `self.json`, that
 tie goes too. A conversation with other participants keeps its pointer and
-loses its searchable words. A vote cast on somebody else keeps its question and
-comment, which can name the person.
+loses its searchable words. A manager column that gives their full name is
+cleared, now and on later reads. A vote cast on somebody else keeps its question
+and comment, which can name the person. What other people wrote stays and can
+still name the person, such as a channel's topic, a conversation's title, or a
+word a coworker used.
 
 Every identifier the person was known by goes on the exclusion list in
 `excluded.json`, so re-indexing a source that still holds them leaves them out,
 and anyone a later join ties to one of those identifiers is purged whole. The
-list holds a salted hash of each identifier, never the identifier. The salt sits
+list holds a salted hash of each identifier and of their full name, never either
+one as written. The salt sits
 in the same file, so anyone holding the file can test a guess. `--allow` takes a
 person off the list, and the next index brings them back if a source still holds
 them.
@@ -811,7 +838,9 @@ Anything else declines and leaves every file in place.
 Files whotoask did not write stay, and the data directory is removed only when
 the wipe leaves it empty, so `--data-dir` pointed at a shared directory never
 loses anything else. Environment variables and a scheduled refresh are out of
-its reach, and it names any that remain.
+its reach, and it names any that remain. If the keychain refuses, wipe fails and
+names the credentials that may remain. Where no keychain answers, such as on a
+server, it says so.
 
 | Flag    | Default | What it does         |
 | ------- | ------- | -------------------- |
@@ -832,8 +861,8 @@ the index so it survives re-indexing. Relations are `owned_by`, `not_owned_by`,
 relation is refused. An `import` with `--source` replaces that source's facts, so
 it is the whole of what the source currently asserts, which makes a catalog easy
 to pipe in with `curl ... | jq ... | whotoask fact import --source catalog -`.
-Recorded facts also appear alongside `whotoask ask` answers when they mention a
-term from the question.
+Recorded facts also appear alongside `whotoask ask` answers when they share a word
+with the question, common words aside.
 
 ## whotoask directory
 
@@ -893,8 +922,8 @@ by host.
 Diagnose configuration and index problems and print the fix for each. It checks
 that the index loads, is non-empty, and is fresh, whether it carries vectors and
 is encrypted at rest, which connector credentials are set, and how many declared
-owners have no work recorded against them. Every problem
-prints the exact command that resolves it, and `doctor` exits nonzero when
+owners have no work recorded against them. Every problem prints how to fix it, as
+a command to run where one command does it, and `doctor` exits nonzero when
 something stops whotoask from answering, so it works as a gate in a script.
 Piped or with `--json`, it prints `{"findings": [...]}`, one entry per check
 with its `name`, `level` (`ok`, `warn`, or `fail`), `detail`, and `fix`.
@@ -921,7 +950,8 @@ result has feedback buttons, except on a public server: there anyone could
 vote, and votes reorder answers from the shared index, so a server marked public records
 no votes and shows no buttons. Connections are bounded (30s read, 90s
 write, 2min idle) so slow or stalled clients cannot pile up on a shared
-box.
+box. The mode hints name the model's host when it is not this machine and say what
+it is sent. On a server shared with a token, My team and recall are off.
 
 ## whotoask demo
 
@@ -939,13 +969,15 @@ Without `--repo` it builds a simulated company across eight sources, which
 covers the conversation and ticket sources a git-only run has nothing to say
 about. Sample data only; it is discarded when the demo stops.
 
-Takes the same flags as `serve`, plus four of its own.
+Takes the same flags as `serve`, plus six of its own.
 
 | Flag            | What it does                                                       |
 | --------------- | ------------------------------------------------------------------ |
 | `--repo`        | Read a real repository instead of the simulation. Repeatable. Reads git only, so the recall view stays off: git records what changed, not what was said. |
 | `--max-commits` | Commits to read per repository with `--repo`, 4000 by default, which keeps a large repository starting in seconds. |
 | `--big`         | Simulate a company of 200 people rather than the small sample, which is what to look at to judge how whotoask reads at a real size. |
+| `--embed`       | Generate embeddings with `--save-index`, so the saved index answers in semantic mode. Needs Ollama. |
+| `--open`        | Open the demo in a browser on start, on by default. `--open=false` leaves it closed. |
 | `--save-index`  | Write the simulated company to a directory as a real index and exit, so the other commands can be run against it. |
 
 ## whotoask mcp
@@ -987,8 +1019,9 @@ reconnects with backoff.
 
     whotoask version
 
-Prints the version stamped at build time. Release binaries carry the tag; a plain
-`go build` or `go install` prints `dev`.
+Prints the version stamped at build time. Release binaries carry the tag. A plain
+`go build` or `go install` prints the module version Go records, or `dev` when it
+records none.
 
 ## Environment variables
 
@@ -1019,7 +1052,7 @@ override a stored value.
 | `WHOTOASK_ANTHROPIC_KEY`        | llm anthropic provider | Claude API key.                       |
 | `WHOTOASK_OPENAI_KEY`           | llm openai provider    | OpenAI-compatible API key.            |
 | `WHOTOASK_GEMINI_KEY`           | llm gemini provider    | Gemini API key.                       |
-| `WHOTOASK_SERVE_TOKEN`          | serve, demo        | Bearer token; required to bind beyond localhost. |
+| `WHOTOASK_SERVE_TOKEN`          | serve, demo        | Bearer token; required to bind beyond localhost. The simulated demo ignores it. |
 | `WHOTOASK_POLICY_FILE`          | all commands       | Extra policy file; a locked `/etc/whotoask/policy.json` overrides it. |
 | `WHOTOASK_INDEX_KEY`            | index encryption   | Base64 32-byte key that enables at-rest encryption. |
 | `WHOTOASK_INDEX_PASSPHRASE`     | index encryption   | Passphrase for at-rest encryption; prompted if unset on a terminal. |
@@ -1096,15 +1129,18 @@ A topic reason can note that the person's record on it has no recent activity.
 Being the lead on record is not the same as still being in it: measured against
 a real repository, the lead on record of two subjects in five had already
 stopped touching them, and such a lead was less than half as likely to still
-hold the subject six months on. Sources that cannot
-say what was recent claim nothing either way.
+hold the subject six months on. The note appears when every source that dates the
+person's work on the subject dates it more than 180 days ago. A source that holds
+the subject without a date, such as CODEOWNERS or an on-call, claims nothing
+either way and keeps the note from being said.
 
 A term that matches nothing falls back to fuzzy matching: the closest indexed
-term within one edit (four-letter terms and up) or two edits (seven and up)
-scores instead, at a penalty per edit so an exact match is always listed above a
+term within one edit (words of four letters and up) or two edits (nine letters and
+up, and two swapped letters count as two) scores instead, at a penalty per edit so an exact match is always listed above a
 corrected one. A corrected term says so in the reasons and names what it
 was read as, e.g. `terraform (topic, read for "terrafrom")`, so a lucky save can
-be told from a wrong guess.
+be told from a wrong guess. A synonym the question brings in is matched as it is,
+never corrected.
 
 ## Recency
 
@@ -1125,8 +1161,9 @@ permits nothing beyond a local model server; non-local `--ollama-url` and
 `redacted` permits only the known provider hosts (`api.anthropic.com`,
 `api.openai.com`, `generativelanguage.googleapis.com`) and strips identifiers:
 the question goes out as typed,
-people leave as numbered roles (title, team, matched terms), channels leave as
-numbered matched terms with no names or topics, the model returns numbers, and
+people leave as numbered roles (title, team, and the words of the question they
+matched, with people in the index named in a title or team replaced by `[name]`),
+channels leave as numbers with only those words and no names or topics, the model returns numbers, and
 the summary is written locally. `open` sends full candidate detail to any
 host. The policy does not gate indexing, which talks only to the sources you
 name with your tokens when you run `whotoask index`, or the bot posting answers
@@ -1190,7 +1227,9 @@ rejected token or a host that cannot be reached, is saved on each of them.
 sources, or of all of them when `sources` is empty. One run failing, such as
 on an expired token, does not stop the others: the answer is `{"ok",
 "results", "log"}`, each result naming its source, scope, time, and error,
-and `ok` is false when any failed. `onItsOwn` says no person asked for the run,
+and `ok` is false when any failed. A run whose source is read at most once a day and
+was read since is listed in `held`, with its source, scope, and when it is read
+again, and has no result. `onItsOwn` says no person asked for the run,
 and `offline` that the host had no network when it started. The call returns an error only when nothing
 could run, such as when nothing was ever indexed. Questions asked while either
 call runs answer from the index as it was until the new one is loaded.
@@ -1198,7 +1237,10 @@ call runs answer from the index as it was until the new one is loaded.
 `Wipe(dir)` is a function, not a handle method, so a lost key never blocks
 it. It deletes the files `whotoask wipe` deletes and then the directory when it
 is left empty, and returns `{"removed": [...]}`. Credentials in the app's own
-Keychain are the app's to delete.
+Keychain are the app's to delete. `ClearIndex(dir, key)` deletes what `Wipe`
+deletes except the exclusion list, and returns `removed`, `excluded`, how many
+people the list keeps out, and `list_lost`, true when the key could not open the
+list and it was deleted too.
 
 | Call                             | Returns                                                     |
 | -------------------------------- | ----------------------------------------------------------- |
@@ -1213,6 +1255,7 @@ Keychain are the app's to delete.
 | `Handle.Index(src, flags, now)`  | The source, its refresh scope, and the progress log.        |
 | `Handle.Refresh(srcs, now)`      | Each replayed run with its result, and the progress log.    |
 | `Wipe(dir)`                      | The files it removed from the data directory.               |
+| `ClearIndex(dir, key)`           | The files it removed, and how many people stay kept out.    |
 
 ## Files
 
@@ -1220,16 +1263,16 @@ Everything lives under `--data-dir` (default `~/.whotoask`):
 
 | File            | What it holds                                                                    |
 | --------------- | -------------------------------------------------------------------------------- |
-| `index.json`    | The graph, postings, embeddings, aliases, and a capped Slack text sample per person. |
+| `index.json`    | The graph, channel topics, search terms, embeddings, and aliases. No message text. |
 | `feedback.json` | Votes and the queries behind them, kept apart so they survive re-indexing. Encrypted with the same key as the index. |
 | `changes.json`  | Who and what joined or left in each of the last 100 index runs that changed anything, stamped with the run's time. A first index logs nothing. Encrypted with the same key as the index. |
 | `episodes.json` | Past conversations: who took part, where, when, the link back, and matched terms. Written by `whotoask index --episodes`, and by `whotoask connect`, which records conversations as a matter of course. Holds the words themselves only after an `--archive` index. Encrypted with the same key as the index. |
 | `index.sources.json` | The per-source records the index was built from, redacted to stemmed terms, so a `--merge` rebuilds without re-reading every source. Encrypted with the same key as the index. |
 | `index.state.json` | Where each source's last read stopped, for each scope and for each channel or repository within it, so a `--merge` fetches only what changed. Encrypted with the same key as the index. |
 | `refresh.json` | The flags each source and scope was last indexed with, when each last ran, why its last try failed, and whether the source is marked as failed, so a refresh replays them. Encrypted with the same key as the index. |
-| `excluded.json` | The people `forget` removed, as HMAC-SHA256 hashes of each identifier under a random per-install salt, so every index leaves them out. Encrypted with the same key as the index. |
+| `excluded.json` | The people `forget` removed, as HMAC-SHA256 hashes of each identifier and of their full name under a random per-install salt, so every index leaves them out. Encrypted with the same key as the index. |
 | `self.json` | Which record in the index is yours: the person a GitHub, Jira, or Confluence token named on its last index run, and any record picked by hand in the app, with when. Encrypted with the same key as the index. |
 | `stale.json` | The subjects you marked out of date in the app, each with when. It holds subject names only, and only that subject's own page reads it. No ranking, count, command, or export does. Encrypted with the same key as the index. |
 | `saved.json` | Your pins, saved asks, and pages from the app. Subject and channel names and questions only, never a person. Encrypted with the same key as the index. |
-| `history.json` | Questions you asked in the app, each with when, unless History is off. A question that names a person is never kept. Encrypted with the same key as the index. |
+| `history.json` | Questions you asked in the app, each with when, unless History is off. A question that holds a person's name is not kept. A first name of one or two letters on its own is not recognized. Encrypted with the same key as the index. |
 | `hosts.json` | The hosts each source contacted in its last 30 runs: the source, when each run started, and each host by name, marked failed when no request to it got an answer. No path, query, port, token, or anything a host sent back. Encrypted with the same key as the index. |
