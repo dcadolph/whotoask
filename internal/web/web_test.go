@@ -1964,7 +1964,9 @@ func TestTheStoryWalksAllThreeQuestions(t *testing.T) {
 		".chips",             // why: the reasons are the ranking
 		"#recall-list .card", // how it was solved last time
 		"#exp-dep-result",    // what leaves if they leave
-		"go install",         // the close points at installing
+		// The close installs from the main branch: with no /v5 in the module path, @latest
+		// is an old release.
+		"go install github.com/dcadolph/whotoask@main",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the story never reaches %q", want)
