@@ -79,6 +79,9 @@ to yourself: the demo serves with no token, so a publicly reachable one with a k
 set becomes an open relay to your paid account.`,
 		Args: noArgs("repo"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := checkMode(cfg.mode, cfg.provider); err != nil {
+				return err
+			}
 			cfg.memoryKey = true
 			if len(repoPaths) > 0 {
 				return demoRepo(cmd, opts, cfg, repoPaths, maxCommits, open)

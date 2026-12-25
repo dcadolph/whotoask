@@ -98,6 +98,9 @@ carry the token as a bearer header or a token query parameter, which sets a
 session cookie. Put TLS in front of it for anything beyond a trusted network.`,
 		Args: noArgs(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := checkMode(cfg.mode, cfg.provider); err != nil {
+				return err
+			}
 			ix, err := opts.loadIndex(cmd)
 			if err != nil {
 				return noIndexError(err)
@@ -185,7 +188,27 @@ func serveWeb(cmd *cobra.Command, opts *options, eng *engine.Engine, store *feed
 	if err != nil {
 		return err
 	}
-	return listenAndServe(cmd, handler, cfg.addr)
+	return listenAndServe(cmd, handler, cfg.addr, func(addr string) {
+		if cfg.onListen != nil {
+			cfg.onListen(addr, token)
+		}
+	})
+}
+
+// checkMode refuses an answer mode or a provider that does not exist, so a server
+// says so when it starts and not when the first question arrives.
+func checkMode(mode, provider string) error {
+	switch mode {
+	case "", "keyword", "semantic", "llm":
+	default:
+		return fmt.Errorf("%w: mode %q (want keyword, semantic, or llm)", ErrBadArgs, mode)
+	}
+	switch provider {
+	case "", "ollama", "anthropic", "openai", "gemini":
+	default:
+		return fmt.Errorf("%w: provider %q (want ollama, anthropic, openai, or gemini)", ErrBadArgs, provider)
+	}
+	return nil
 }
 
 // webAskFn answers one web question, falling back to the server's mode and

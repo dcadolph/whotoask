@@ -301,3 +301,25 @@ func TestPagesNameTheOperatorOnlyToThem(t *testing.T) {
 		}
 	}
 }
+
+// TestServersRefuseUnknownModes checks that a server started with a mode or provider that
+// does not exist says so at once.
+func TestServersRefuseUnknownModes(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Args string
+		Want string
+	}{
+		{"serve --mode bogus", `mode "bogus"`},                             // Test 0: The web UI.
+		{"demo --open=false --mode bogus", `mode "bogus"`},                 // Test 1: The demo.
+		{"bot --mode bogus", `mode "bogus"`},                               // Test 2: The Slack bot.
+		{"demo --open=false --provider bogus", `provider "bogus"`},         // Test 3: A provider.
+		{"serve --mode llm --provider bogus --addr x", `provider "bogus"`}, // Test 4: Ahead of the address.
+	}
+	for testNum, test := range tests {
+		_, _, err := runCmd(t, append(strings.Fields(test.Args), "--data-dir", t.TempDir())...)
+		if !errors.Is(err, ErrBadArgs) || !strings.Contains(err.Error(), test.Want) {
+			t.Errorf("test %d: whotoask %s: err = %v, want it to refuse %s", testNum, test.Args, err, test.Want)
+		}
+	}
+}
