@@ -138,17 +138,22 @@ func addWebFlags(cmd *cobra.Command, cfg *webConfig, defaultAddr string) {
 		"How hard votes move the order: off, low, normal, or high.")
 }
 
+// operatorAlone reports whether a caller can only be the person running whotoask: a
+// loopback bind with no token. A token means the server is shared, whether directly
+// or behind a proxy that forwards to loopback. The demo counts too, since the person
+// it answers for is sample data.
+func operatorAlone(cfg webConfig, token string) bool {
+	return token == "" && (loopbackAddr(cfg.addr) || cfg.public)
+}
+
 // recallFn returns the web recall handler, or nil when recall is unavailable.
 // An answer is for the user's own record, bound here when the server starts, so
 // a request names no one. The web app cannot prove who is asking: a serve token gates the server, not one person's
 // history, and one token cannot tell two people apart. So recall is served
-// only where the caller can only be the person running whotoask: a loopback bind
-// with no token. A token means the server is shared, whether directly or
-// behind a proxy that forwards to loopback, and recall stays off. The demo is
-// the exception: its history is sample data, so it serves recall openly.
+// only where the caller can only be the person running whotoask.
 func recallFn(eng *engine.Engine, cfg webConfig, token string) web.RecallFunc {
 	store := cfg.episodes
-	if store == nil || store.Len() == 0 || token != "" || (!loopbackAddr(cfg.addr) && !cfg.public) {
+	if store == nil || store.Len() == 0 || !operatorAlone(cfg, token) {
 		return nil
 	}
 	res := eng.Recaller(store)
@@ -244,15 +249,21 @@ func webHandler(
 	// command-line view, which is worse than not signing it.
 	sealer := attestFn(ix, opts, cfg.memoryKey, cmd.ErrOrStderr())
 
+	// The pages call one record "me", so on a shared server they get none: a visitor
+	// is not the operator.
+	var me model.ID
 	var meName string
-	if p := ix.Graph.People[cfg.me]; p != nil {
+	if operatorAlone(cfg, token) {
+		me = cfg.me
+	}
+	if p := ix.Graph.People[me]; p != nil {
 		meName = p.Name
 	}
 	return web.Handler(web.Config{
 		Ask: ask, Feedback: vote, Person: person, Version: version, AuthToken: token,
 		LocalOnly: localOnlyServe(token, cfg.public, cfg.addr),
 		Directory: &dir, Modes: modes, Recall: recallFn(eng, cfg, token),
-		Me: string(cfg.me), MeName: meName,
+		Me: string(me), MeName: meName,
 		Search:   eng.Search,
 		Exposure: webExposureFn(ix, cfg.places),
 		Brief:    webBriefFn(ix, opts),

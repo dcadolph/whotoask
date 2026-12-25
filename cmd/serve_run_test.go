@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/feedback"
+	"github.com/dcadolph/whotoask/internal/index"
+	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/resolve"
 	"github.com/dcadolph/whotoask/internal/simorg"
@@ -254,5 +257,47 @@ func TestWebAskFnFallsBack(t *testing.T) {
 	}
 	if _, err := ask(context.Background(), "billing retries", "nosuch", "", 5); err == nil {
 		t.Error("ask with an unknown mode: want error, got nil")
+	}
+}
+
+// TestPagesNameTheOperatorOnlyToThem checks that the pages carry the operator's own
+// record for the person at this machine, and nobody's once a token shares the server.
+func TestPagesNameTheOperatorOnlyToThem(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Graph.People["ann@x.com"] = &model.Person{ID: "ann@x.com", Name: "Ann Vale"}
+	eng := engine.New(ix, policy.Default())
+	tests := []struct {
+		Addr  string
+		Token string
+		Want  bool
+	}{{ // Test 0: Only this machine can ask.
+		Addr: "127.0.0.1:8765", Want: true,
+	}, { // Test 1: A shared server.
+		Addr: "0.0.0.0:8765", Token: "secret",
+	}, { // Test 2: A shared server behind a proxy on this machine.
+		Addr: "127.0.0.1:8765", Token: "secret",
+	}}
+	for testNum, test := range tests {
+		cfg := webConfig{addr: test.Addr, me: "ann@x.com", memoryKey: true}
+		h, err := webHandler(newRootCmd(), &options{}, eng, nil, cfg, test.Token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, page := range []string{"/", "/orgchart"} {
+			req := httptest.NewRequest(http.MethodGet, page, nil)
+			req.Host = "127.0.0.1:8765"
+			req.Header.Set("Authorization", "Bearer "+test.Token)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("test %d: GET %s: status %d", testNum, page, rec.Code)
+			}
+			body := rec.Body.String()
+			got := strings.Contains(body, "Ann Vale") || strings.Contains(body, "ann@x.com")
+			if got != test.Want {
+				t.Errorf("test %d: %s names the operator = %v, want %v", testNum, page, got, test.Want)
+			}
+		}
 	}
 }
