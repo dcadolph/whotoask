@@ -635,7 +635,7 @@ func (s *Semantic) Resolve(ctx context.Context, query string, limit int) (Answer
 	words, wordsGone := s.ix.SearchSplit(query, pool)
 	named, namedGone := index.SplitDeparted(nameMatch(s.ix, query, limit, words, wordsGone))
 	meaning, meaningGone := s.ix.SemanticPeopleSplit(vec, pool)
-	subjects, subjectsGone := index.SplitDeparted(s.topicPeople(vec, pool))
+	subjects, subjectsGone := s.topicPeople(vec, pool)
 	people := withNamed(named, fusePeople(words, meaning, subjects, limit), limit)
 	departed := withNamed(namedGone, fusePeople(wordsGone, meaningGone, subjectsGone, limit), limit)
 	channels := fuseChannels(s.ix.SearchChannels(query, pool), s.ix.SemanticChannels(vec, pool), limit)
@@ -661,29 +661,38 @@ const (
 // everything they ever said, so a question in somebody else's words lands
 // nowhere near it; a subject's vector describes one thing, and who owns that
 // subject is a fact the index computed without any model at all.
-func (s *Semantic) topicPeople(vec []float32, limit int) []model.Match {
-	var out []model.Match
+//
+// The active and the deactivated are taken apart, each up to
+// topicSubjectExperts, so people who have left never take the places of the
+// ones who can still be asked.
+func (s *Semantic) topicPeople(vec []float32, limit int) (people, departed []model.Match) {
 	seen := make(map[model.ID]bool)
 	for _, tid := range s.ix.SemanticTopics(vec, topicSubjects) {
 		sim := s.ix.TopicSimilarity(vec, tid)
 		name := strings.ReplaceAll(string(tid), "-", " ")
-		for _, p := range s.ix.TopicExperts(tid, topicSubjectExperts) {
-			if seen[p.ID] {
+		taken, takenGone := 0, 0
+		for _, p := range s.ix.TopicExperts(tid, 0) {
+			list, n := &people, &taken
+			if p.Deactivated() {
+				list, n = &departed, &takenGone
+			}
+			if *n >= topicSubjectExperts {
+				continue
+			}
+			*n++
+			if seen[p.ID] || (limit > 0 && len(*list) >= limit) {
 				continue
 			}
 			seen[p.ID] = true
-			out = append(out, model.Match{
+			*list = append(*list, model.Match{
 				Person:   p,
 				Score:    sim,
 				Strength: sim,
 				Reasons:  []string{"works on " + name},
 			})
-			if limit > 0 && len(out) >= limit {
-				return out
-			}
 		}
 	}
-	return out
+	return people, departed
 }
 
 // rrfK dampens rank differences in reciprocal rank fusion. The standard value
