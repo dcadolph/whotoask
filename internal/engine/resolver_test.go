@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/dcadolph/whotoask/internal/index"
@@ -156,5 +159,68 @@ func TestIsLoopbackHost(t *testing.T) {
 				t.Errorf("IsLoopbackHost(%q) = %t, want %t", test.Host, got, test.Want)
 			}
 		})
+	}
+}
+
+// TestLocalOpenAIServer checks that a model server on this machine answers under every
+// policy, and that a redirect takes the question no further than the policy allows.
+func TestLocalOpenAIServer(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/away/chat/completions" {
+			http.Redirect(w, r, "http://models.example.com/chat/completions", http.StatusTemporaryRedirect)
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"hi"}}]}`))
+	}))
+	defer srv.Close()
+	for _, mode := range []policy.Mode{policy.Strict, policy.Redacted, policy.Open} {
+		chat, err := CloudChatter(policy.New(mode, false), "openai", "m", srv.URL+"/v1")
+		if err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		if got, err := chat.Chat(context.Background(), "s", "u"); got != "hi" || err != nil {
+			t.Errorf("%s: answer = %q, %v, want the local server's", mode, got, err)
+		}
+	}
+	for _, mode := range []policy.Mode{policy.Strict, policy.Redacted} {
+		chat, err := CloudChatter(policy.New(mode, false), "openai", "m", srv.URL+"/away")
+		if err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		if _, err := chat.Chat(context.Background(), "s", "u"); !errors.Is(err, policy.ErrEgressDenied) {
+			t.Errorf("%s: a redirect off this machine gave %v, want it denied", mode, err)
+		}
+	}
+}
+
+// TestLocalTransportStaysLocal checks that only a loopback host gains anything from the
+// transport for a local model server: another name goes to the policy, and a name taken
+// for loopback that resolves to another address is not connected to.
+func TestLocalTransportStaysLocal(t *testing.T) {
+	t.Parallel()
+	tr := newLocalTransport(policy.Default())
+	tests := []struct {
+		Name string
+		RT   http.RoundTripper
+		URL  string
+	}{{ // Test 0: A name that starts with a loopback address.
+		Name: "lookalike", RT: tr, URL: "http://127.0.0.1.example.com/",
+	}, { // Test 1: A name under localhost.
+		Name: "subdomain", RT: tr, URL: "http://models.localhost/",
+	}, { // Test 2: Every interface is not the loopback one.
+		Name: "unspecified", RT: tr, URL: "http://0.0.0.0/",
+	}, { // Test 3: The address "localhost" would have if a name server gave it one.
+		Name: "resolved elsewhere", RT: tr.local, URL: "http://192.0.2.1/",
+	}}
+	for testNum, test := range tests {
+		req := httptest.NewRequest(http.MethodPost, test.URL, nil)
+		resp, err := test.RT.RoundTrip(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		if !errors.Is(err, policy.ErrEgressDenied) {
+			t.Errorf("test %d: %s: err = %v, want it denied", testNum, test.Name, err)
+		}
 	}
 }
