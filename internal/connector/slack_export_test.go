@@ -63,9 +63,9 @@ func TestSlackExportPeople(t *testing.T) {
 	if got := alice.Account; got != model.AccountActive {
 		t.Errorf("alice account = %v, want active", got)
 	}
-	// Carol has no email and the bot has no email; both are counted, and the
-	// operator hears it once with the reason exports omit emails.
-	if !strings.Contains(log, "2 of 5 members carry no email") {
+	// Carol has no email and is counted, and the operator hears it once with the
+	// reason exports omit emails. The bot has none either and is not a member.
+	if !strings.Contains(log, "1 of 4 members carry no email") {
 		t.Errorf("log lacks the no-email count; log:\n%s", log)
 	}
 }
@@ -431,5 +431,47 @@ func TestSlackExportNotAnExport(t *testing.T) {
 	_, err := NewSlackExport(t.TempDir(), SlackExportOptions{}).Fetch(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "users.json") {
 		t.Errorf("err = %v, want a users.json complaint", err)
+	}
+}
+
+// slackExportFiles is a small export: one person, a bot, Slackbot, and one
+// channel closed to new posts.
+func slackExportFiles() map[string]string {
+	return map[string]string{
+		"users.json": `[{"id":"U1","profile":{"real_name":"Ada Park","email":"ada@x.com"}},` +
+			`{"id":"B1","is_bot":true,"profile":{"real_name":"Jenkins CI","title":"Runs every ledger deploy"}},` +
+			`{"id":"USLACKBOT","profile":{"real_name":"Slackbot"}}]`,
+		"channels.json": `[{"id":"C1","name":"ledger-old","is_archived":true},{"id":"C2","name":"ledger"}]`,
+		"ledger-old/2026-12-01.json": `[{"type":"message","user":"U1","text":"ledger reconciliation","ts":"` +
+			slackTS(time.Now().Add(-48*time.Hour)) + `"}]`,
+		"ledger/2026-12-01.json": `[]`,
+	}
+}
+
+// TestSlackExportMatchesTheLiveRead verifies an export leaves bots out of the
+// people and marks a channel closed to new posts, as reading Slack itself does.
+func TestSlackExportMatchesTheLiveRead(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeExport(t, dir, slackExportFiles())
+	recs, err := NewSlackExport(dir, SlackExportOptions{}).Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	var people []string
+	archived := map[string]bool{}
+	for _, r := range recs {
+		switch {
+		case r.Kind == KindChannel:
+			archived[r.Name] = r.Archived
+		case r.Name != "":
+			people = append(people, r.Name)
+		}
+	}
+	if diff := cmp.Diff([]string{"Ada Park"}, people); diff != "" {
+		t.Errorf("people (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]bool{"ledger-old": true, "ledger": false}, archived); diff != "" {
+		t.Errorf("archived (-want +got):\n%s", diff)
 	}
 }

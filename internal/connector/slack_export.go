@@ -111,7 +111,7 @@ func (s *SlackExport) Fetch(ctx context.Context) ([]Record, error) {
 	var records []Record
 	noEmail := 0
 	for _, u := range users {
-		if u.Profile.RealName == "" && u.Profile.Email == "" {
+		if notPerson(u) || u.Profile.RealName == "" && u.Profile.Email == "" {
 			continue
 		}
 		if u.Profile.Email == "" {

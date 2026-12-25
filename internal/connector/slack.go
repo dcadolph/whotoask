@@ -455,15 +455,16 @@ func channelRecord(
 		link = strings.TrimSuffix(workspaceURL, "/") + "/archives/" + ch.ID
 	}
 	rec := Record{
-		Kind:    KindChannel,
-		Source:  "slack",
-		Weight:  1,
-		Name:    ch.Name,
-		Link:    link,
-		Title:   ch.Topic.Value,
-		Text:    strings.TrimSpace(ch.Purpose.Value + " " + sample.String()),
-		Members: members,
-		Time:    latest,
+		Kind:     KindChannel,
+		Source:   "slack",
+		Weight:   1,
+		Name:     ch.Name,
+		Link:     link,
+		Archived: ch.IsArchived,
+		Title:    ch.Topic.Value,
+		Text:     strings.TrimSpace(ch.Purpose.Value + " " + sample.String()),
+		Members:  members,
+		Time:     latest,
 	}
 	return rec, authorText, authorLatest
 }
