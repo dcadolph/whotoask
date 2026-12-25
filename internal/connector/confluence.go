@@ -107,7 +107,7 @@ func (c *Confluence) Fetch(ctx context.Context) ([]Record, error) {
 	c.position = Position{}
 	prev := c.opts.Resume[wholeSource]
 	seen := newBoundary(prev, time.Now(), queryOverlap)
-	q := confluence.Query{Spaces: c.opts.Spaces, CQL: c.opts.CQL, Max: c.opts.MaxPages, Since: prev.Cursor}
+	q := confluence.Query{Spaces: c.opts.Spaces, CQL: c.opts.CQL, Max: seen.room(c.opts.MaxPages), Since: prev.Cursor}
 	pages, err := c.client.Pages(ctx, q)
 	switch {
 	case errors.Is(err, confluence.ErrTruncated):

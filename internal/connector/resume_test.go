@@ -1,12 +1,22 @@
 package connector
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+
+	"github.com/dcadolph/whotoask/internal/confluence"
+	"github.com/dcadolph/whotoask/internal/jira"
 )
 
 // TestBoundaryPosition verifies where a read says the next one resumes: at the
@@ -116,5 +126,117 @@ func TestBoundaryKeepsTheSiteZone(t *testing.T) {
 	}
 	if _, offset := got.Zone(); offset != 5*3600+1800 {
 		t.Errorf("cursor zone offset = %d, want the site's own %d", offset, 5*3600+1800)
+	}
+}
+
+// bulkChangeSite answers Jira's and Confluence's searches from items of its own:
+// a bulk change that touched 25 of them in a few seconds, and one item two days
+// later. It serves those updated since the bound in the query, oldest first.
+func bulkChangeSite(t *testing.T, base time.Time) string {
+	t.Helper()
+	updated := make([]time.Time, 0, 26)
+	for i := range 25 {
+		updated = append(updated, base.Add(time.Duration(i)*100*time.Millisecond))
+	}
+	updated = append(updated, base.Add(48*time.Hour))
+	bound := regexp.MustCompile(`(?:updated|lastmodified) >= "([^"]+)"`)
+	// page returns the items one request gets, as indexes, and where it ends.
+	page := func(query, start, limit string) (items []int, end, total int) {
+		since, err := time.Parse("2006/01/02 15:04", bound.FindStringSubmatch(query)[1])
+		if err != nil {
+			t.Errorf("query %q: %v", query, err)
+		}
+		var match []int
+		for i, at := range updated {
+			if !at.Before(since) {
+				match = append(match, i)
+			}
+		}
+		from, _ := strconv.Atoi(start)
+		size, _ := strconv.Atoi(limit)
+		end = min(from+size, len(match))
+		return match[min(from, end):end], end, len(match)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/rest/api/3/search/jql", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		items, end, total := page(q.Get("jql"), q.Get("nextPageToken"), q.Get("maxResults"))
+		var issues []string
+		for _, i := range items {
+			issues = append(issues, fmt.Sprintf(`{"key":"OPS-%d","fields":{"labels":["item%d"],"assignee":{"accountId":"u1"},`+
+				`"updated":%q}}`, i, i, updated[i].Format("2006-01-02T15:04:05.000-0700")))
+		}
+		fmt.Fprintf(w, `{"issues":[%s],"isLast":%t,"nextPageToken":"%d"}`, strings.Join(issues, ","), end == total, end)
+	})
+	mux.HandleFunc("/rest/api/content/search", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		items, end, total := page(q.Get("cql"), q.Get("start"), q.Get("limit"))
+		var pages []string
+		for _, i := range items {
+			pages = append(pages, fmt.Sprintf(`{"id":"%d","metadata":{"labels":{"results":[{"name":"item%d"}]}},`+
+				`"version":{"by":{"username":"ada"},"when":%q}}`, i, i, updated[i].Format(time.RFC3339Nano)))
+		}
+		next := ""
+		if end < total {
+			next = "more"
+		}
+		fmt.Fprintf(w, `{"results":[%s],"size":%d,"limit":%s,"_links":{"next":%q}}`,
+			strings.Join(pages, ","), len(items), q.Get("limit"), next)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{}`) })
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// TestRefreshGetsPastABulkChange verifies refreshes capped below the size of a
+// bulk change read past it, each item counted once, though every query reaches
+// back over the ones already read.
+func TestRefreshGetsPastABulkChange(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	site := bulkChangeSite(t, base)
+	type refresher interface {
+		Source
+		Resumable
+	}
+	tests := []struct {
+		New func(from map[string]Position) refresher
+	}{{ // Test 0: Jira.
+		New: func(from map[string]Position) refresher {
+			return NewJiraWithClient(jira.New(site, "a@x.com", "t"), JiraOptions{MaxIssues: 10, Resume: from})
+		},
+	}, { // Test 1: Confluence.
+		New: func(from map[string]Position) refresher {
+			return NewConfluenceWithClient(confluence.NewServer(site, ""), ConfluenceOptions{MaxPages: 10, Resume: from})
+		},
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			pos := map[string]Position{wholeSource: {Cursor: base.Add(-time.Hour)}}
+			counted := map[string]int{}
+			for range 3 {
+				src := test.New(pos)
+				recs, err := src.Fetch(context.Background())
+				if err != nil {
+					t.Fatalf("Fetch: %v", err)
+				}
+				for _, r := range recs {
+					for _, topic := range r.Topics {
+						counted[topic]++
+					}
+				}
+				pos = src.Positions()
+			}
+			if len(counted) != 26 {
+				t.Errorf("three refreshes read %d items, want all 26", len(counted))
+			}
+			for item, n := range counted {
+				if n != 1 {
+					t.Errorf("%s counted %d times, want once", item, n)
+				}
+			}
+		})
 	}
 }

@@ -117,7 +117,7 @@ func (j *Jira) Fetch(ctx context.Context) ([]Record, error) {
 	j.position = Position{}
 	seen := newBoundary(j.opts.Resume[wholeSource], time.Now(), queryOverlap)
 	query := j.jql(j.client.UserLocation(ctx))
-	issues, err := j.client.Search(ctx, query, j.opts.MaxIssues)
+	issues, err := j.client.Search(ctx, query, seen.room(j.opts.MaxIssues))
 	switch {
 	case errors.Is(err, jira.ErrTruncated):
 		// The read is partial, not broken: index what came back and say what
