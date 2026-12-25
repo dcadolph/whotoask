@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dcadolph/whotoask/internal/engine"
 )
@@ -89,6 +90,99 @@ func TestSmallerPickReplaces(t *testing.T) {
 			if got := heldPeople(t, h); got != 5 {
 				t.Errorf("full %q: held %d people after a read of %d, want the 5 from before", full, got, n)
 			}
+		}
+	}
+}
+
+// lineGate stops a run at its first line of progress until out is closed.
+type lineGate struct {
+	// in hears the first line.
+	in chan struct{}
+	// out lets the run go on.
+	out chan struct{}
+}
+
+// newLineGate returns a gate that is shut.
+func newLineGate() *lineGate { return &lineGate{in: make(chan struct{}, 1), out: make(chan struct{})} }
+
+// Line says the run is going and waits to be let through.
+func (g *lineGate) Line(string) {
+	select {
+	case g.in <- struct{}{}:
+	default:
+	}
+	<-g.out
+}
+
+// TestLookDuringRefreshMissesNothing verifies what a refresh saves shows on the next
+// look, when the last one closed while the refresh was going, and only until then.
+func TestLookDuringRefreshMissesNothing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	csv := filepath.Join(dir, "people.csv")
+	writePeople(t, csv, "ann", 1)
+	h, err := Open(filepath.Join(dir, "data"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Index("org-csv", "--file\n"+csv, time.Now().Unix(), false); err != nil {
+		t.Fatal(err)
+	}
+	writePeople(t, csv, "ann", 2)
+	gate := newLineGate()
+	h.SetProgress(gate)
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.Refresh("", time.Now().Unix(), true, false)
+		done <- err
+	}()
+	<-gate.in
+	time.Sleep(1100 * time.Millisecond)
+	look := time.Now().Unix()
+	close(gate.out)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		Since int64
+		Want  bool
+	}{{Since: look, Want: true}, {Since: time.Now().Unix() + 1, Want: false}} {
+		raw, err := h.ChangesSince(test.Since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(raw, "ann P1"); got != test.Want {
+			t.Errorf("a look %d s after the one during the run shows who joined: %v, want %v\n%s",
+				test.Since-look, got, test.Want, raw)
+		}
+	}
+}
+
+// TestSavedAt verifies the stamp of what a run saves is a whole second later than any
+// look before it.
+func TestSavedAt(t *testing.T) {
+	t.Parallel()
+	pinned := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	tests := []struct {
+		Now   func(wall time.Time) time.Time
+		Began time.Duration
+		Want  func(wall time.Time) time.Time
+	}{{ // Test 0: A clock ahead of the machine's moves on by as long as the run took.
+		Now: func(time.Time) time.Time { return pinned }, Began: -10 * time.Second,
+		Want: func(time.Time) time.Time { return pinned.Add(10 * time.Second) },
+	}, { // Test 1: A call that waited a minute for its turn is stamped by the machine's clock.
+		Now:  func(wall time.Time) time.Time { return wall.Add(-time.Minute) },
+		Want: func(wall time.Time) time.Time { return wall },
+	}, { // Test 2: A clock nothing like the machine's is left alone.
+		Now:  func(time.Time) time.Time { return pinned.AddDate(-20, 0, 0) },
+		Want: func(time.Time) time.Time { return pinned.AddDate(-20, 0, 0) },
+	}}
+	for testNum, test := range tests {
+		wall := time.Now()
+		got := savedAt(test.Now(wall), wall.Add(test.Began))
+		from := test.Want(wall)
+		if to := from.Add(time.Since(wall) + time.Second); !got.After(from) || got.After(to) || got.Nanosecond() != 0 {
+			t.Errorf("test %d: savedAt = %v, want a whole second after %v and up to %v", testNum, got, from, to)
 		}
 	}
 }

@@ -1633,8 +1633,8 @@ func (l *tailLog) String() string {
 // so Index and Refresh cannot differ in policy, key, or credentials. It runs
 // under the strict policy, reads credentials and stores the ones a source
 // renews only through the host's Secrets, never prompts, and reads now as its
-// clock.
-func (h *Handle) indexer(now time.Time, log *tailLog) *engine.Indexer {
+// clock. began is when the host's call arrived, which times what the run saves.
+func (h *Handle) indexer(now, began time.Time, log *tailLog) *engine.Indexer {
 	codec := h.store.Codec()
 	return &engine.Indexer{
 		Dir:      h.store.Dir(),
@@ -1645,11 +1645,26 @@ func (h *Handle) indexer(now time.Time, log *tailLog) *engine.Indexer {
 		Log:      log,
 		Stdin:    strings.NewReader(""),
 		Now:      func() time.Time { return now },
+		SavedAt:  func() time.Time { return savedAt(now, began) },
 		// The host keeps one scope per source: after each run it forgets every
 		// scope but the newest. A person who picks another file or folder means
 		// to replace the old one, so its records go with it.
 		SingleScope: true,
 	}
+}
+
+// savedAt returns the time to stamp what a run saves now, when the host said it
+// was now at the moment its call arrived, at began. A host moves its last look to
+// the second a person closes the window, and a look that closed while the run was
+// going has not seen this, so the stamp is the start of the next second, always
+// later than any look before it. A call can wait its turn before it arrives, so a
+// host clock a little behind this machine's is taken as having waited.
+func savedAt(now, began time.Time) time.Time {
+	at := now.Add(time.Since(began))
+	if wall := time.Now(); wall.After(at) && wall.Sub(at) < time.Hour {
+		at = wall
+	}
+	return at.Truncate(time.Second).Add(time.Second)
 }
 
 // reload loads the data directory again and swaps it in whole, so the next
@@ -1707,6 +1722,7 @@ type indexView struct {
 // too, such as a rejected token, is saved on each of them.
 func (h *Handle) Index(source, flags string, nowUnix int64, offline bool) (out string, err error) {
 	defer rescue("index", &err)
+	began := time.Now()
 	if err := h.ready(); err != nil {
 		return "", err
 	}
@@ -1731,7 +1747,7 @@ func (h *Handle) Index(source, flags string, nowUnix int64, offline bool) (out s
 	}
 	log := h.runLog()
 	now := time.Unix(nowUnix, 0)
-	x := h.indexer(now, log)
+	x := h.indexer(now, began, log)
 	ctx, done := h.begin()
 	defer done()
 	var scope string
@@ -1803,6 +1819,7 @@ type refreshView struct {
 // no network when the run started. Both are recorded with each failure.
 func (h *Handle) Refresh(sources string, nowUnix int64, onItsOwn, offline bool) (out string, err error) {
 	defer rescue("refresh", &err)
+	began := time.Now()
 	if err := h.ready(); err != nil {
 		return "", err
 	}
@@ -1827,7 +1844,7 @@ func (h *Handle) Refresh(sources string, nowUnix int64, onItsOwn, offline bool) 
 	log := h.runLog()
 	ctx, done := h.begin()
 	defer done()
-	x := h.indexer(now, log)
+	x := h.indexer(now, began, log)
 	x.Try = engine.Try{OnItsOwn: onItsOwn, Offline: offline}
 	results, err := x.Refresh(ctx, names, now)
 	if errors.Is(err, engine.ErrNothingRecorded) {
@@ -2142,7 +2159,7 @@ func (h *Handle) TeamsSignInFinish(callbackURL string, nowUnix int64) (err error
 		return unfinished(engine.SignInCode(err))
 	}
 	now := time.Unix(nowUnix, 0)
-	ctx, saveHosts := h.indexer(now, &tailLog{max: maxLog}).TrackHosts(context.Background(), "teams")
+	ctx, saveHosts := h.indexer(now, now, &tailLog{max: maxLog}).TrackHosts(context.Background(), "teams")
 	tokens, err := p.signIn.Exchange(ctx, code, p.verifier, TeamsRedirect)
 	saveHosts()
 	if err != nil {

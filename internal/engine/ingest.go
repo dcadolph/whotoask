@@ -80,6 +80,11 @@ type Indexer struct {
 	// Now is the clock the index and the watermarks read. Nil means the system
 	// clock.
 	Now func() time.Time
+	// SavedAt is the clock a change log entry is stamped by when it is saved. A
+	// host that pins Now to when a run started sets it, so somebody who looks at
+	// the changes while the run is going still sees what it saves on their next
+	// look. Nil means Now.
+	SavedAt func() time.Time
 	// SingleScope makes a full read replace every other scope its source holds.
 	// A host that keeps one scope per source, forgetting the old one when a
 	// person picks a new file or folder, sets it. Unset, a second file or a
@@ -770,7 +775,7 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 	// A first build diffs against nothing, so everyone would read as joined.
 	// That is no change anyone looks for, so only a fold over an index logs.
 	if prev != nil && !changes.Empty() {
-		history = append(history, ChangeEntry{At: x.now().UTC(), Changes: changes})
+		history = append(history, ChangeEntry{At: x.savedAt().UTC(), Changes: changes})
 		edited++
 	}
 	if edited > 0 {
@@ -1468,6 +1473,14 @@ func (x *Indexer) now() time.Time {
 		return x.Now()
 	}
 	return time.Now()
+}
+
+// savedAt returns the time a change log entry saved now is stamped with.
+func (x *Indexer) savedAt() time.Time {
+	if x.SavedAt != nil {
+		return x.SavedAt()
+	}
+	return x.now()
 }
 
 // embedProgressEvery picks how often to report embedding progress: about
