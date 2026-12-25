@@ -44,9 +44,12 @@ type GitOptions struct {
 	// SinceDays bounds how far back to read history; zero means one year.
 	SinceDays int
 	// StopAt is the newest commit a previous run already read, per repository
-	// path. Reading stops there, so a refresh costs what has happened since
-	// rather than the whole window again. A hash this repository no longer has,
-	// which is what a rewritten history looks like, falls back to a full read.
+	// path. That commit and every commit it was built on are left out, so a
+	// refresh costs what has happened since rather than the whole window again,
+	// and a branch merged since is read whatever dates its commits carry. A
+	// commit that is not in the history of what is checked out, which is what a
+	// rewritten history or another branch looks like, falls back to a full
+	// read, and ReadWhole says so.
 	StopAt map[string]string
 	// UntilDays stops the window short of today, excluding anything more recent
 	// than this many days ago. Zero reads up to the present. It exists so an
@@ -105,6 +108,8 @@ type GitHistory struct {
 	// marks is the newest commit read per repository path, for the next run to
 	// stop at. Written during Fetch and read afterwards through Marks.
 	marks map[string]string
+	// whole holds the paths read in full although StopAt gave them a position.
+	whole map[string]bool
 	// skipErrs holds, per path, the first error that cost the walk a commit.
 	skipErrs map[string]error
 	// dirWork counts, per directory prefix and per author email, the commits
@@ -203,10 +208,18 @@ func (g *GitHistory) Repos() int { return g.repos }
 // resume from there rather than reading the same history again.
 func (g *GitHistory) Marks() map[string]string { return g.marks }
 
+// ReadWhole returns the repository paths the last Fetch read in full although
+// StopAt gave them a position, sorted, because that position is not in the
+// history of what is checked out. The records then hold those repositories'
+// whole window, not an increment, so adding them to what an earlier run read
+// counts the shared commits twice. It is empty when every position held.
+func (g *GitHistory) ReadWhole() []string { return slices.Sorted(maps.Keys(g.whole)) }
+
 // NewGitHistory returns a git history source over the given repositories.
 func NewGitHistory(opts GitOptions) *GitHistory {
 	return &GitHistory{
 		opts: opts.withDefaults(), marks: make(map[string]string),
+		whole:          make(map[string]bool),
 		skipErrs:       make(map[string]error),
 		dirWork:        make(map[string]map[string]float64),
 		workTotals:     make(map[string]float64),
@@ -248,6 +261,7 @@ func (g *GitHistory) Fetch(ctx context.Context) ([]Record, error) {
 	ties := newTogether()
 	unreadable := 0
 	g.repos = 0
+	clear(g.whole)
 	for _, path := range g.opts.Paths {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -464,8 +478,8 @@ func dotGit(path string) (billy.Filesystem, error) {
 		// holds that worktree's HEAD but none of the objects: those stay in the
 		// repository it was added from. Following the link alone finds a
 		// repository whose every commit is missing, so follow it the rest of
-		// the way to the shared directory. History is shared between them, and
-		// history is all whotoask reads.
+		// the way to the shared directory. headOf reads which commit this
+		// worktree is on.
 		return worktreeCommon(dot)
 	}
 	if _, err := os.Stat(filepath.Join(path, "HEAD")); err == nil {
@@ -477,16 +491,9 @@ func dotGit(path string) (billy.Filesystem, error) {
 // worktreeCommon resolves a linked worktree's .git file to the shared
 // repository directory holding the objects.
 func worktreeCommon(dotFile string) (billy.Filesystem, error) {
-	raw, err := os.ReadFile(dotFile)
+	gitDir, err := linkedGitDir(dotFile)
 	if err != nil {
-		return nil, fmt.Errorf("git: read %s: %w", dotFile, err)
-	}
-	gitDir := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(raw)), "gitdir:"))
-	if gitDir == "" {
-		return nil, fmt.Errorf("git: %s names no directory", dotFile)
-	}
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(filepath.Dir(dotFile), gitDir)
+		return nil, err
 	}
 	common, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
 	if err != nil {

@@ -154,9 +154,11 @@ func (x *Indexer) savePositions(source, scope string, incremental, episodes bool
 }
 
 // gitShape is the shape of the records a git read produces. Shape 1 added the
-// folders that state each subject. Raise it whenever a git read starts
-// recording something an incremental read would only record for new commits.
-const gitShape = 1
+// folders that state each subject. Shape 2 reads the commits a merge brought
+// in, which a resumed read used to step over. Raise it whenever a git read
+// starts recording something an incremental read would only record for new
+// commits.
+const gitShape = 2
 
 // gitMarks returns where a previous run stopped in each repository, so reading
 // resumes there. It is empty unless this is a merge, since a full read is meant

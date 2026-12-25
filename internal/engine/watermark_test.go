@@ -30,7 +30,7 @@ func TestGitMarksReadOnceAfterShapeChange(t *testing.T) {
 		Held       []state.Watermark
 		Merge      bool
 	}{{ // Test 0: An older shape reads in full, and the run after it resumes.
-		Held:       []state.Watermark{mark("/a", "h1", 0)},
+		Held:       []state.Watermark{mark("/a", "h1", gitShape-1)},
 		Merge:      true,
 		WantFirst:  nil,
 		WantSecond: map[string]string{"/a": "saved"},

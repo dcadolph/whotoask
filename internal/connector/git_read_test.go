@@ -54,7 +54,6 @@ func TestCommitScanVisit(t *testing.T) {
 		WantNewest     string
 		WantAuthored   int
 		WantPullMerges int
-		WantReached    bool
 	}{{ // Test 0: A root commit is kept under its normalized email.
 		Commit:     testCommit(h1, "Ann", " ANN+ci@Corp.com ", "add parser\n\nbody", 0),
 		WantNewest: h1, WantAuthored: 1,
@@ -62,37 +61,32 @@ func TestCommitScanVisit(t *testing.T) {
 			Hash: plumbing.NewHash(h1), Email: "ann@corp.com", Name: "Ann", When: testScanWhen,
 			Subject: "add parser", Root: true,
 		}},
-	}, { // Test 1: The resume mark stops the walk.
-		Scan:       commitScan{stop: h2, maxCommits: 10},
-		Commit:     testCommit(h2, "Ann", "ann@corp.com", "add parser", 1),
-		Want:       storer.ErrStop,
-		WantNewest: h2, WantReached: true,
-	}, { // Test 2: The authored cap stops the walk.
+	}, { // Test 1: The authored cap stops the walk.
 		Scan:       commitScan{maxCommits: 1, authored: 1},
 		Commit:     testCommit(h1, "Ann", "ann@corp.com", "add parser", 1),
 		Want:       storer.ErrStop,
 		WantNewest: h1, WantAuthored: 1,
-	}, { // Test 3: A canceled walk returns the context's error.
+	}, { // Test 2: A canceled walk returns the context's error.
 		Ctx:        canceled,
 		Commit:     testCommit(h1, "Ann", "ann@corp.com", "add parser", 1),
 		Want:       context.Canceled,
 		WantNewest: h1,
-	}, { // Test 4: A pull request merge is kept with its number and no author.
+	}, { // Test 3: A pull request merge is kept with its number and no author.
 		Commit:     testCommit(h1, "Ann", "ann@corp.com", "Merge pull request #42 from a/b", 2),
 		WantNewest: h1, WantPullMerges: 1,
 		WantJobs: []commitJob{{Hash: plumbing.NewHash(h1), When: testScanWhen, Pull: 42}},
-	}, { // Test 5: A merge naming no pull request is dropped.
+	}, { // Test 4: A merge naming no pull request is dropped.
 		Commit:     testCommit(h1, "Ann", "ann@corp.com", "Merge branch 'main'", 2),
 		WantNewest: h1,
-	}, { // Test 6: A bot commit is skipped by name.
+	}, { // Test 5: A bot commit is skipped by name.
 		Commit:     testCommit(h1, "dependabot[bot]", "bot@x.com", "bump", 1),
 		WantNewest: h1,
 		WantSkips:  scanSkips{bots: map[string]int{"dependabot[bot] <bot@x.com>": 1}},
-	}, { // Test 7: A commit with no email is skipped as uncreditable.
+	}, { // Test 6: A commit with no email is skipped as uncreditable.
 		Commit:     testCommit(h1, "No Email", "", "who", 1),
 		WantNewest: h1,
 		WantSkips:  scanSkips{noEmail: 1},
-	}, { // Test 8: A later commit leaves the newest mark alone and keeps trailers.
+	}, { // Test 7: A later commit leaves the newest mark alone and keeps trailers.
 		Scan: commitScan{newest: h2, maxCommits: 10},
 		Commit: testCommit(h1, "Ann", "ann@corp.com",
 			"pair on it\n\nCo-authored-by: Cy <CY@corp.com>\n", 1),
@@ -125,9 +119,8 @@ func TestCommitScanVisit(t *testing.T) {
 			if diff := cmp.Diff(test.WantSkips, s.skips, opts...); diff != "" {
 				t.Errorf("skips mismatch (-want +got):\n%s", diff)
 			}
-			if s.newest != test.WantNewest || s.reached != test.WantReached {
-				t.Errorf("newest, reached = %q, %v, want %q, %v",
-					s.newest, s.reached, test.WantNewest, test.WantReached)
+			if s.newest != test.WantNewest {
+				t.Errorf("newest = %q, want %q", s.newest, test.WantNewest)
 			}
 			if s.authored != test.WantAuthored || s.pullMerges != test.WantPullMerges {
 				t.Errorf("authored, pullMerges = %d, %d, want %d, %d",
