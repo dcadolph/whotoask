@@ -12,7 +12,7 @@
   <a href="https://github.com/dcadolph/whotoask/actions/workflows/ci.yml"><img src="https://github.com/dcadolph/whotoask/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/dcadolph/whotoask/releases/latest"><img src="https://img.shields.io/github/v/release/dcadolph/whotoask?color=8B4A1C" alt="Latest release"></a>
   <a href="https://github.com/dcadolph/homebrew-tap"><img src="https://img.shields.io/badge/homebrew-dcadolph%2Ftap%2Fwhotoask-FBB040?logo=homebrew&logoColor=white" alt="Homebrew: dcadolph/tap/whotoask"></a>
-  <img src="https://img.shields.io/badge/go-1.26-00ADD8?logo=go&logoColor=white" alt="Go 1.26">
+  <img src="https://img.shields.io/badge/go-1.27-00ADD8?logo=go&logoColor=white" alt="Go 1.27">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8B4A1C" alt="License: MIT"></a>
 </p>
 
@@ -56,7 +56,7 @@ With Homebrew on macOS:
 
 With a Go toolchain:
 
-    go install github.com/dcadolph/whotoask@latest
+    go install github.com/dcadolph/whotoask@main
 
 Or download an archive for Linux, macOS, or Windows from the
 [releases page](https://github.com/dcadolph/whotoask/releases).
@@ -183,16 +183,16 @@ reader checks their own copy with `whotoask verify .` from inside the directory.
 Work data is sensitive, so WhoToAsk decides what a model may see. The default policy is strict:
 answers are computed locally and nothing goes to any model beyond this machine. The redacted
 policy admits only the known cloud providers and sends your question plus numbered candidates
-described by title, team, and matched terms, never names, emails, channel names, or message
-text. The open policy sends full candidate detail wherever you point it.
+described by title, team, and the words of your question they matched, never emails, channel
+names, or message text, and with people in the index named in a title or team masked. The open policy sends full candidate detail wherever you point it.
 
 Indexing talks only to the sources you name, with your own tokens. The index on disk is readable
 only by your user and can be encrypted at rest with `whotoask vault`. Serving the web UI beyond
 localhost requires a bearer token on every request. An organization can pin the policy with a
 locked file that flags and environment variables cannot override. `whotoask forget` purges a
-person from everything WhoToAsk stores on the machine, except the words of a question or comment
-on a vote cast for somebody else, and keeps them out of every later index through a hashed
-exclusion list. [docs/PRIVACY.md](docs/PRIVACY.md) lists what is kept, where,
+person from everything WhoToAsk stores on the machine and keeps them out of every later index
+through a hashed exclusion list. What other people wrote stays and can still name them, such as
+a channel's topic or the comment on a vote cast for somebody else. [docs/PRIVACY.md](docs/PRIVACY.md) lists what is kept, where,
 and for how long.
 
 ## Docs

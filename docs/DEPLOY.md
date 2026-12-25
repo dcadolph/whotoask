@@ -25,7 +25,7 @@ directory:
       -v "$PWD/people.csv:/in/people.csv:ro" \
       whotoask index --source org-csv --file /in/people.csv --data-dir /data
 
-Then serve from the same volume:
+The image's default command reads the index in `/data`. Then serve from the same volume:
 
     docker run --rm -p 8765:8765 -v whotoask-data:/data \
       -e WHOTOASK_SERVE_TOKEN=change-me \
