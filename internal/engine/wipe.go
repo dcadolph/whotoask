@@ -45,6 +45,26 @@ func Wipe(dir Dir) ([]string, error) {
 	return wipe(dir, func() string { return "" })
 }
 
+// ClearIndex wipes the store's directory as Wipe does, except for the list of
+// people forget removed, which stays as it is under its key, so nobody on it comes
+// back with the next index. It returns the files it removed and how many people the
+// kept list holds. A list the store's codec cannot open could not keep anybody out
+// and would stop every later index, so it goes with the rest, and lost says so.
+func (s *Store) ClearIndex() (removed []string, listed int, lost bool, err error) {
+	removed, err = wipe(s.dir, func() string {
+		e, err := s.LoadExclusions()
+		if err != nil {
+			lost = true
+			return ""
+		}
+		if listed = e.Len(); listed == 0 {
+			return ""
+		}
+		return s.dir.Excluded()
+	})
+	return removed, listed, lost, err
+}
+
 // wipe removes the files Wipe removes except the one keep names, which it asks for
 // once it holds the lock.
 func wipe(dir Dir, keep func() string) ([]string, error) {

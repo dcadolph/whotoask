@@ -1769,7 +1769,7 @@ func TestEveryExportedCallRescues(t *testing.T) {
 			t.Errorf("%s does not open with defer rescue", fn.Name.Name)
 		}
 	}
-	want := []string{"Open", "Ask", "Search", "People", "Person", "Departure", "Subjects", "Subject", "MarkSubject", "UnmarkSubject",
+	want := []string{"ClearIndex", "Open", "Ask", "Search", "People", "Person", "Departure", "Subjects", "Subject", "MarkSubject", "UnmarkSubject",
 		"Channels", "Channel", "Teams", "Team", "Coverage", "AreaChoices", "MyRecord", "ClaimSelf",
 		"ForgetPerson", "Recall", "Status", "ChangesSince", "Index",
 		"Refresh", "ForgetScopes", "ImportSample", "TokenHelp", "SiteAddress", "Wipe", "TeamsSignInStart", "TeamsSignInFinish",
