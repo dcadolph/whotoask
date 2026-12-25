@@ -11,7 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/dcadolph/whotoask/internal/confluence"
 	"github.com/dcadolph/whotoask/internal/jira"
+	"github.com/dcadolph/whotoask/internal/model"
 )
 
 // TestJQLUsesUserTimezone verifies the incremental clause renders the watermark
@@ -390,5 +394,47 @@ func TestJiraComponentIsAStatedSubject(t *testing.T) {
 	all := append(append([]string{}, rec.Topics...), rec.WeakTopics...)
 	if !slices.Contains(all, "system") {
 		t.Errorf("the words of a component were dropped; got %v", all)
+	}
+}
+
+// TestAppsAreNotPeople verifies an account Atlassian types as an app is neither
+// a person nor part of a resolved issue, and that a page an app edited still
+// credits the person who wrote it. A service desk customer is a person.
+func TestAppsAreNotPeople(t *testing.T) {
+	t.Parallel()
+	const app = `{"accountId":"app-1","displayName":"Automation","accountType":"app"}`
+	mux := http.NewServeMux()
+	mux.HandleFunc("/rest/api/3/search/jql", func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"isLast":true,"issues":[{"key":"OPS-1","fields":{"summary":"Rotate certificates",`+
+			`"assignee":{"accountId":"u1","displayName":"Ada","accountType":"atlassian"},"reporter":`+app+`,`+
+			`"labels":["ledger"],"updated":"2026-12-01T00:00:00.000+0000","resolutiondate":"2026-12-01T00:00:00.000+0000",`+
+			`"comment":{"comments":[{"author":`+app+`},`+
+			`{"author":{"accountId":"u2","displayName":"Bea","accountType":"customer"}}]}}}]}`)
+	})
+	mux.HandleFunc("/wiki/rest/api/content/search", func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"results":[{"id":"1","title":"Ledger","space":{"key":"ENG"},`+
+			`"history":{"createdBy":{"accountId":"u1","displayName":"Ada"}},"version":{"by":`+app+`}}],"size":1}`)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{}`) })
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	j := NewJiraWithClient(jira.New(srv.URL, "a@x.com", "t"), JiraOptions{Projects: []string{"OPS"}, Episodes: true})
+	c := NewConfluenceWithClient(confluence.New(srv.URL, "a@x.com", "t"), ConfluenceOptions{CQL: "type = page"})
+	for _, src := range []Source{j, c} {
+		recs, err := src.Fetch(context.Background())
+		if err != nil {
+			t.Fatalf("Fetch: %v", err)
+		}
+		if len(recs) != 1 || recs[0].Name != "Ada" {
+			t.Errorf("%T records = %+v, want Ada alone", src, recs)
+		}
+	}
+	if len(j.Episodes()) != 1 {
+		t.Fatalf("episodes = %+v, want the resolved issue", j.Episodes())
+	}
+	ep := j.Episodes()[0]
+	if diff := cmp.Diff([]model.ID{"jira:u1", "jira:u2"}, ep.Participants); diff != "" || ep.Asked != "" {
+		t.Errorf("asked %q, participants (-want +got):\n%s", ep.Asked, diff)
 	}
 }

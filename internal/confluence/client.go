@@ -139,12 +139,17 @@ type User struct {
 	// UserKey is the internal user key on Server and Data Center, used when
 	// Username is absent.
 	UserKey string `json:"userKey"`
+	// AccountType is "app" for an app and not a person. Only Cloud sends it.
+	AccountType string `json:"accountType"`
 	// DisplayName is the user's display name.
 	DisplayName string `json:"displayName"`
 	// Email is the user's email, present when the site exposes it. Server and
 	// Data Center sites usually hide it.
 	Email string `json:"email"`
 }
+
+// IsApp reports whether the account is an app and not a person.
+func (u User) IsApp() bool { return u.AccountType == "app" }
 
 // Identity returns the stable per-site identifier for the user, preferring the
 // account id used by Cloud and falling back to the username or key used by

@@ -180,7 +180,8 @@ func (c *Confluence) Fetch(ctx context.Context) ([]Record, error) {
 		who := ""
 		if editor != nil {
 			who = confluenceUserKey(*editor)
-		} else if creator != nil {
+		}
+		if who == "" && creator != nil {
 			who = confluenceUserKey(*creator)
 		}
 		ties.note(stated, who, page.Space.Key)
@@ -248,8 +249,12 @@ func pageTopics(p confluence.Page) []string {
 	return out
 }
 
-// confluenceUserKey returns a stable key for a user, preferring email.
+// confluenceUserKey returns a stable key for a user, preferring email. It is
+// empty for an app, which is nobody to ask.
 func confluenceUserKey(u confluence.User) string {
+	if u.IsApp() {
+		return ""
+	}
 	return util.PersonKey("confluence", u.Email, u.Identity())
 }
 

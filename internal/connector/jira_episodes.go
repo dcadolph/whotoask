@@ -6,24 +6,11 @@ import (
 	"github.com/dcadolph/whotoask/internal/episode"
 	"github.com/dcadolph/whotoask/internal/jira"
 	"github.com/dcadolph/whotoask/internal/model"
-	"github.com/dcadolph/whotoask/internal/util"
 )
 
 // Episodes returns the resolved issues seen by the most recent Fetch. It is
 // empty unless JiraOptions.Episodes was set.
 func (j *Jira) Episodes() []episode.Episode { return j.episodes }
-
-// jiraPersonID resolves a Jira user to the identifier the index keys them by:
-// their email when the site exposes it, otherwise their account id.
-func jiraPersonID(u jira.User) string {
-	if u.EmailAddress != "" {
-		return util.NormalizeEmail(u.EmailAddress)
-	}
-	if id := u.Identity(); id != "" {
-		return "jira:" + id
-	}
-	return ""
-}
 
 // issueEpisode records a resolved issue: what was wrong, who settled it, and
 // a link to the ticket. Open issues are skipped, since they say what is
@@ -44,7 +31,8 @@ func issueEpisode(baseURL string, is jira.Issue) (episode.Episode, bool) {
 		if u == nil {
 			continue
 		}
-		id := model.ID(jiraPersonID(*u))
+		// Keyed as the index keys them. An app has no key and is left out.
+		id := model.ID(jiraUserKey(*u))
 		if id == "" || seen[id] {
 			continue
 		}
@@ -59,7 +47,7 @@ func issueEpisode(baseURL string, is jira.Issue) (episode.Episode, bool) {
 	// is recorded rather than inferred from a position in that list.
 	var asked model.ID
 	if is.Fields.Reporter != nil {
-		asked = model.ID(jiraPersonID(*is.Fields.Reporter))
+		asked = model.ID(jiraUserKey(*is.Fields.Reporter))
 	}
 	when := jiraTime(is.Fields.ResolutionDate)
 	if when.IsZero() {

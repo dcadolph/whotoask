@@ -350,8 +350,11 @@ func issueTopics(is jira.Issue) []string {
 
 // jiraUserKey returns a stable key for a user, preferring email and falling back
 // to the site identity, which is the account id on Cloud or the username on
-// Server and Data Center.
+// Server and Data Center. It is empty for an app, which is nobody to ask.
 func jiraUserKey(u jira.User) string {
+	if u.IsApp() {
+		return ""
+	}
 	return util.PersonKey("jira", u.EmailAddress, u.Identity())
 }
 
