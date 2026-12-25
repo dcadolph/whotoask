@@ -13,6 +13,8 @@ struct AreasPage: View {
     let openSources: () -> Void
     // openSubject opens a subject's page.
     let openSubject: (String) -> Void
+    // speak hands words to VoiceOver to read aloud.
+    var speak: (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
     // width is the width the page is given.
     @State private var width = PageGrid.Kind.areas.standard
 
@@ -48,7 +50,7 @@ struct AreasPage: View {
                     .measured()
                     .padding(.top, 4)
                 FailedSourceNote(sources: failed, open: openSources)
-                AreaField(model: model).padding(.top, 16)
+                AreaField(model: model, speak: speak).padding(.top, 16)
                 if let note = model.note {
                     Text(note)
                         .font(.system(size: 13))
@@ -167,6 +169,8 @@ struct AreasPage: View {
 struct AreaField: View {
     // model holds the names and what can be named.
     @ObservedObject var model: AreaModel
+    // speak hands words to VoiceOver to read aloud.
+    let speak: (String) -> Void
     // text is what is typed.
     @State private var text = ""
     // mark is the suggestion Return adds.
@@ -189,8 +193,8 @@ struct AreaField: View {
                     .focused($focused)
                     .onChange(of: text) { mark = 0; chosen = nil }
                     .onSubmit { add(shown) }
-                    .onKeyPress(.downArrow) { mark = min(mark + 1, max(shown.count - 1, 0)); return .handled }
-                    .onKeyPress(.upArrow) { mark = max(mark - 1, 0); return .handled }
+                    .onKeyPress(.downArrow) { move(to: mark + 1, in: shown) }
+                    .onKeyPress(.upArrow) { move(to: mark - 1, in: shown) }
                     .onKeyPress(.escape) {
                         guard !text.isEmpty else { return .ignored }
                         text = ""
@@ -286,6 +290,16 @@ struct AreaField: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(Palette.fieldFace.swiftUI, in: RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Palette.controlEdge.swiftUI, lineWidth: 1))
+    }
+
+    // move marks the suggestion on row and speaks its name, since focus stays in the field. Past
+    // either end the mark stays and nothing is spoken. The key is always taken.
+    private func move(to row: Int, in shown: [AreaChoice]) -> KeyPress.Result {
+        if shown.indices.contains(row) {
+            mark = row
+            speak(shown[row].name)
+        }
+        return .handled
     }
 
     // add names the marked suggestion and empties the field. Free text is never added.

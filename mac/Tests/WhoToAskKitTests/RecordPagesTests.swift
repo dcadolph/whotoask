@@ -84,5 +84,35 @@ extension ViewTests {
             #expect(rep.pixelsWide > 0)
             hosted.expectUntouched()
         }
+
+        // Test 3: Down and Up in the Areas field speak the suggestion they mark, and a key that moves
+        // nothing says nothing.
+        @Test func areaArrowsSpeak() async throws {
+            let (core, dir) = try RecordModelTests.open()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let area = AreaModel(core: core)
+            await area.loadChoices()
+            let letter = try #require("aeiorst".map(String.init).first { area.suggestions($0).count > 1 })
+            let shown = area.suggestions(letter).map(\.name)
+            var spoken: [String] = []
+            let page = AreasPage(model: area, failed: [], openSources: {}, openSubject: { _ in },
+                                 speak: { spoken.append($0) })
+            let hosted = host(page, size: NSSize(width: 700, height: 600))
+            defer { hosted.window.close() }
+            let field = try #require(views(hosted.view, NSTextField.self).first { $0.isEditable })
+            #expect(hosted.window.makeFirstResponder(field))
+            await rest(0.2)
+            hosted.type(letter)
+            await rest(0.2)
+            hosted.press(.up)
+            #expect(spoken.isEmpty)
+            hosted.press(.down)
+            #expect(spoken == [shown[1]])
+            hosted.press(.up)
+            #expect(spoken == [shown[1], shown[0]])
+            for _ in 0..<shown.count + 2 { hosted.press(.down) }
+            #expect(spoken == [shown[1]] + shown)
+            hosted.expectUntouched()
+        }
     }
 }

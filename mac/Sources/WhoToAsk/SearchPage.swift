@@ -16,6 +16,8 @@ struct SearchPage: View {
     var failed: [String] = []
     // openSources opens Sources and data, where a failed source's link goes.
     var openSources: () -> Void = {}
+    // speak hands words to VoiceOver to read aloud.
+    var speak: (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
     // hovered is the person row under the pointer.
     @State private var hovered: String?
     // theme colors the role lines.
@@ -90,8 +92,8 @@ struct SearchPage: View {
                 .focused($fieldFocused)
                 .onChange(of: model.query) { _, new in model.typed(new) }
                 .onSubmit { openMarked() }
-                .onKeyPress(.downArrow) { model.moveDown(); return .handled }
-                .onKeyPress(.upArrow) { model.moveUp(); return .handled }
+                .onKeyPress(.downArrow) { announce(model.moveDown()) }
+                .onKeyPress(.upArrow) { announce(model.moveUp()) }
             if model.asking { LateSpinner() }
         }
         .padding(.horizontal, 10)
@@ -106,6 +108,13 @@ struct SearchPage: View {
             }
         }
         .help("Return opens the marked person. Up and Down move the mark (⌘F)")
+    }
+
+    // announce speaks what an arrow key just marked, since focus stays in the field and the mark
+    // alone is never spoken. The key is always taken.
+    private func announce(_ words: String?) -> KeyPress.Result {
+        if let words { speak(words) }
+        return .handled
     }
 
     // hint says what the field takes, or that the sample company is loaded. An answer that already

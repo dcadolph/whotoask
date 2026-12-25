@@ -55,6 +55,8 @@ final class SearchPageBench {
     var people: [String] = []
     // kept are the questions handed to History, in order.
     var kept: [String] = []
+    // spoken are the words handed to VoiceOver, in order.
+    var spoken: [String] = []
     // hosted is the page in its fence.
     private(set) var hosted: Hosted<AnyView>!
     // dir is the demo index directory, removed by close.
@@ -68,7 +70,8 @@ final class SearchPageBench {
         model = SearchModel(core: core, delay: delay, defaults: defaults, opener: links.open)
         gate.stand(before: model)
         model.onCommit = { [weak self] in self?.kept.append($0) }
-        let page = SearchPage(model: model, openPerson: { [weak self] in self?.people.append($0) })
+        let page = SearchPage(model: model, openPerson: { [weak self] in self?.people.append($0) },
+                              speak: { [weak self] in self?.spoken.append($0) })
         hosted = host(AnyView(page), size: NSSize(width: 900, height: 700))
     }
 
@@ -270,6 +273,22 @@ extension ViewTests {
             #expect(page.gate.count("kafka") == 1)
             await page.model.reask()
             #expect(page.gate.count("kafka") == 2)
+        }
+
+        // Test 10: Down and Up on the Search page speak the name they mark, once each, and a key that
+        // moves nothing says nothing.
+        @Test func arrowsSpeak() async throws {
+            let page = try SearchPageBench()
+            defer { page.close() }
+            await page.model.askSaved("billing")
+            let names = page.model.people.map(\.name)
+            try #require(names.count > 1)
+            page.hosted.press(.up)
+            #expect(page.spoken.isEmpty)
+            page.hosted.press(.down)
+            #expect(page.spoken == [names[1]])
+            page.hosted.press(.up)
+            #expect(page.spoken == [names[1], names[0]])
         }
     }
 }
