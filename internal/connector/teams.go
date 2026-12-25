@@ -319,6 +319,12 @@ func (t *Teams) readOne(ctx context.Context, ch teamsChannel, tenant string, win
 			res.authors[p.author] = p.authorName
 		}
 	}
+	if !t.opts.Resume[ch.channel.ID].Cursor.IsZero() {
+		// This read is added to the one that already counted the description, and
+		// counting it on every refresh would lift a silent channel by its
+		// description alone.
+		ch.channel.Description = ""
+	}
 	chRec, authorText, authorLatest := teamsChannelRecord(ch, posts)
 	res.records = append([]Record{chRec}, teamsAuthorRecords(authorText, authorLatest)...)
 	if t.opts.Episodes {

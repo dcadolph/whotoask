@@ -236,7 +236,8 @@ func (s *Slack) Fetch(ctx context.Context) ([]Record, error) {
 		// Each channel resumes from its own mark. One time for the whole
 		// workspace stepped over a message posted to a channel already read
 		// while a later channel was still being read.
-		oldest := slackOldest(window, s.opts.Resume[ch.ID].Mark)
+		mark := s.opts.Resume[ch.ID].Mark
+		oldest := slackOldest(window, mark)
 		msgs, err := s.client.History(ctx, ch.ID, oldest, s.opts.MaxMessages)
 		if err != nil && ctx.Err() != nil {
 			return nil, fmt.Errorf("slack history for %s: %w", ch.Name, err)
@@ -305,6 +306,12 @@ func (s *Slack) Fetch(ctx context.Context) ([]Record, error) {
 			// retention for quoting stays gated to an archive inside.
 			replies = s.enrichThreads(ctx, eps, byID)
 			s.episodes = append(s.episodes, eps...)
+		}
+		if mark != "" {
+			// This read is added to the one that already counted the purpose, and
+			// counting it on every refresh would lift a silent channel by its
+			// description alone.
+			ch.Purpose.Value = ""
 		}
 		chRec, authorText, authorLatest := channelRecord(ch, msgs, replies, byID, workspaceURL)
 		records = append(records, chRec)
