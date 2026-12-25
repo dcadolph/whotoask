@@ -527,8 +527,8 @@ func (g *GitHub) usable(full, what string, n int, err error) error {
 func (g *GitHub) repoList(ctx context.Context) ([]string, error) {
 	repos := append([]string(nil), g.opts.Repos...)
 	if g.opts.Org != "" {
-		orgRepos, err := g.client.OrgRepos(ctx, g.opts.Org)
-		if err != nil {
+		orgRepos, err := g.client.OrgRepos(ctx, g.opts.Org, g.opts.MaxRepos)
+		if err := g.usable(g.opts.Org, "repository list", len(orgRepos), err); err != nil {
 			return nil, fmt.Errorf("github org %s: %w", g.opts.Org, err)
 		}
 		for i, r := range orgRepos {

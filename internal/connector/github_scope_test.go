@@ -1,11 +1,14 @@
 package connector
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/dcadolph/whotoask/internal/github"
@@ -95,5 +98,65 @@ func TestGitHubRepoNamedTwiceCountsOnce(t *testing.T) {
 	}
 	if got := countTokens(recs[0], "ledger"); got != 1 {
 		t.Errorf("ledger counted %d times, want 1 for the one issue", got)
+	}
+}
+
+// TestGitHubLargeOrgIsRead verifies an organization with more repositories than
+// one listing walks is read as far as it was listed, with a line saying so, and
+// that a cap on repositories stops the listing instead of walking all of it.
+func TestGitHubLargeOrgIsRead(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		WantLog   string
+		Max       int
+		WantPages int32
+		WantRepos int
+	}{{ // Test 0: No cap reads what the listing gave.
+		WantPages: 2, WantRepos: 200, WantLog: "acme repository list truncated, indexing 200",
+	}, { // Test 1: A cap inside the first page asks for one page.
+		Max: 5, WantPages: 1, WantRepos: 5, WantLog: "stopping at 5 org repos (cap)",
+	}, { // Test 2: A cap of one whole page still says more were left.
+		Max: 100, WantPages: 2, WantRepos: 100, WantLog: "stopping at 100 org repos (cap)",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			var pages atomic.Int32
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/orgs/acme/repos":
+					page := int(pages.Add(1)) - 1
+					repos := make([]string, 100)
+					for i := range repos {
+						repos[i] = fmt.Sprintf(`{"full_name":"acme/r%d"}`, page*100+i)
+					}
+					w.Header().Set("Link", `<`+srv.URL+`/orgs/acme/repos?page=next>; rel="next"`)
+					io.WriteString(w, "["+strings.Join(repos, ",")+"]")
+				case strings.Count(r.URL.Path, "/") == 3:
+					io.WriteString(w, `{}`)
+				case strings.Contains(r.URL.Path, "/contents/"):
+					w.WriteHeader(http.StatusNotFound)
+				default:
+					io.WriteString(w, `[]`)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			var log bytes.Buffer
+			g := NewGitHubWithClient(github.New("t", github.WithBaseURL(srv.URL), github.WithMaxPages(2)),
+				GitHubOptions{Org: "acme", MaxRepos: test.Max, Log: &log})
+			if _, err := g.Fetch(context.Background()); err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			if got := len(g.Positions()); got != test.WantRepos {
+				t.Errorf("read %d repositories, want %d", got, test.WantRepos)
+			}
+			if got := pages.Load(); got != test.WantPages {
+				t.Errorf("asked for %d pages, want %d", got, test.WantPages)
+			}
+			if !strings.Contains(log.String(), test.WantLog) {
+				t.Errorf("log does not hold %q:\n%s", test.WantLog, log.String())
+			}
+		})
 	}
 }

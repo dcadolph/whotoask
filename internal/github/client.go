@@ -288,10 +288,11 @@ func (c *Client) PullCommenters(ctx context.Context, owner, repo string, number 
 }
 
 // OrgRepos returns an org's repositories, most recently updated first,
-// following pagination up to the client page cap, in pages of 100.
-func (c *Client) OrgRepos(ctx context.Context, org string) ([]Repo, error) {
+// following pagination up to the client page cap, in pages of 100. A positive
+// max stops the paging once more than max repositories are in hand.
+func (c *Client) OrgRepos(ctx context.Context, org string, max int) ([]Repo, error) {
 	q := url.Values{"per_page": {"100"}, "sort": {"updated"}}
-	return getAll[Repo](ctx, c, "/orgs/"+url.PathEscape(org)+"/repos", q)
+	return getPages[Repo](ctx, c, "/orgs/"+url.PathEscape(org)+"/repos", q, max)
 }
 
 // Account returns a user's public profile.
@@ -383,6 +384,12 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 // returns the partial results with ErrTruncated rather than passing them off as
 // complete, so the caller can warn instead of indexing a busy repo as whole.
 func getAll[T any](ctx context.Context, c *Client, path string, query url.Values) ([]T, error) {
+	return getPages[T](ctx, c, path, query, 0)
+}
+
+// getPages is getAll for a caller that takes only the first max items: a
+// positive max ends the paging once more than max are in hand.
+func getPages[T any](ctx context.Context, c *Client, path string, query url.Values, max int) ([]T, error) {
 	base, err := url.Parse(c.baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("github: base url: %w", err)
@@ -402,7 +409,7 @@ func getAll[T any](ctx context.Context, c *Client, path string, query url.Values
 			return nil, err
 		}
 		all = append(all, batch...)
-		if next == "" {
+		if next == "" || (max > 0 && len(all) > max) {
 			break
 		}
 		u, err := url.Parse(next)
