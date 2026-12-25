@@ -55,3 +55,35 @@ func TestConfluenceCloudFirstRefreshCountsOnce(t *testing.T) {
 		t.Errorf("refresh with nothing changed = %+v, %v, want no records", recs, err)
 	}
 }
+
+// TestConfluenceCloudMissingItemKeepsTheRest verifies a page, an account, or a
+// space that is gone by the time its details are asked for does not cost the
+// read, while a site with no page listing still fails it.
+func TestConfluenceCloudMissingItemKeepsTheRest(t *testing.T) {
+	t.Parallel()
+	bodies := func(gone string) map[string]string {
+		out := map[string]string{
+			"/wiki/api/v2/pages": `{"results":[{"id":"1","title":"Ledger","spaceId":"9","authorId":"a1","version":{"authorId":"a1"}},` +
+				`{"id":"2","title":"Payroll","spaceId":"8","authorId":"a2","version":{"authorId":"a2"}}]}`,
+			"/wiki/api/v2/spaces/9": `{"id":"9","key":"ENG","name":"Eng"}`,
+			"/wiki/api/v2/spaces/8": `{"id":"8","key":"OPS","name":"Ops"}`,
+			"a1":                    `{"accountId":"a1","displayName":"Ada"}`,
+			"a2":                    `{"accountId":"a2","displayName":"Bea"}`,
+		}
+		out[gone] = ""
+		return out
+	}
+	for _, gone := range []string{"/wiki/api/v2/pages/2/labels", "/wiki/api/v2/spaces/8", "a2"} {
+		t.Run(gone, func(t *testing.T) {
+			t.Parallel()
+			recs, err := NewConfluenceWithClient(cloudWiki(t, bodies(gone)), ConfluenceOptions{}).Fetch(context.Background())
+			if err != nil || len(recs) != 2 {
+				t.Errorf("Fetch = %+v, %v, want both writers", recs, err)
+			}
+		})
+	}
+	if _, err := NewConfluenceWithClient(cloudWiki(t, bodies("/wiki/api/v2/pages")), ConfluenceOptions{}).
+		Fetch(context.Background()); err == nil {
+		t.Error("a site with no page listing was read without an error")
+	}
+}

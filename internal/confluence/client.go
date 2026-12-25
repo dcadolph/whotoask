@@ -669,7 +669,7 @@ func (c *Client) sameHost(next string) bool {
 
 // labelsFor fetches each page's labels concurrently, since v2 serves them from a
 // per-page endpoint rather than inline. The result is aligned with pages by
-// index. Bounded workers keep a large space from opening a request per page all
+// index, and a page removed since it was listed has none. Bounded workers keep a large space from opening a request per page all
 // at once.
 func (c *Client) labelsFor(ctx context.Context, pages []v2Page) ([][]label, error) {
 	out := make([][]label, len(pages))
@@ -688,7 +688,8 @@ func (c *Client) labelsFor(ctx context.Context, pages []v2Page) ([][]label, erro
 			defer wg.Done()
 			defer func() { <-sem }()
 			var list v2LabelList
-			if err := c.getRaw(ctx, apiV2Cloud+"/pages/"+pages[i].ID+"/labels", &list); err != nil {
+			err := c.getRaw(ctx, apiV2Cloud+"/pages/"+pages[i].ID+"/labels", &list)
+			if err != nil && !notFound(err) {
 				errs[i] = err
 				return
 			}
@@ -718,21 +719,31 @@ func (c *Client) spaceByKey(ctx context.Context, key string) (v2Space, error) {
 }
 
 // spaceByID resolves a numeric space id to its key and name, for a page whose
-// space was not among the requested keys.
+// space was not among the requested keys. A space the site no longer finds keeps
+// its id as its key, so one missing space does not cost the read.
 func (c *Client) spaceByID(ctx context.Context, id string) (v2Space, error) {
 	var sp v2Space
-	if err := c.getRaw(ctx, apiV2Cloud+"/spaces/"+id, &sp); err != nil {
-		return v2Space{}, err
+	err := c.getRaw(ctx, apiV2Cloud+"/spaces/"+id, &sp)
+	if notFound(err) {
+		return v2Space{ID: id, Key: id}, nil
 	}
-	return sp, nil
+	return sp, err
+}
+
+// notFound reports that the site has nothing at the address asked for.
+func notFound(err error) bool {
+	var status *httputil.StatusError
+	return errors.As(err, &status) && status.Code == http.StatusNotFound
 }
 
 // userByAccountID resolves an account id to a display name and, when the site
 // exposes it, an email. Cloud v2 content names people by account id only, so
-// the identity comes from the user endpoint the old search expanded inline.
+// the identity comes from the user endpoint the old search expanded inline. An
+// account the site no longer finds is known by its id alone.
 func (c *Client) userByAccountID(ctx context.Context, id string) (*User, error) {
 	var u User
-	if err := c.getRaw(ctx, apiBaseCloud+"/user?accountId="+url.QueryEscape(id), &u); err != nil {
+	err := c.getRaw(ctx, apiBaseCloud+"/user?accountId="+url.QueryEscape(id), &u)
+	if err != nil && !notFound(err) {
 		return nil, err
 	}
 	if u.AccountID == "" {
