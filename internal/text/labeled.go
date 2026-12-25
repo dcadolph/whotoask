@@ -209,7 +209,7 @@ func labelWords(label string) []string {
 			cut(i)
 			start = i + 1
 		case i == start:
-		case isDigit(c) != isDigit(label[i-1]) && !(isLower(c) && !isDigit(c) && isDigit(label[i-1])):
+		case isDigit(c) != isDigit(label[i-1]) && (isDigit(c) || !isLower(c)):
 			cut(i)
 		case isUpper(c) && isLower(label[i-1]):
 			cut(i)

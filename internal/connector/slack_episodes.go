@@ -8,7 +8,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/episode"
 	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/slack"
-	"github.com/dcadolph/whotoask/internal/util"
+	"github.com/dcadolph/whotoask/internal/text"
 )
 
 // Episode bounds for Slack. A thread is an episode outright; loose messages
@@ -164,7 +164,7 @@ func threadEpisode(
 		// The parent states the problem. enrichThreads folds the replies in
 		// afterward, so the stored body also carries how it was solved rather
 		// than only how it was asked.
-		Body: util.Truncate(m.SearchText(), maxMessageText),
+		Body: text.Cut(m.SearchText(), maxMessageText),
 	}
 }
 
@@ -217,7 +217,7 @@ func episodeText(msgs []slack.Message) string {
 		if b.Len() >= maxEpisodeText {
 			break
 		}
-		b.WriteString(util.Truncate(m.SearchText(), maxMessageText))
+		b.WriteString(text.Cut(m.SearchText(), maxMessageText))
 		b.WriteString(" ")
 	}
 	return strings.TrimSpace(b.String())

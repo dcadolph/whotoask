@@ -9,6 +9,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/episode"
 	"github.com/dcadolph/whotoask/internal/graph"
 	"github.com/dcadolph/whotoask/internal/model"
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -116,7 +117,7 @@ func teamsEpisodeText(msgs []graph.Message) string {
 		if b.Len() >= maxEpisodeText {
 			break
 		}
-		b.WriteString(util.Truncate(teamsText(m), maxMessageText))
+		b.WriteString(text.Cut(teamsText(m), maxMessageText))
 		b.WriteString(" ")
 	}
 	return util.Truncate(strings.TrimSpace(b.String()), maxEpisodeText)
@@ -153,8 +154,8 @@ func teamsNotes(msgs []graph.Message, limit int) []episode.Note {
 // line naming what was shared when it carries only attachments. Attachment
 // content is never read, only the names Graph gives.
 func teamsNoteText(m graph.Message) string {
-	if text := teamsText(m); text != "" {
-		return util.Truncate(text, maxNoteBytes)
+	if body := teamsText(m); body != "" {
+		return text.Cut(body, maxNoteBytes)
 	}
 	names := make([]string, 0, len(m.Attachments))
 	for _, a := range m.Attachments {

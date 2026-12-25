@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dcadolph/whotoask/internal/confluence"
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -242,7 +243,7 @@ func pageTopics(p confluence.Page) []string {
 	out = append(out, phraseTokens(p.Title)...)
 	out = append(out, titleTokens(p.Space.Name)...)
 	if body := p.BodyText(); body != "" {
-		out = append(out, titleTokens(util.Truncate(body, maxPageBodyText))...)
+		out = append(out, titleTokens(text.Cut(body, maxPageBodyText))...)
 	}
 	return out
 }

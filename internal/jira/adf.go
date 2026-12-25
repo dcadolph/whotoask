@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/dcadolph/whotoask/internal/util"
+	"github.com/dcadolph/whotoask/internal/text"
 )
 
 // maxADFText caps the plain text taken from one rich field. An issue
@@ -43,7 +43,7 @@ func adfText(raw json.RawMessage) string {
 	}
 	var plain string
 	if err := json.Unmarshal(raw, &plain); err == nil {
-		return strings.TrimSpace(util.Truncate(plain, maxADFText))
+		return strings.TrimSpace(text.Cut(plain, maxADFText))
 	}
 	var root adfNode
 	if err := json.Unmarshal(raw, &root); err != nil {
@@ -51,7 +51,7 @@ func adfText(raw json.RawMessage) string {
 	}
 	var b strings.Builder
 	appendADF(&b, root)
-	return strings.TrimSpace(util.Truncate(b.String(), maxADFText))
+	return strings.TrimSpace(text.Cut(b.String(), maxADFText))
 }
 
 // appendADF walks a node tree, writing the words it carries separated by

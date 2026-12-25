@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/dcadolph/whotoask/internal/util"
 )
 
 // redactedMark replaces each secret found in ingested text. It is a plain
@@ -253,4 +255,14 @@ func ScrubWords(s string) string {
 		return s
 	}
 	return strings.ReplaceAll(out, redactedMark, " ")
+}
+
+// Cut returns s cut to at most max bytes, for a source that keeps only the start
+// of a long message or page. A credential goes before the cut, since half of
+// one no longer looks like a credential and would be kept.
+func Cut(s string, max int) string {
+	if len(s) > max {
+		s, _ = Scrub(s)
+	}
+	return util.Truncate(s, max)
 }

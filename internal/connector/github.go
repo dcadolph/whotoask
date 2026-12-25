@@ -17,6 +17,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/episode"
 	"github.com/dcadolph/whotoask/internal/github"
 
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -680,10 +681,12 @@ func repoTopicSet(repo github.Repo) []string {
 }
 
 // titleTokens splits text into lowercase topic words, dropping short tokens,
-// generic code words, and common title filler.
+// generic code words, and common title filler. Every connector turns prose into
+// topics through it, so it is also where a credential pasted into a title or a
+// description goes: split into words, one can no longer be told from a topic.
 func titleTokens(s string) []string {
 	var out []string
-	for _, f := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+	for _, f := range strings.FieldsFunc(strings.ToLower(text.ScrubWords(s)), func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
 	}) {
 		if len(f) >= 3 && !codeStop[f] && !noiseWords[f] {

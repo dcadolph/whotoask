@@ -9,6 +9,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/episode"
 	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/slack"
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -166,7 +167,7 @@ func notesFrom(msgs []slack.Message, byID map[string]slack.User) []episode.Note 
 // never read, only what Slack already said the file is called.
 func noteText(m slack.Message) string {
 	if m.Text != "" {
-		return util.Truncate(m.Text, maxNoteBytes)
+		return text.Cut(m.Text, maxNoteBytes)
 	}
 	if names := m.FileNames(); len(names) > 0 {
 		return util.Truncate("shared "+strings.Join(names, ", "), maxNoteBytes)

@@ -42,21 +42,6 @@ func (ix *Index) Add(records []connector.Record) {
 	ix.rebuild()
 }
 
-// scrubRecords strips credential-shaped substrings from every prose field
-// before anything downstream sees it: the postings, the stored source
-// records, and every answer derive from the scrubbed copy. People paste keys
-// into chat and tickets, and a who-knows-what index must never double as a
-// where-the-secrets-are index.
-func scrubRecords(records []connector.Record) []connector.Record {
-	out := make([]connector.Record, len(records))
-	for i, rec := range records {
-		rec.Text, _ = text.Scrub(rec.Text)
-		rec.Title, _ = text.Scrub(rec.Title)
-		out[i] = rec
-	}
-	return out
-}
-
 // take files records under the source that produced them, replacing what the
 // same scopes of that source contributed before and keeping its other scopes.
 // Keyed by source alone, a second file or repository read into the same source
@@ -437,6 +422,9 @@ func (ix *Index) rebuild() {
 			}
 		}
 	}
+	// A vector outlives its subject only until here. Left behind, it would keep
+	// the name of a subject the sources no longer hold.
+	maps.DeleteFunc(ix.topicVecs, func(id model.ID, _ []float32) bool { return ix.Graph.Topics[id] == nil })
 	ix.refreshStats()
 }
 

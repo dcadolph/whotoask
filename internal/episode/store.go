@@ -95,17 +95,9 @@ func (s *Store) Add(ep Episode) {
 		return
 	}
 	// Credentials pasted into a conversation must never reach the store: not
-	// the search terms, and above all not the retained archive notes, which
-	// are quoted back verbatim.
-	ep.Body, _ = text.Scrub(ep.Body)
-	if len(ep.Archive) > 0 {
-		notes := make([]Note, len(ep.Archive))
-		for i, n := range ep.Archive {
-			n.Text, _ = text.Scrub(n.Text)
-			notes[i] = n
-		}
-		ep.Archive = notes
-	}
+	// the search terms, not the title, and above all not the retained archive
+	// notes, which are quoted back verbatim.
+	scrubEpisode(&ep)
 	var vec []float32
 	if old, ok := s.episodes[ep.ID]; ok {
 		// Re-indexing must never quietly throw away what only the older run
@@ -140,9 +132,8 @@ func (s *Store) Add(ep Episode) {
 	if len(vec) > 0 {
 		s.vecs[stored.ID] = vec
 	}
-	indexed := strings.TrimSpace(body + " " + stored.Text() + " " + archiveText(stored.Archive))
 	var mine []string
-	for _, term := range text.Terms(indexed) {
+	for _, term := range text.Terms(searchText(&stored, body)) {
 		posting := s.postings[term]
 		if posting == nil {
 			posting = make(map[string]float64)
