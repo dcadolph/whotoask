@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/dcadolph/whotoask/internal/episode"
@@ -44,17 +45,27 @@ type ForgetReport struct {
 // index ix, which the caller loaded with its sources, the conversations eps,
 // or the stored ones when eps is nil, the recorded facts, the change log, the
 // feedback votes, the record tied to the user, any out-of-date mark keyed by one
-// of their labels, and every pin, saved ask, page item, and history question
-// that names them.
-// Every identifier p was known
-// by goes on the exclusion list first, so a purge that stops partway still
+// of their labels, every pin, saved ask, page item, and history question that
+// names them, and any temporary file a killed write left. Every identifier p was
+// known by goes on the exclusion list first, so a purge that stops partway still
 // keeps them out of the next index, which finishes the job. It refuses with
 // ErrSample on sample data. The caller holds the index lock.
 func (s *Store) ForgetPerson(ix *index.Index, p *model.Person, eps *episode.Store) (ForgetReport, error) {
 	var rep ForgetReport
+	// The index follows its alias table to addresses p no longer shows, and the
+	// other stores can still hold what was kept under one of those.
+	ids, names := ix.ForgetIDs(p), ix.ForgetNames(p)
 	purgeIDs := append([]model.ID{p.ID}, p.Identities...)
-	labels := changeLabels(p, purgeIDs)
-	if err := s.Exclude(ix.ForgetIDs(p)); err != nil {
+	for _, id := range ids {
+		if !slices.Contains(purgeIDs, model.ID(id)) {
+			purgeIDs = append(purgeIDs, model.ID(id))
+		}
+	}
+	labels := personLabels(p, purgeIDs)
+	if err := s.Exclude(ids, names...); err != nil {
+		return rep, err
+	}
+	if err := s.dir.RemoveTemps(); err != nil {
 		return rep, err
 	}
 	res := ix.Forget(p)
@@ -79,7 +90,7 @@ func (s *Store) ForgetPerson(ix *index.Index, p *model.Person, eps *episode.Stor
 	if rep.Facts, err = s.ForgetFacts(purgeIDs); err != nil {
 		return rep, err
 	}
-	if rep.Changes, err = s.ForgetChanges(labels); err != nil {
+	if rep.Changes, err = s.ForgetChanges(changeLabels(labels, names, purgeIDs)); err != nil {
 		return rep, err
 	}
 	if rep.Votes, err = s.ForgetVotes(purgeIDs); err != nil {
@@ -91,7 +102,7 @@ func (s *Store) ForgetPerson(ix *index.Index, p *model.Person, eps *episode.Stor
 	if _, err = s.ForgetStale(labels); err != nil {
 		return rep, err
 	}
-	terms := personTerms(p, purgeIDs)
+	terms := personTerms(p, names, purgeIDs)
 	if rep.Saved, err = s.ForgetSaved(labels, terms); err != nil {
 		return rep, err
 	}
@@ -161,14 +172,29 @@ func (s *Store) ForgetChanges(labels []string) (int, error) {
 	return edited, s.SaveChanges(kept)
 }
 
-// changeLabels returns every label the change log can show for p: the name,
+// personLabels returns every label a subject can be keyed by for p: the name,
 // the email in its stored and normalized forms, and each identity.
-func changeLabels(p *model.Person, ids []model.ID) []string {
+func personLabels(p *model.Person, ids []model.ID) []string {
 	labels := []string{p.Name, p.Email, util.NormalizeEmail(p.Email)}
 	for _, id := range ids {
 		labels = append(labels, string(id))
 	}
 	return labels
+}
+
+// changeLabels returns every label the change log can show for a person: labels,
+// the full names their sources gave them, and each identity in ids as a bare
+// handle, with and without its @, since a person known by a handle alone joins
+// the log under it.
+func changeLabels(labels, names []string, ids []model.ID) []string {
+	out := slices.Concat(labels, names)
+	for _, id := range ids {
+		if _, handle, ok := strings.Cut(string(id), ":"); ok {
+			handle = strings.TrimPrefix(handle, "@")
+			out = append(out, handle, "@"+handle)
+		}
+	}
+	return out
 }
 
 // canonicalLabels returns labels in the form the index keys subjects by, so a
@@ -189,11 +215,14 @@ func canonicalLabels(labels []string) map[string]bool {
 const personTermLen = 3
 
 // personTerms returns the words a question names p by: every part of the name
-// of three bytes or more, the email and its mailbox name, and each identity
-// with any kind cut off, all lowercased.
-func personTerms(p *model.Person, ids []model.ID) map[string]bool {
+// of three bytes or more, every full name in names, the email and its mailbox
+// name, and each identity with any kind cut off, all lowercased.
+func personTerms(p *model.Person, names []string, ids []model.ID) map[string]bool {
 	terms := map[string]bool{}
-	for _, tok := range text.Tokenize(p.Name) {
+	for _, name := range names {
+		terms[strings.ToLower(name)] = true
+	}
+	for _, tok := range text.Tokenize(text.FoldName(p.Name)) {
 		if len(tok) >= personTermLen {
 			terms[tok] = true
 		}
@@ -217,16 +246,17 @@ func personTerms(p *model.Person, ids []model.ID) map[string]bool {
 }
 
 // namesTerms reports whether question q names a person through terms: one of
-// its words is a term, or it holds a term that is an address.
+// its words is a term, or it holds the whole of a term of several words, such as
+// a full name, or a term that is an address.
 func namesTerms(q string, terms map[string]bool) bool {
-	for _, tok := range text.Tokenize(q) {
+	for _, tok := range text.Tokenize(text.FoldName(q)) {
 		if terms[tok] {
 			return true
 		}
 	}
 	lower := strings.ToLower(q)
 	for term := range terms {
-		if strings.Contains(term, "@") && strings.Contains(lower, term) {
+		if strings.Contains(term, "@") && strings.Contains(lower, term) || text.HoldsName(q, term) {
 			return true
 		}
 	}

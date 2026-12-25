@@ -456,3 +456,28 @@ func TestPurgeLeavesOthersUnchanged(t *testing.T) {
 		t.Errorf("diff between the builds is not empty:\n%s", diff)
 	}
 }
+
+// TestExclusionsKeepNamesakesApart verifies two people listed under one full name
+// stay two people on the list, and that taking one off leaves the other's name on it.
+func TestExclusionsKeepNamesakesApart(t *testing.T) {
+	t.Parallel()
+	e := &Exclusions{}
+	for _, id := range []string{"jane.a@x.com", "jane.b@x.com"} {
+		if err := e.Add([]string{id}, "Jane Roe"); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+	}
+	if got := e.Len(); got != 2 {
+		t.Fatalf("Len = %d, want 2", got)
+	}
+	if e.Allow("Jane Roe") {
+		t.Error("a name took somebody off the list, want an identifier")
+	}
+	if !e.Allow("jane.a@x.com") {
+		t.Fatal("Allow by an identifier found nobody")
+	}
+	match := e.Matcher()
+	if match("jane.a@x.com") || !match("jane.b@x.com") || !match(index.NameKey("JANE  ROE")) {
+		t.Error("want only the second Jane Roe and the name left on the list")
+	}
+}

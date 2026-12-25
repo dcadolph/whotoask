@@ -691,10 +691,10 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 		return nil, err
 	}
 	defer unlock()
-	if err := x.Dir.RemoveTemps(); err != nil {
+	if err := call(run.check); err != nil {
 		return nil, err
 	}
-	if err := call(run.check); err != nil {
+	if err := x.Dir.RemoveTemps(); err != nil {
 		return nil, err
 	}
 	existing, err := x.existingIndex(p)
@@ -758,7 +758,7 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 		// under a name nobody listed, so every other store may name them too.
 		gone := purgedPeople(purged, joined, prev)
 		prev = withoutExcluded(prev, gone.holds)
-		history, edited = ForgetChangeLabels(history, gone.labels)
+		history, edited = ForgetChangeLabels(history, gone.logged)
 		if err := x.purgeStores(gone); err != nil {
 			return nil, err
 		}
@@ -1030,8 +1030,10 @@ func purgeExcluded(ix *index.Index, listed func(string) bool) []model.ID {
 type purge struct {
 	// ids are every identifier they were known by.
 	ids []model.ID
-	// labels are the forms the change log, the marks, and the pins show.
+	// labels are the forms a mark or a pin is keyed by.
 	labels []string
+	// logged are the forms the change log shows.
+	logged []string
 	// terms are the words a question names them by.
 	terms map[string]bool
 }
@@ -1051,8 +1053,14 @@ func purgedPeople(ids []model.ID, joined map[model.ID]*model.Person, prev *model
 				continue
 			}
 			known := append([]model.ID{p.ID}, p.Identities...)
-			out.labels = append(out.labels, changeLabels(p, known)...)
-			maps.Copy(out.terms, personTerms(p, known))
+			var names []string
+			if text.HoldsName(p.Name, p.Name) {
+				names = []string{p.Name}
+			}
+			labels := personLabels(p, known)
+			out.labels = append(out.labels, labels...)
+			out.logged = append(out.logged, changeLabels(labels, names, known)...)
+			maps.Copy(out.terms, personTerms(p, names, known))
 		}
 	}
 	describe(joined)

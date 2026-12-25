@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/util"
 	"github.com/dcadolph/whotoask/internal/vault"
 )
@@ -26,8 +27,8 @@ const excludeSaltLen = 32
 func (d Dir) Excluded() string { return filepath.Join(string(d), "excluded.json") }
 
 // Exclusions is the lasting exclusion list. It holds one group of hashes per
-// person forget removed, each an HMAC-SHA256 of one identifier under a random
-// per-install salt, so the file names nobody in the clear.
+// person forget removed, each an HMAC-SHA256 of one identifier or full name under
+// a random per-install salt, so the file names nobody in the clear.
 type Exclusions struct {
 	// salt keys every hash. It is empty until the first person is listed.
 	salt []byte
@@ -54,8 +55,10 @@ func (e *Exclusions) Len() int {
 // Add lists one person under every identifier in ids. When any of them is
 // already listed, the new hashes join that person's group rather than start a
 // second one, so the count stays a count of people. Blank identifiers are
-// skipped, and a call with none changes nothing.
-func (e *Exclusions) Add(ids []string) error {
+// skipped, and a call with none changes nothing. The person's full names in names
+// are listed too, in the form index.NameKey gives, so a manager column that gives
+// them by name is recognized. A shared name never joins two people into one.
+func (e *Exclusions) Add(ids []string, names ...string) error {
 	if len(e.salt) == 0 {
 		e.salt = make([]byte, excludeSaltLen)
 		if _, err := rand.Read(e.salt); err != nil {
@@ -76,6 +79,9 @@ func (e *Exclusions) Add(ids []string) error {
 			continue
 		}
 		kept = append(kept, group)
+	}
+	for _, name := range names {
+		hashes = append(hashes, e.hashes(index.NameKey(name))...)
 	}
 	slices.Sort(hashes)
 	e.people = append(kept, slices.Compact(hashes))
@@ -230,10 +236,10 @@ func (s *Store) RewriteExclusions(c vault.Codec) error {
 	return writeExclusions(s.dir.Excluded(), e, c)
 }
 
-// Exclude lists one person under every identifier in ids, so every later index
-// leaves them out. It refuses with ErrSample when the directory holds sample
+// Exclude lists one person under every identifier in ids and every full name in
+// names, so every later index leaves them out. It refuses with ErrSample when the directory holds sample
 // data, as every other write into it does. The caller holds the index lock.
-func (s *Store) Exclude(ids []string) error {
+func (s *Store) Exclude(ids []string, names ...string) error {
 	loadedAt, err := s.LoadSample()
 	if err != nil {
 		return err
@@ -245,7 +251,7 @@ func (s *Store) Exclude(ids []string) error {
 	if err != nil {
 		return err
 	}
-	if err := e.Add(ids); err != nil {
+	if err := e.Add(ids, names...); err != nil {
 		return err
 	}
 	return s.SaveExclusions(e)
