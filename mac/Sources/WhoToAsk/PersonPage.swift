@@ -155,10 +155,7 @@ struct PersonPage: View {
                         .frame(minHeight: 16)
                 }
                 if !email.isEmpty {
-                    Text(email)
-                        .foregroundStyle(Palette.text.swiftUI)
-                        .textSelection(.enabled)
-                        .frame(minHeight: 16)
+                    EmailLine(email: email).frame(minHeight: 16)
                 }
             }
         }
@@ -250,5 +247,27 @@ struct PersonPage: View {
         .padding(.vertical, 6)
         .overlay(alignment: .bottom) { Palette.rowRule.swiftUI.frame(height: 1) }
         .padding(.bottom, 1)
+    }
+}
+
+// EmailLine is an email, whole and as typed, since people copy it: on one line at 13 points, or at
+// 12 or 11 when only that fits, and wrapped at 13 when none does.
+struct EmailLine: View {
+    // email is the address.
+    let email: String
+
+    // sizes are the point sizes tried on one line, largest first.
+    static let sizes: [CGFloat] = [13, 12, 11]
+
+    // body is the first size that fits, or the address wrapped.
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(Self.sizes, id: \.self) { size in
+                Text(email).font(.system(size: size)).lineLimit(1)
+            }
+            Text(email).font(.system(size: Self.sizes[0])).fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(Palette.text.swiftUI)
+        .textSelection(.enabled)
     }
 }

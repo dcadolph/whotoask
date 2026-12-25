@@ -484,9 +484,11 @@ struct MainWindowView: View {
     // emptySentence says a section holds nothing yet, by section 11.2.
     static func emptySentence(_ item: SidebarItem) -> String {
         switch item {
-        case .subjects, .areas: "No subjects yet. Index a source and they show here."
+        case .subjects: "No subjects yet. Index a source and they show here."
+        case .areas: "No subjects yet. Index a source, then name some here to see who is on record for them."
         case .channels: "No channels yet. Channels come from Slack or Microsoft Teams."
         case .teams: "No teams yet. Teams come from the org chart and CODEOWNERS."
+        case .myRecord: "Nothing is indexed yet. Index a source and your record can show here."
         default: "Nobody is in the index yet."
         }
     }
