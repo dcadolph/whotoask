@@ -97,7 +97,7 @@ func (m *Matters) parse(ctx context.Context, r io.Reader) ([]Record, error) {
 	}
 	cutoff := now().Add(-window)
 
-	cr := csv.NewReader(r)
+	cr := csv.NewReader(skipBOM(r))
 	cr.FieldsPerRecord = -1
 	header, err := cr.Read()
 	if err != nil {
