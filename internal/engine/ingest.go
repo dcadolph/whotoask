@@ -21,6 +21,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/resolve"
+	"github.com/dcadolph/whotoask/internal/state"
 	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 	"github.com/dcadolph/whotoask/internal/vault"
@@ -262,6 +263,10 @@ type foldRun struct {
 	opening, saved func() error
 	// quiet reports a read that may find nothing and keep what the index holds.
 	quiet bool
+	// complete reports a full read whose size says nothing about whether it worked:
+	// it reached everything it was asked for on this machine, so coming back smaller
+	// is no sign of a token or a rate limit.
+	complete bool
 }
 
 // Index reads one source and folds it into the index: it decides whether the
@@ -366,6 +371,10 @@ func (x *Indexer) indexOnce(ctx context.Context, req IndexRequest, spec SourceSp
 		// A repository with no commits in the window is quiet, not gone, unless
 		// another one beside it could not be read.
 		quiet: quiet && len(skipped(src)) == 0,
+		// A repository read whole has its newest commits in it, while the index holds
+		// every commit the refreshes before added, so half as many is no surprise. The
+		// person asked for a refresh, not for this read, and has no flag to pass.
+		complete: quiet && req.GitUntilDays == 0 && !from.incremental && readAll(src, from.saved),
 	}
 	ix, err := x.fold(ctx, recs, FoldParams{
 		Source: req.Source, Scope: rscope, Supersede: x.supersede(spec, req.RepoPaths),
@@ -495,6 +504,22 @@ func readWhole(src connector.Source) []string {
 		return w.ReadWhole()
 	}
 	return nil
+}
+
+// readAll reports whether src read every commit there was to read in every
+// repository, false for a source that is not git. saved holds the positions of the
+// read before, by state key.
+func readAll(src connector.Source, saved map[string]state.Watermark) bool {
+	g, ok := src.(*connector.GitHistory)
+	if !ok || !g.Complete() {
+		return false
+	}
+	for _, wm := range saved {
+		if connector.CutShort(strings.TrimPrefix(wm.Scope, gitScopePrefix), wm.Mark) {
+			return false
+		}
+	}
+	return true
 }
 
 // checkStart reports whether what a run read can still be saved. It returns
@@ -907,7 +932,7 @@ func (x *Indexer) foldRecords(
 		}
 	}
 	if !p.AllowShrink {
-		if err := guardReplace(ix, read, own, dropped, p, run); err != nil {
+		if err := guardReplace(x.log(), ix, read, own, dropped, p, run); err != nil {
 			return err
 		}
 	}
@@ -963,7 +988,7 @@ func sharedNames(ix *index.Index, p FoldParams) []string {
 // takes the place of: whatever was picked, nothing is no answer. And a scope is
 // not dropped for one that could not read a part of it.
 func guardReplace(
-	ix *index.Index, read map[string]int, own, dropped map[string]bool, p FoldParams, run *foldRun,
+	log io.Writer, ix *index.Index, read map[string]int, own, dropped map[string]bool, p FoldParams, run *foldRun,
 ) error {
 	if len(read) == 0 {
 		scopes := maps.Clone(own)
@@ -975,7 +1000,11 @@ func guardReplace(
 	}
 	had := func(name string) int { return ix.Replaces(name, own) }
 	if err := guardShrink(read, had, false); err != nil {
-		return err
+		if !run.complete {
+			return err
+		}
+		fmt.Fprintf(log, "%s: read %d records in full where the index held %d. The older ones were added by earlier "+
+			"refreshes and are past what a full read takes\n", p.Source, read[p.Source], had(p.Source))
 	}
 	if len(dropped) == 0 || run.unread == nil {
 		return nil

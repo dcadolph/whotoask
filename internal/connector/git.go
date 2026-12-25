@@ -222,6 +222,26 @@ func (g *GitHistory) Marks() map[string]string { return g.marks }
 // counts the shared commits twice. It is empty when every position held.
 func (g *GitHistory) ReadWhole() []string { return slices.Sorted(maps.Keys(g.whole)) }
 
+// Complete reports whether the last Fetch read every repository and every commit it
+// came to.
+func (g *GitHistory) Complete() bool { return len(g.skipped) == 0 && len(g.skipErrs) == 0 }
+
+// CutShort reports whether the repository at path is a shallow clone that lacks the
+// commit mark, which an earlier read ended at: it was cloned again without its
+// history, so a read of it says nothing about the work it left out.
+func CutShort(path, mark string) bool {
+	if !isShallow(path) {
+		return false
+	}
+	repo, closeRepo, err := openRepo(path)
+	if err != nil {
+		return true
+	}
+	defer func() { _ = closeRepo() }()
+	_, err = object.GetCommit(repo.Storer, plumbing.NewHash(mark))
+	return err != nil
+}
+
 // NewGitHistory returns a git history source over the given repositories.
 func NewGitHistory(opts GitOptions) *GitHistory {
 	return &GitHistory{
@@ -269,6 +289,7 @@ func (g *GitHistory) Fetch(ctx context.Context) ([]Record, error) {
 	var unreadable []string
 	g.repos = 0
 	clear(g.whole)
+	clear(g.skipErrs)
 	g.skipped = nil
 	for _, path := range g.opts.Paths {
 		if err := ctx.Err(); err != nil {
