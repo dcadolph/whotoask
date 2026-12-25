@@ -7,12 +7,16 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
-	"github.com/dcadolph/whotoask/internal/index"
-	"github.com/dcadolph/whotoask/internal/model"
-
 	"github.com/spf13/cobra"
+
+	"github.com/dcadolph/whotoask/internal/engine"
+	"github.com/dcadolph/whotoask/internal/index"
+	"github.com/dcadolph/whotoask/internal/keyring"
+	"github.com/dcadolph/whotoask/internal/model"
+	"github.com/dcadolph/whotoask/internal/vault"
 )
 
 // staleAfter is how old an index may get before doctor flags it for a refresh.
@@ -101,6 +105,11 @@ type doctorFacts struct {
 	Embeddings bool
 	// IndexSources names the sources already folded into the index.
 	IndexSources []string
+	// Reruns are the index commands of the runs a refresh replays, in source order,
+	// each as it was given but for --merge. Empty when no run was recorded.
+	Reruns []string
+	// NeedsKey is true when the index file opens only with a raw key.
+	NeedsKey bool
 	// Configured maps a connector name to whether its credentials are present.
 	Configured map[string]bool
 	// DeclaredOwners is how many people a source of record names as owning
@@ -145,7 +154,7 @@ func diagnose(f doctorFacts) []finding {
 			Name:   "index",
 			Level:  levelFail,
 			Detail: detail,
-			Fix:    "whotoask index --source org-csv --file people.csv",
+			Fix:    indexFix(f),
 		})
 		// Nothing else is knowable without an index; the credential survey below
 		// still helps the user get to a first index.
@@ -169,8 +178,8 @@ func diagnose(f doctorFacts) []finding {
 			out = append(out, finding{
 				Name:   "embeddings",
 				Level:  levelWarn,
-				Detail: "no vectors; semantic and llm ask modes are unavailable",
-				Fix:    "whotoask index --merge --embed",
+				Detail: "no vectors, so the semantic ask mode is unavailable",
+				Fix:    embedFix(f),
 			})
 		}
 		out = append(out, encryptionFinding(f))
@@ -181,6 +190,76 @@ func diagnose(f doctorFacts) []finding {
 	}
 	out = append(out, credentialFindings(f)...)
 	return out
+}
+
+// anyRun stands in for an index command when no run was recorded to name one.
+const anyRun = "whotoask index --source SOURCE, with the flags that source takes"
+
+// indexFix says what makes an index that did not load readable again: a first run
+// when there is none, the key when it is sealed, and a rebuild when it does not
+// parse.
+func indexFix(f doctorFacts) string {
+	switch {
+	case errors.Is(f.IndexErr, fs.ErrNotExist):
+		return "whotoask index --source org-csv --file people.csv"
+	case errors.Is(f.IndexErr, vault.ErrEncrypted), errors.Is(f.IndexErr, vault.ErrCorrupt),
+		errors.Is(f.IndexErr, vault.ErrKeyMode), errors.Is(f.IndexErr, vault.ErrKeySize):
+		if f.NeedsKey {
+			return "set " + keyring.EnvKey + " to the key the index was encrypted with"
+		}
+		return "set " + keyring.EnvKey + " or " + keyring.EnvPassphrase +
+			" to what the index was encrypted with"
+	case len(f.Reruns) == 0:
+		return anyRun
+	case len(f.Reruns) == 1:
+		return f.Reruns[0]
+	}
+	return f.Reruns[0] + " && whotoask refresh"
+}
+
+// refreshFix says what reads the sources again: a refresh when it has a run to
+// replay.
+func refreshFix(f doctorFacts) string {
+	if len(f.Reruns) == 0 {
+		return anyRun + " and --merge"
+	}
+	return "whotoask refresh"
+}
+
+// embedFix says what adds vectors to the index: one recorded run again, since a run
+// that embeds covers everyone in the index and not only its own source.
+func embedFix(f doctorFacts) string {
+	if len(f.Reruns) == 0 {
+		return anyRun + ", --merge, and --embed"
+	}
+	return f.Reruns[0] + " --merge --embed"
+}
+
+// indexCommands returns the index command line of every run inv records, in source
+// then scope order.
+func indexCommands(inv engine.Invocations) []string {
+	var out []string
+	for _, source := range slices.Sorted(maps.Keys(inv)) {
+		for _, scope := range slices.Sorted(maps.Keys(inv[source])) {
+			words := []string{"whotoask index --source", source}
+			for _, flag := range inv[source][scope].Flags {
+				words = append(words, shellWord(flag))
+			}
+			out = append(out, strings.Join(words, " "))
+		}
+	}
+	return out
+}
+
+// shellWord returns s as one word of a shell command, quoted only when it needs it.
+func shellWord(s string) string {
+	plain := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_@%+=:,./-", r)
+	}
+	if s != "" && !strings.ContainsFunc(s, func(r rune) bool { return !plain(r) }) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // ownerLinkage counts the people a source of record names as owners, and how
@@ -266,7 +345,7 @@ func freshnessFinding(f doctorFacts) finding {
 		at, verb = f.BuiltAt, "built"
 	}
 	if at.IsZero() {
-		return finding{Name: "freshness", Level: levelWarn, Detail: "build time unknown", Fix: "whotoask index --full"}
+		return finding{Name: "freshness", Level: levelWarn, Detail: "build time unknown", Fix: refreshFix(f)}
 	}
 	age := f.Now.Sub(at).Round(time.Hour)
 	if age > staleAfter {
@@ -274,7 +353,7 @@ func freshnessFinding(f doctorFacts) finding {
 			Name:   "freshness",
 			Level:  levelWarn,
 			Detail: fmt.Sprintf("last %s %s ago", verb, age),
-			Fix:    "whotoask index --merge",
+			Fix:    refreshFix(f),
 		}
 	}
 	return finding{Name: "freshness", Level: levelOK, Detail: fmt.Sprintf("last %s %s ago", verb, age)}
@@ -383,8 +462,17 @@ whotoask from answering, so it works as a gate in a script.`,
 				Now:        opts.now(),
 				Configured: configuredConnectors(opts.secrets().Resolve),
 			}
-			if ix, err := opts.loadIndex(cmd); err != nil {
+			ix, err := opts.loadIndex(cmd)
+			if store, serr := opts.store(); serr == nil {
+				// Records that cannot be read name no command, and the fixes fall
+				// back to words.
+				if inv, ierr := store.LoadInvocations(); ierr == nil {
+					facts.Reruns = indexCommands(inv)
+				}
+			}
+			if err != nil {
 				facts.IndexErr = err
+				facts.NeedsKey = engine.NeedsKey(opts.indexPath())
 			} else {
 				facts.IndexLoaded = true
 				facts.DeclaredOwners, facts.UnlinkedOwners = ownerLinkage(ix)

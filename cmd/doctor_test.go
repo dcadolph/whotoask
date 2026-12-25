@@ -11,7 +11,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/dcadolph/whotoask/internal/engine"
+	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/secret"
+	"github.com/dcadolph/whotoask/internal/vault"
 )
 
 func TestDiagnose(t *testing.T) {
@@ -308,5 +311,105 @@ func TestConfiguredConnectorsTeams(t *testing.T) {
 				t.Errorf("teams mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// TestDoctorFixes checks the fix doctor prints for each state of the index: the
+// recorded run where one is needed, the key for a sealed index, and words when no
+// run was recorded.
+func TestDoctorFixes(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	one := []string{"whotoask index --source org-csv --file=/a.csv"}
+	two := append(one, "whotoask index --source git --repo-path /b")
+	old := now.Add(-2 * staleAfter)
+	tests := []struct {
+		Name  string
+		Facts doctorFacts
+		Want  string
+	}{{ // Test 0: A stale index is refreshed.
+		Name: "freshness", Facts: doctorFacts{IndexLoaded: true, BuiltAt: old, Now: now, Reruns: one},
+		Want: "whotoask refresh",
+	}, { // Test 1: So is one with no build time.
+		Name: "freshness", Facts: doctorFacts{IndexLoaded: true, Now: now, Reruns: one}, Want: "whotoask refresh",
+	}, { // Test 2: With no recorded run a refresh has nothing to replay.
+		Name: "freshness", Facts: doctorFacts{IndexLoaded: true, BuiltAt: old, Now: now},
+		Want: "whotoask index --source SOURCE, with the flags that source takes and --merge",
+	}, { // Test 3: Vectors come from one recorded run.
+		Name: "embeddings", Facts: doctorFacts{IndexLoaded: true, Now: now, Reruns: two},
+		Want: one[0] + " --merge --embed",
+	}, { // Test 4: A damaged index is built again, then the other sources join it.
+		Name: "index", Facts: doctorFacts{IndexErr: index.ErrDamaged, Now: now, Reruns: two},
+		Want: one[0] + " && whotoask refresh",
+	}, { // Test 5: An encrypted index needs its key and never a new index.
+		Name: "index", Facts: doctorFacts{IndexErr: vault.ErrEncrypted, Now: now},
+		Want: "set WHOTOASK_INDEX_KEY or WHOTOASK_INDEX_PASSPHRASE to what the index was encrypted with",
+	}, { // Test 6: One sealed under a raw key opens with nothing else.
+		Name: "index", Facts: doctorFacts{IndexErr: vault.ErrEncrypted, NeedsKey: true, Now: now},
+		Want: "set WHOTOASK_INDEX_KEY to the key the index was encrypted with",
+	}}
+	for testNum, test := range tests {
+		got := "no such finding"
+		for _, f := range diagnose(test.Facts) {
+			if f.Name == test.Name {
+				got = f.Fix
+			}
+		}
+		if got != test.Want {
+			t.Errorf("test %d: %s fix = %q, want %q", testNum, test.Name, got, test.Want)
+		}
+	}
+}
+
+// TestIndexCommands checks that a recorded run reads back as the command that ran it,
+// with a path that holds a space quoted for a shell.
+func TestIndexCommands(t *testing.T) {
+	t.Parallel()
+	inv := engine.Invocations{
+		"org-csv": {"file:/a b.csv": {Flags: []string{"--file=/our people's.csv"}}},
+		"git":     {"repo:/x": {Flags: []string{"--repo-path", "/x"}}},
+	}
+	want := []string{
+		"whotoask index --source git --repo-path /x",
+		`whotoask index --source org-csv '--file=/our people'\''s.csv'`,
+	}
+	if diff := cmp.Diff(want, indexCommands(inv)); diff != "" {
+		t.Errorf("commands mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestDoctorFixesRun checks that the fixes doctor prints for a stale index and for one
+// with no vectors run as printed, up to the model the second one needs.
+func TestDoctorFixesRun(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	csv := writeOrgCSV(t, dir)
+	at := []string{"--data-dir", dir}
+	if _, _, err := runCmd(t, append(at, "index", "--source", "org-csv", "--file", csv)...); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := runCmd(t, append(at, "doctor", "--json")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Findings []struct{ Name, Fix string }
+	}
+	if err := json.Unmarshal(out, &report); err != nil {
+		t.Fatal(err)
+	}
+	fixes := map[string]string{"freshness": "whotoask refresh"}
+	for _, f := range report.Findings {
+		if f.Name == "embeddings" {
+			fixes[f.Name] = strings.TrimSuffix(f.Fix, " --embed")
+		}
+	}
+	if len(fixes) != 2 {
+		t.Fatalf("no embeddings finding in %s", out)
+	}
+	for name, fix := range fixes {
+		if _, _, err := runCmd(t, append(at, strings.Fields(fix)[1:]...)...); err != nil {
+			t.Errorf("%s: %q failed: %v", name, fix, err)
+		}
 	}
 }
