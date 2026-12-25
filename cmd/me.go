@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -71,6 +72,9 @@ wipe takes it back.
 				return err
 			}
 			if err := st.ClaimSelf(ix, args[0], opts.now()); err != nil {
+				if errors.Is(err, engine.ErrSelfPicked) {
+					return alreadyPickedError{}
+				}
 				return err
 			}
 			return showMe(cmd, opts, ix)
@@ -78,6 +82,19 @@ wipe takes it back.
 	})
 	return cmd
 }
+
+// alreadyPickedError is engine.ErrSelfPicked with the way back that a terminal has.
+// The engine's own words name the app's Reset.
+type alreadyPickedError struct{}
+
+// Error says how to take the pick back.
+func (alreadyPickedError) Error() string {
+	return "your record was already picked, and a pick is made once. " +
+		"whotoask wipe takes it back, along with the index and everything else whotoask keeps here"
+}
+
+// Unwrap returns the engine's error.
+func (alreadyPickedError) Unwrap() error { return engine.ErrSelfPicked }
 
 // showMe prints the user's own record in ix and how it is known, or returns the error
 // matching ErrNoIdentity that says how one gets tied.
