@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/go-git/go-billy/v5"
 	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/storage/filesystem"
@@ -259,7 +261,7 @@ func (g *GitHistory) Fetch(ctx context.Context) ([]Record, error) {
 	// Which subjects appeared, which appeared together, and who worked across
 	// each pairing.
 	ties := newTogether()
-	unreadable := 0
+	var unreadable []string
 	g.repos = 0
 	clear(g.whole)
 	for _, path := range g.opts.Paths {
@@ -273,7 +275,7 @@ func (g *GitHistory) Fetch(ctx context.Context) ([]Record, error) {
 				return nil, err
 			}
 			fmt.Fprintf(g.opts.Log, "git: skipping %s: %v\n", path, err)
-			unreadable++
+			unreadable = append(unreadable, unreadableReason(path, err))
 			continue
 		}
 		g.repos++
@@ -316,9 +318,8 @@ func (g *GitHistory) Fetch(ctx context.Context) ([]Record, error) {
 	// A run where every path was skipped read nothing at all. Reporting that as
 	// an empty success would let a moved folder or a lost permission pass as a
 	// clean refresh, so it fails and leaves the existing index alone.
-	if unreadable == len(g.opts.Paths) {
-		return nil, fmt.Errorf("%w: see the skip lines above (a moved folder, a lost "+
-			"permission, or a folder with no repository in it looks like this)", ErrNoReadableRepo)
+	if len(unreadable) == len(g.opts.Paths) {
+		return nil, fmt.Errorf("%w: %s", ErrNoReadableRepo, commonReason(unreadable))
 	}
 	fmt.Fprintf(g.opts.Log, "git: read %d of %d repositories\n", g.repos, len(g.opts.Paths))
 
@@ -359,6 +360,35 @@ func (g *GitHistory) Fetch(ctx context.Context) ([]Record, error) {
 	}
 	records = append(records, ties.records("git")...)
 	return records, nil
+}
+
+// unreadableReason says in plain words why the repository at path, which
+// failed with err, could not be read. It leaves the path out: the log line
+// that skipped it names it, and an app shows the reason alone.
+func unreadableReason(path string, err error) string {
+	_, statErr := os.Stat(path)
+	switch {
+	case errors.Is(statErr, fs.ErrNotExist):
+		return "the folder is gone. It may have been moved, renamed, or deleted"
+	case errors.Is(statErr, fs.ErrPermission), errors.Is(err, fs.ErrPermission):
+		return "WhoToAsk is not allowed to open the folder"
+	case errors.Is(err, git.ErrRepositoryNotExists):
+		return "there is no git repository in the folder. Pick a repository, or a folder that holds several"
+	case errors.Is(err, plumbing.ErrReferenceNotFound):
+		return "the repository has no commits yet"
+	}
+	return "the repository could not be opened"
+}
+
+// commonReason returns the reason every skipped path shares, or one sentence
+// covering them when they differ.
+func commonReason(reasons []string) string {
+	for _, r := range reasons[1:] {
+		if r != reasons[0] {
+			return "each folder was moved, cannot be opened, or holds no git repository"
+		}
+	}
+	return reasons[0]
 }
 
 // resolveRepoIDs learns each repository's forge identity up front, so labels
