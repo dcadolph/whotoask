@@ -589,12 +589,12 @@ func (g *GitHub) resolveAccounts(ctx context.Context, logins map[string]map[stri
 	return accounts
 }
 
-// codeOwners returns the first CODEOWNERS file found in the repo, or nil. A
+// codeOwners returns the CODEOWNERS file GitHub uses for the repo, or nil. A
 // repository without the file is normal and stays quiet; any other failure,
 // such as a rate limit or a server error, is reported, because it silently
 // costs the run every declared owner otherwise.
 func (g *GitHub) codeOwners(ctx context.Context, owner, name string) []byte {
-	for _, p := range []string{"CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"} {
+	for _, p := range codeOwnersPlaces {
 		content, err := g.client.FileContents(ctx, owner, name, p)
 		switch {
 		case err == nil:

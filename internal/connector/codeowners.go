@@ -111,6 +111,12 @@ func patternFolder(p string) string {
 	return strings.TrimSuffix(p, "/")
 }
 
+// codeOwnersPlaces are where a repository may keep its CODEOWNERS file, in the
+// order GitHub looks. It uses the first one it finds and ignores the others.
+//
+//nolint:gochecknoglobals // Read-only lookup table.
+var codeOwnersPlaces = []string{".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"}
+
 // findCodeOwners returns path when it is a file, or searches the standard
 // locations when it is a directory.
 func findCodeOwners(path string) (string, error) {
@@ -121,8 +127,8 @@ func findCodeOwners(path string) (string, error) {
 	if !info.IsDir() {
 		return path, nil
 	}
-	for _, rel := range []string{"CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"} {
-		cand := filepath.Join(path, rel)
+	for _, rel := range codeOwnersPlaces {
+		cand := filepath.Join(path, filepath.FromSlash(rel))
 		if _, err := os.Stat(cand); err == nil {
 			return cand, nil
 		}

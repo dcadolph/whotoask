@@ -2,8 +2,13 @@ package connector
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -11,6 +16,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+
+	"github.com/dcadolph/whotoask/internal/github"
 )
 
 // TestParseCodeOwners covers owner parsing, topic derivation, and identity.
@@ -45,6 +52,54 @@ func TestParseCodeOwners(t *testing.T) {
 	if kim := byName["@kim"]; !slices.Contains(kim.Topics, "infra") ||
 		!slices.Contains(kim.Topics, "terraform") {
 		t.Errorf("@kim topics = %v, want infra and terraform", kim.Topics)
+	}
+}
+
+// TestCodeOwnersPrecedence checks a repository with several CODEOWNERS files is
+// read from the one GitHub uses, both from a folder and over the API.
+func TestCodeOwnersPrecedence(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Files []string
+		Want  string
+	}{
+		{Files: []string{"docs/CODEOWNERS", "CODEOWNERS", ".github/CODEOWNERS"}, Want: ".github/CODEOWNERS"},
+		{Files: []string{"docs/CODEOWNERS", "CODEOWNERS"}, Want: "CODEOWNERS"},
+		{Files: []string{"docs/CODEOWNERS"}, Want: "docs/CODEOWNERS"},
+	}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			mux := http.NewServeMux()
+			for _, name := range test.Files {
+				full := filepath.Join(dir, name)
+				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+					t.Fatalf("mkdir: %v", err)
+				}
+				if err := os.WriteFile(full, []byte(name), 0o600); err != nil {
+					t.Fatalf("write: %v", err)
+				}
+				mux.HandleFunc("/repos/o/r/contents/"+name, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprintf(w, `{"encoding":"base64","content":%q}`,
+						base64.StdEncoding.EncodeToString([]byte(name)))
+				})
+			}
+			got, err := findCodeOwners(dir)
+			if err != nil {
+				t.Fatalf("findCodeOwners: %v", err)
+			}
+			if want := filepath.Join(dir, test.Want); got != want {
+				t.Errorf("folder read %s, want %s", got, want)
+			}
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			g := NewGitHubWithClient(github.New("t", github.WithBaseURL(srv.URL)), GitHubOptions{Repos: []string{"o/r"}})
+			if got := string(g.codeOwners(context.Background(), "o", "r")); got != test.Want {
+				t.Errorf("API read %q, want %q", got, test.Want)
+			}
+		})
 	}
 }
 
