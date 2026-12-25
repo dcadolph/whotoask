@@ -62,12 +62,14 @@ struct SettingsView: View {
     // clearSentence says what Clear Index deletes and what it keeps, in its dialog and on the
     // Privacy tab.
     static let clearSentence = "This deletes everything WhoToAsk has indexed on this Mac, with your pins, "
-        + "saved asks, pages, and history. Your tokens and picked folders stay, so Index Now can build it again."
+        + "saved asks, pages, and history. Your tokens and picked folders stay, so Index Now can build it again. "
+        + "People removed from the index stay out."
     // resetSentence says what Reset WhoToAsk deletes in its dialog, naming how many custom themes
     // go with it when there are any.
     static func resetSentence(customThemes: Int) -> String {
         let sentence = "This deletes the index, every token and site address, and every picked folder and file "
-            + "from this Mac. WhoToAsk goes back to the way it was when first installed."
+            + "from this Mac. WhoToAsk goes back to the way it was when first installed. "
+            + "The list of people kept out goes too."
         switch customThemes {
         case ...0: return sentence
         case 1: return sentence + " Your 1 custom theme is deleted too."

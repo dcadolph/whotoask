@@ -117,6 +117,7 @@ final class AppModel: ObservableObject {
             places: BookmarkStore(),
             sampleDir: Bundle.main.url(forResource: "SampleCompany", withExtension: nil),
             loginItem: SystemLoginItem(),
+            key: { try IndexKey.load() },
             network: SystemNetworkPath()
         )
         search = SearchModel(core: settings.core, openError: settings.lines.first) { NSWorkspace.shared.open($0) }

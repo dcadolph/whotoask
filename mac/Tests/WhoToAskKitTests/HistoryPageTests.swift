@@ -193,7 +193,7 @@ extension ViewTests {
         @Test func resetForgetsSwitch() async throws {
             #expect(SettingsView.clearSentence == "This deletes everything WhoToAsk has indexed on this Mac, with your "
                 + "pins, saved asks, pages, and history. Your tokens and picked folders stay, so Index Now can build "
-                + "it again.")
+                + "it again. People removed from the index stay out.")
             #expect(SidebarItem.storeKey == SettingsModel.sectionKey)
             #expect(Set(SettingsModel.resetKeys) == [HistoryModel.keepKey, LastLook.key, SidebarItem.storeKey,
                                                      SettingsModel.teamsSignedInKey, "WhoToAskTheme",

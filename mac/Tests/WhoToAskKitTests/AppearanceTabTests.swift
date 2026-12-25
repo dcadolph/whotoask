@@ -212,13 +212,13 @@ extension ViewTests {
             defer { two.close() }
             #expect(two.tab.hosted.view.rootView.resetMessage == "This deletes the index, every token and site "
                 + "address, and every picked folder and file from this Mac. WhoToAsk goes back to the way it was "
-                + "when first installed. Your 2 custom themes are deleted too.")
+                + "when first installed. The list of people kept out goes too. Your 2 custom themes are deleted too.")
 
             let none = try AppearanceWindow.open(.general)
             defer { none.close() }
             #expect(none.tab.hosted.view.rootView.resetMessage == "This deletes the index, every token and site "
                 + "address, and every picked folder and file from this Mac. WhoToAsk goes back to the way it was "
-                + "when first installed.")
+                + "when first installed. The list of people kept out goes too.")
             #expect(!none.tab.hosted.view.rootView.resetMessage.contains("theme"))
         }
 

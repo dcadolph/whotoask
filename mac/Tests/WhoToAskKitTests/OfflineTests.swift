@@ -28,6 +28,10 @@ struct OfflineTests {
         private var socket: Int32 = -1
         // code is the HTTP status it answers everything with, nil to answer as usual.
         var code: Int?
+        // held keeps every answer waiting until it is false again.
+        var held = false
+        // asked counts the requests that came.
+        private(set) var asked = 0
         // host is its address as a message names it.
         var host: String { "127.0.0.1:\(port)" }
 
@@ -79,6 +83,8 @@ struct OfflineTests {
                 asked.append(contentsOf: buffer[..<n])
             }
             let request = String(decoding: asked, as: UTF8.self)
+            self.asked += 1
+            while held { usleep(5000) }
             let status = code ?? (!request.contains("Bearer good") ? 401 : request.contains("NOPE") ? 400 : 200)
             let body = status == 200 ? #"{"startAt":0,"maxResults":100,"total":1,"issues":[{"key":"A-1","fields":{"#
                 + #""summary":"consumer rebalance","updated":"2026-06-20T09:30:00.000+0000","#

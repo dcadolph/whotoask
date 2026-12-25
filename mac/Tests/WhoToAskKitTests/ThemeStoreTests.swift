@@ -266,7 +266,8 @@ struct ThemeStoreTests {
     // singular, and with none it says nothing about themes.
     @Test func resetSentence() {
         let plain = "This deletes the index, every token and site address, and every picked folder and file from "
-            + "this Mac. WhoToAsk goes back to the way it was when first installed."
+            + "this Mac. WhoToAsk goes back to the way it was when first installed. "
+            + "The list of people kept out goes too."
         #expect(SettingsView.resetSentence(customThemes: 0) == plain)
         #expect(!SettingsView.resetSentence(customThemes: 0).localizedCaseInsensitiveContains("theme"))
         #expect(SettingsView.resetSentence(customThemes: 1) == plain + " Your 1 custom theme is deleted too.")

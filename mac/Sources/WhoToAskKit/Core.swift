@@ -55,6 +55,15 @@ public final class Core: @unchecked Sendable {
         return try decode(raw)
     }
 
+    // clearIndex deletes what wipe deletes from the data directory at dir, except the list of people
+    // removed from the index, which stays sealed under key.
+    public static func clearIndex(dir: URL, key: String) throws -> ClearResult {
+        var err: NSError?
+        let raw = CoreClearIndex(dir.path, key, &err)
+        if let err { throw err }
+        return try decode(raw)
+    }
+
     // tokenHelp returns how to make the token each typed-token source needs.
     public static func tokenHelp() throws -> [SourceHelp] {
         var err: NSError?

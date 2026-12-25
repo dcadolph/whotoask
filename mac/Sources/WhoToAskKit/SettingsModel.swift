@@ -483,6 +483,8 @@ public final class SettingsModel: ObservableObject {
     private let dir: URL
     // open opens dir under its key.
     private let open: () throws -> Core
+    // key reads the key the index is sealed under.
+    private let key: () throws -> String
     // secrets stores tokens and site addresses.
     private let secrets: SecretStore
     // places stores the picked folders and files.
@@ -514,14 +516,17 @@ public final class SettingsModel: ObservableObject {
 
     // init opens dir with open and reads which secrets and places are saved. A store that refuses
     // the scopes read leaves them empty and unsaved until a later load succeeds. clock tells the
-    // time a run starts at. network says whether the Mac is online, and networkRest is the wait
-    // between the network coming back and the check for a stale index.
+    // time a run starts at. key reads the key open opens dir under, empty for a plain index, which Clear
+    // Index needs to keep the list of people removed. network says whether the Mac is online, and
+    // networkRest is the wait between the network coming back and the check for a stale index.
     public init(dir: URL, open: @escaping () throws -> Core, secrets: SecretStore, places: PlaceStore,
                 defaults: UserDefaults = .standard, sampleDir: URL? = nil, loginItem: LoginItem? = nil,
-                clock: @escaping () -> Date = Date.init, network: NetworkPath? = nil,
+                clock: @escaping () -> Date = Date.init, key: @escaping () throws -> String = { "" },
+                network: NetworkPath? = nil,
                 networkRest: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(10)) }) {
         self.dir = dir
         self.clock = clock
+        self.key = key
         self.network = network
         self.networkRest = networkRest
         self.sampleDir = sampleDir
@@ -908,7 +913,7 @@ public final class SettingsModel: ObservableObject {
             busy = nil
             return
         }
-        if wipeIndex() != nil {
+        if emptied({ try Core.wipe(dir: dir) }) != nil {
             secrets.delete(SecretName.indexKey)
             Self.resetKeys.forEach(defaults.removeObject)
             onReset?()
@@ -922,21 +927,34 @@ public final class SettingsModel: ObservableObject {
         await loadStatus()
     }
 
-    // indexAll indexes every picked place and every token source with a scope, and says which token
-    // sources it skipped for an empty scope.
+    // placeGone says why a picked place that no longer resolves was not read.
+    static let placeGone = "The file or folder you picked is gone. Pick it again in Settings."
+
+    // indexAll indexes every picked place and every token source with a scope. It names each place
+    // that is gone and each token source skipped for an empty scope, and stops a refresh reading what
+    // a skipped source read before.
     public func indexAll() async {
         await run("Indexing") { core in
-            let opened = try self.resolveAll()
+            let (opened, gone) = self.resolveAll()
             defer { opened.values.forEach(self.places.release) }
             var jobs = BookmarkSlot.allCases.compactMap { slot in opened[slot].map { IndexJob.forPlace(slot, $0) } }
             jobs += IndexJob.forTokens(self.scopes) { self.secrets.get($0) != nil }
-            let skipped = self.unscoped()
-            guard !jobs.isEmpty else {
+            let unscoped = self.unscoped()
+            let skipped = unscoped.map(\.line)
+            // Scopes the Keychain never handed over only look empty.
+            if self.scopesLoaded {
+                for (source, _) in unscoped { try await core.forgetScopes(source) }
+            }
+            guard !jobs.isEmpty || !gone.isEmpty else {
                 return skipped.isEmpty ? ["Nothing to index yet. Pick a folder or add a token first."] : skipped
             }
             self.started(.indexed)
             self.ran?.offline = await self.offline()
             var out: [String] = []
+            for slot in gone {
+                self.ran?.note(slot.source, worked: false)
+                out.append(SourceLabel.failed(slot.source, Self.placeGone))
+            }
             for job in jobs {
                 guard !self.canceled else { break }
                 self.busy = "Indexing \(SourceLabel.of(job.source))"
@@ -955,13 +973,13 @@ public final class SettingsModel: ObservableObject {
         }
     }
 
-    // unscoped says, one line each in card order, which token sources have every secret they need
-    // saved and nothing to read, so Index Now skips them.
-    private func unscoped() -> [String] {
+    // unscoped lists, in card order, the token sources with every secret they need saved and nothing
+    // to read, so Index Now skips them, each with the line that says so.
+    private func unscoped() -> [(source: String, line: String)] {
         SourceCard.all.compactMap { card in
             guard !card.source.isEmpty,
                   SecretName.required(by: card.source, in: scopes).allSatisfy({ secrets.get($0) != nil }) else { return nil }
-            return scopes.need(card.source)?.line
+            return scopes.need(card.source).map { (card.source, $0.line) }
         }
     }
 
@@ -1007,7 +1025,7 @@ public final class SettingsModel: ObservableObject {
             let result = try await core.refresh(only, now: now, onItsOwn: onItsOwn, offline: self.ran?.offline == true)
             if result.results.isEmpty, result.canceled != true {
                 self.ran = nil
-                return moved.lines + [Self.nothingRefreshed]
+                return moved.lines + Self.unread(result, onItsOwn: onItsOwn)
             }
             for scope in result.results where scope.ok || self.isSetUp(scope.source) {
                 self.ran?.note(scope.source, worked: scope.ok)
@@ -1063,6 +1081,16 @@ public final class SettingsModel: ObservableObject {
             }
         }
         return (out, false)
+    }
+
+    // unread says why a refresh that read nothing did not. A source held back since it was read less
+    // than a day ago is named only to a person who asked.
+    static func unread(_ result: RefreshResult, onItsOwn: Bool) -> [String] {
+        guard let held = result.held, !held.isEmpty else { return [nothingRefreshed] }
+        guard !onItsOwn else { return [] }
+        return Set(held.map(\.source)).sorted().map {
+            "\(SourceLabel.of($0)) was read less than a day ago. Index Now reads it now."
+        }
     }
 
     // nothingRefreshed says a refresh had no recorded scope to run.
@@ -1164,13 +1192,28 @@ public final class SettingsModel: ObservableObject {
         return Set(due.map(\.source)).sorted()
     }
 
-    // clearIndex deletes the data directory and opens a fresh, empty one in its place. Tokens and
-    // picked places stay until reset.
+    // listLost says the list of people kept out went with the index.
+    static let listLost = "The list of people kept out could not be opened, so it was deleted too. "
+        + "Remove them again to keep them out."
+
+    // clearIndex deletes the index and opens a fresh, empty one in its place. The list of people
+    // removed from the index stays, and so do the key it is sealed under, the tokens, and the picked
+    // places, until reset. With no key to be had it deletes nothing and leaves the index open.
     public func clearIndex() async {
         guard refuseWhileBusy() else { return }
         busy = "Clearing"
-        if let removed = wipeIndex() {
-            lines = ["Deleted \(removed) files. The index is empty."]
+        let sealed: String
+        do {
+            sealed = try key()
+        } catch {
+            lines = ["Clear Index failed: \(SearchModel.describe(error))"]
+            busy = nil
+            return
+        }
+        let cleared = emptied { try Core.clearIndex(dir: dir, key: sealed) }
+        if let cleared {
+            lines = ["Deleted \(cleared.removed.count) files. The index is empty."]
+                + (cleared.listLost ? [Self.listLost] : [])
         }
         reopen()
         if !scopesLoaded {
@@ -1180,13 +1223,13 @@ public final class SettingsModel: ObservableObject {
         await loadStatus()
     }
 
-    // wipeIndex closes the core, deletes the data directory, and returns how many files it
-    // removed. It sets lines to the failure and returns nil when the delete fails.
-    private func wipeIndex() -> Int? {
+    // emptied closes the core and returns what delete did to the data directory. It sets lines to the
+    // failure and returns nil when delete fails.
+    private func emptied<T>(_ delete: () throws -> T) -> T? {
         core = nil
         onCore?(nil)
         do {
-            return try Core.wipe(dir: dir).removed?.count ?? 0
+            return try delete()
         } catch {
             lines = ["Clear Index failed: \(SearchModel.describe(error))"]
             return nil
@@ -1458,18 +1501,15 @@ public final class SettingsModel: ObservableObject {
         return result.finishLine
     }
 
-    // resolveAll starts access to every picked place, keyed by slot. The caller releases them.
-    private func resolveAll() throws -> [BookmarkSlot: URL] {
+    // resolveAll starts access to every picked place that resolves, keyed by slot, and lists the slots
+    // whose place is gone. The caller releases the places.
+    private func resolveAll() -> (opened: [BookmarkSlot: URL], gone: [BookmarkSlot]) {
         var opened: [BookmarkSlot: URL] = [:]
-        do {
-            for slot in BookmarkSlot.allCases where places.has(slot) {
-                opened[slot] = try places.resolve(slot)
-            }
-        } catch {
-            opened.values.forEach(places.release)
-            throw error
+        var gone: [BookmarkSlot] = []
+        for slot in BookmarkSlot.allCases where places.has(slot) {
+            if let url = resolveAlone(slot) { opened[slot] = url } else { gone.append(slot) }
         }
-        return opened
+        return (opened, gone)
     }
 
     // reopen opens the data directory and hands the result to the search.

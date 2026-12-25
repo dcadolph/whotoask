@@ -824,7 +824,7 @@ struct SettingsTests {
         let model = SettingsModel(dir: dir, open: { try Core.open(dir: dir, key: "", secrets: KeychainSecrets()) },
                                   secrets: MemorySecrets(), places: places, defaults: defaults)
         await model.pick(place, as: .git)
-        #expect(model.lines.first?.contains("folder with no repository in it") == true)
+        #expect(model.lines.first?.contains("no git repository in the folder") == true)
         #expect(places.urls[.git] == nil)
         #expect(model.placeNames[.git] == nil)
         #expect(places.open == 0)
@@ -1528,7 +1528,7 @@ struct SettingsTests {
 
         await model.pick(empty, as: .git)
         #expect(model.lines.count == 1)
-        #expect(model.lines.first?.contains("folder with no repository in it") == true)
+        #expect(model.lines.first?.contains("no git repository in the folder") == true)
         #expect(places.urls[.git] == first)
         #expect(model.placeNames[.git] == first.lastPathComponent)
         #expect(model.status?.scopes.map(\.scope) == recorded)
@@ -1680,7 +1680,7 @@ struct SettingsTests {
         places.unrestorable = [.git]
         await model.pick(empty, as: .git)
         #expect(model.lines.count == 2)
-        #expect(model.lines.first?.contains("folder with no repository in it") == true)
+        #expect(model.lines.first?.contains("no git repository in the folder") == true)
         #expect(model.lines.last?.hasPrefix("Could not put back the place picked before: ") == true)
         #expect(places.restores == 1)
         #expect(places.urls[.git] == empty)

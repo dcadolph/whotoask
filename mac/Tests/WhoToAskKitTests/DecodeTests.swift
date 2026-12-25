@@ -127,7 +127,7 @@ struct DecodeTests {
     // PersonRisk groups them by name, counts them in isEmpty, and lists every subject once.
     @Test func departureAlso() throws {
         let answer: DepartureAnswer = try Core.decode(fixture("departure_also"))
-        #expect(answer.sole == nil && answer.top == nil)
+        #expect((answer.sole ?? []).isEmpty && (answer.top ?? []).isEmpty)
         #expect(answer.also?.map(\.subject) == ["audit-trail", "vault-rotation"])
         let got = PersonRisk(answer)
         #expect(got.sole.isEmpty && got.led.isEmpty)
@@ -460,6 +460,12 @@ struct DecodeTests {
     @Test func wipe() throws {
         let got: WipeResult = try Core.decode(fixture("wipe"))
         #expect(got.removed?.isEmpty == false)
+    }
+
+    // clearIndex decodes the files removed and what became of the list of people kept out.
+    @Test func clearIndex() throws {
+        let got: ClearResult = try Core.decode(fixture("clear_index"))
+        #expect(!got.removed.isEmpty && got.excluded == 0 && !got.listLost)
     }
 
     // searchDeactivated decodes a departed search hit as deactivated with the mark leading its

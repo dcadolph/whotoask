@@ -913,8 +913,21 @@ public struct RefreshResult: Codable, Sendable {
     public let canceled: Bool?
     // results are the scopes, one each.
     public let results: [RefreshScope]
+    // held are the scopes left unread because their source is read at most once a day, absent when
+    // there are none.
+    public var held: [HeldScope]?
     // log is the run's progress text.
     public let log: String
+}
+
+// HeldScope is one recorded scope a refresh did not read yet.
+public struct HeldScope: Codable, Equatable, Sendable {
+    // source is the source that was not read.
+    public let source: String
+    // scope is what of the source was not read.
+    public let scope: String
+    // until is when a refresh reads it again, RFC 3339. Index Now reads it at any time.
+    public let until: String
 }
 
 // SampleResult is what loading the sample company put in the index.
@@ -939,6 +952,22 @@ public struct SampleResult: Codable, Sendable {
 public struct WipeResult: Codable, Sendable {
     // removed are the files deleted.
     public let removed: [String]?
+}
+
+// ClearResult says what clearing the index removed and who is still kept out of later indexes.
+public struct ClearResult: Codable, Sendable {
+    // removed are the files deleted.
+    public let removed: [String]
+    // excluded is how many people the kept list keeps out.
+    public let excluded: Int
+    // listLost reports that the list could not be opened, so it was deleted too.
+    public let listLost: Bool
+
+    // CodingKeys maps the core's snake case names.
+    enum CodingKeys: String, CodingKey {
+        case removed, excluded
+        case listLost = "list_lost"
+    }
 }
 
 // Heading is how many people with an open account are on record for a subject. It counts people
