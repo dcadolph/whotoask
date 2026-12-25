@@ -3,6 +3,7 @@ package connector
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -473,5 +474,37 @@ func TestSlackExportMatchesTheLiveRead(t *testing.T) {
 	}
 	if diff := cmp.Diff(map[string]bool{"ledger-old": true, "ledger": false}, archived); diff != "" {
 		t.Errorf("archived (-want +got):\n%s", diff)
+	}
+}
+
+// TestSlackExportZippedAgainOnAMac verifies an export unzipped and zipped again
+// on a Mac still reads, past the folder of attributes and the hidden files a
+// Mac adds beside it.
+func TestSlackExportZippedAgainOnAMac(t *testing.T) {
+	t.Parallel()
+	p := filepath.Join(t.TempDir(), "export.zip")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	add := func(name, body string) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(w, body)
+	}
+	add(".DS_Store", "x")
+	for name, body := range slackExportFiles() {
+		add("Acme export/"+name, body)
+		add("__MACOSX/Acme export/._"+filepath.Base(name), "x")
+	}
+	if err := errors.Join(zw.Close(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	recs, err := NewSlackExport(p, SlackExportOptions{}).Fetch(context.Background())
+	if err != nil || len(recs) == 0 {
+		t.Errorf("Fetch = %v, %v, want the export's records", recs, err)
 	}
 }

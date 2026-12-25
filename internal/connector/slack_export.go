@@ -177,7 +177,8 @@ func (s *SlackExport) Fetch(ctx context.Context) ([]Record, error) {
 
 // openExport opens the export as a file system: the zip itself, or a directory
 // it was unzipped into. Slack sometimes zips the content under one top-level
-// folder, so the root is wherever users.json is.
+// folder, so the root is wherever users.json is. A Mac adds a __MACOSX folder
+// beside it when it zips one again, and hidden files, which count for nothing.
 func openExport(p string) (fs.FS, func(), error) {
 	info, err := os.Stat(p)
 	if err != nil {
@@ -198,6 +199,9 @@ func openExport(p string) (fs.FS, func(), error) {
 		return fsys, closeFS, nil
 	}
 	entries, err := fs.ReadDir(fsys, ".")
+	entries = slices.DeleteFunc(entries, func(e fs.DirEntry) bool {
+		return e.Name() == "__MACOSX" || strings.HasPrefix(e.Name(), ".")
+	})
 	if err == nil && len(entries) == 1 && entries[0].IsDir() {
 		if sub, err := fs.Sub(fsys, entries[0].Name()); err == nil {
 			if _, err := fs.Stat(sub, "users.json"); err == nil {
