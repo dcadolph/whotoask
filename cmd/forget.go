@@ -11,6 +11,7 @@ import (
 
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/model"
+	"github.com/dcadolph/whotoask/internal/render"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -39,12 +40,15 @@ searchable words, since theirs cannot be separated out.
 
 Every identifier they were known by goes on an exclusion list in the data
 directory, so re-indexing a source that still holds them leaves them out. The
-list stores a salted hash of each identifier, never the identifier, and a
-person joined to a listed identifier on a later index is purged whole.
+list stores a salted hash of each identifier and of their full name, never
+either one as written, and a person joined to a listed identifier on a later
+index is purged whole.
 --allow takes one person back off the list, and --excluded prints how many
 are on it and never who.
 
-Two caveats:
+Three caveats:
+  - What other people wrote stays and can still name the person, such as a
+    channel's topic, a conversation's title, or a word a coworker used.
   - A vote cast on somebody else keeps its question and comment, which can
     name the person. Delete feedback.json to drop every recorded question.
   - Anyone holding the exclusion list and a guess can test the guess, since
@@ -204,6 +208,8 @@ func runForgetPerson(cmd *cobra.Command, opts *options, query string, yes bool) 
 	if rep.Self {
 		fmt.Fprintln(out, "they were the record tied to you, so no record is tied now")
 	}
+	fmt.Fprintln(out, "what other people wrote stays and can still name them, such as a channel's topic, "+
+		"a conversation's title, or a word a coworker used")
 	return nil
 }
 
@@ -218,9 +224,9 @@ func forgetTarget(people []*model.Person, query string) (*model.Person, error) {
 	if len(people) > 1 {
 		lines := make([]string, 0, len(people))
 		for _, p := range people {
-			line := "  " + string(p.ID)
+			line := "  " + render.EscapeControls(string(p.ID))
 			if p.Email != "" && !strings.EqualFold(p.Email, string(p.ID)) {
-				line += " <" + p.Email + ">"
+				line += " <" + render.EscapeControls(p.Email) + ">"
 			}
 			lines = append(lines, line)
 		}
@@ -232,15 +238,15 @@ func forgetTarget(people []*model.Person, query string) (*model.Person, error) {
 }
 
 // confirmForget asks on stderr whether to purge label and reports whether
-// the answer read from stdin was yes.
+// the answer read from stdin was y or yes. The label comes from a source other
+// people write to, so its control characters are shown rather than sent.
 func confirmForget(cmd *cobra.Command, label string, identities int) bool {
 	fmt.Fprintf(cmd.ErrOrStderr(), "This purges %s and %d linked identities from the index, "+
 		"remembered conversations, recorded facts, and feedback votes.\nProceed? [y/N]: ",
-		label, identities)
+		render.EscapeControls(label), identities)
 	var answer string
-	if _, err := fmt.Fscanln(cmd.InOrStdin(), &answer); err != nil ||
-		!strings.EqualFold(strings.TrimSpace(answer), "y") {
+	if _, err := fmt.Fscanln(cmd.InOrStdin(), &answer); err != nil {
 		return false
 	}
-	return true
+	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
 }

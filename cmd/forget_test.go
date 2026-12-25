@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/spf13/cobra"
 
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/keyring"
@@ -97,6 +99,9 @@ func TestForgetPurgesPerson(t *testing.T) {
 	if !strings.Contains(string(stderr),
 		"1 votes removed, 1 saved items removed, 1 history questions removed") {
 		t.Errorf("forget did not report the removed vote, saved ask, and question:\n%s", stderr)
+	}
+	if !strings.Contains(string(stderr), "what other people wrote stays and can still name them") {
+		t.Errorf("forget did not say what it leaves:\n%s", stderr)
 	}
 	kept, err := appStore.LoadHistory()
 	if err != nil {
@@ -489,5 +494,44 @@ func TestForgetListFollowsKeyChange(t *testing.T) {
 	}
 	if sealed() {
 		t.Error("vault decrypt left the exclusion list sealed")
+	}
+}
+
+// TestConfirmForget checks which answers purge, and that a name carrying a terminal
+// escape is shown in the question rather than acted on.
+func TestConfirmForget(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Answer     string
+		WantResult bool
+	}{{ // Test 0: The short yes.
+		Answer: "y\n", WantResult: true,
+	}, { // Test 1: The whole word.
+		Answer: "yes\n", WantResult: true,
+	}, { // Test 2: In capitals.
+		Answer: "YES\n", WantResult: true,
+	}, { // Test 3: No.
+		Answer: "n\n",
+	}, { // Test 4: Just Enter, which takes the default.
+		Answer: "\n",
+	}, { // Test 5: Closed input.
+		Answer: "",
+	}, { // Test 6: Something else that starts with y.
+		Answer: "yikes\n",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetErr(&out)
+			cmd.SetIn(strings.NewReader(test.Answer))
+			if got := confirmForget(cmd, "Zed\x1b[8m <zed@corp.com>", 1); got != test.WantResult {
+				t.Errorf("answer %q purges = %t, want %t", test.Answer, got, test.WantResult)
+			}
+			if strings.Contains(out.String(), "\x1b") || !strings.Contains(out.String(), `Zed\x1b[8m`) {
+				t.Errorf("question = %q, want the escape shown as text", out.String())
+			}
+		})
 	}
 }
