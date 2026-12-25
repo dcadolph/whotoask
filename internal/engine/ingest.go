@@ -686,7 +686,7 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 	if err := call(run.check); err != nil {
 		return nil, err
 	}
-	existing, err := x.existingIndex()
+	existing, err := x.existingIndex(p)
 	if err != nil {
 		return nil, err
 	}
@@ -781,14 +781,21 @@ func call(f func() error) error {
 }
 
 // existingIndex loads the index a fold starts from, nil when there is none. A
-// missing file is a first run; any other error, including an encrypted index
-// with no key, aborts so re-indexing never overwrites an index it could not read.
-func (x *Indexer) existingIndex() (*index.Index, error) {
+// missing file is a first run. A run that replaces the index also starts over
+// from one that is damaged or was written in another layout, since reading the
+// sources again is how it is put right. Any other error, including an encrypted
+// index with no key or the wrong one, aborts, so re-indexing never overwrites an
+// index it could not read. So does a merge over a damaged index, which would
+// lose every other source.
+func (x *Indexer) existingIndex(p FoldParams) (*index.Index, error) {
 	ix, err := x.loadIndex()
 	switch {
 	case err == nil:
 		return ix, nil
 	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case !p.Merge && (errors.Is(err, index.ErrDamaged) || errors.Is(err, index.ErrSchema)):
+		fmt.Fprintf(x.log(), "the index could not be read, so this run builds a new one: %v\n", err)
 		return nil, nil
 	}
 	return nil, err

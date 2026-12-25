@@ -19,6 +19,8 @@ import (
 	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/fakeapi"
+	"github.com/dcadolph/whotoask/internal/keyring"
+	"github.com/dcadolph/whotoask/internal/vault"
 )
 
 // Two days Jira issues were last updated on, the second after the first read.
@@ -310,4 +312,51 @@ func TestWipeDuringRefreshStaysWiped(t *testing.T) {
 			t.Errorf("full %v: after the wipe the directory holds %v, %v", full, left, err)
 		}
 	}
+}
+
+// TestIndexRebuildsADamagedIndex verifies the advice given for an index that does not
+// parse, or that another version wrote, works, and that an index sealed under a key
+// this run does not have is still left alone.
+func TestIndexRebuildsADamagedIndex(t *testing.T) {
+	csv := writeInput(t, "p.csv", "name,email,topics\nJane Roe,jane@x.com,billing\n")
+	for name, content := range map[string]string{"damaged": `{"schema":1,"gra`, "other layout": `{"schema":999}`, "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			cmdOK(t, "index", "--file", csv, "--data-dir", dir)
+			if err := os.WriteFile(engine.Dir(dir).Index(), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := runCmd(t, "index", "--merge", "--file", csv, "--data-dir", dir); err == nil {
+				t.Error("a merge over an index that cannot be read worked")
+			}
+			cmdOK(t, "index", "--file", csv, "--data-dir", dir)
+			if diff := cmp.Diff([]string{"Jane Roe"}, heldNames(t, dir, "org-csv")); diff != "" {
+				t.Errorf("held after the rebuild (-want +got):\n%s", diff)
+			}
+		})
+	}
+	t.Run("sealed", func(t *testing.T) {
+		dir := t.TempDir()
+		seal := func() {
+			t.Helper()
+			key, err := keyring.GenerateKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(keyring.EnvKey, key)
+		}
+		seal()
+		cmdOK(t, "index", "--file", csv, "--data-dir", dir)
+		before, err := os.ReadFile(engine.Dir(dir).Index())
+		if err != nil {
+			t.Fatal(err)
+		}
+		seal()
+		if _, _, err := runCmd(t, "index", "--file", csv, "--data-dir", dir); !errors.Is(err, vault.ErrCorrupt) {
+			t.Errorf("index with another key = %v, want %v", err, vault.ErrCorrupt)
+		}
+		if after, err := os.ReadFile(engine.Dir(dir).Index()); err != nil || !cmp.Equal(before, after) {
+			t.Errorf("an index this key does not open was rewritten: %v", err)
+		}
+	})
 }
