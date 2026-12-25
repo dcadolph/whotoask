@@ -309,7 +309,7 @@ struct MainWindowView: View {
                 } detail: {
                     MyRecordPage(model: mine, people: people, core: settings.core,
                                  failed: settings.failedSources, openSources: openSources,
-                                 openSubject: openSubject, opener: opener)
+                                 openSubject: openSubject, opener: opener, running: settings.busy != nil)
                         .toolbar { pageToolbar }
                 }
             } else if open == .areas {
@@ -756,6 +756,7 @@ struct MainWindowView: View {
         let shown = shownTarget
         if open == .sources {
             bar.copyText = { settings.status.map { SourcesData($0, now: settings.statusAt).text } }
+            bar.copyHelp = "Copy this page as plain text (⇧⌘C)"
             bar.copied = {}
         } else {
             bar.copyText = { search.answerText }
@@ -1510,6 +1511,8 @@ struct WindowToolbar: ToolbarContent {
     // copyText is the page's text for Copy as Text: absent on a page without the item, and an
     // empty answer when the page has the item and nothing to copy yet.
     var copyText: (() -> String?)? = nil
+    // copyHelp is what Copy as Text says it copies.
+    var copyHelp = "Copy this answer as plain text (⇧⌘C)"
     // copied runs once Copy as Text has put the text on the pasteboard.
     var copied: () -> Void = {}
     // saveAsk is Save Ask on Search, absent on every other page.
@@ -1593,7 +1596,7 @@ struct WindowToolbar: ToolbarContent {
                     }
                     .disabled(copyText() == nil)
                     .keyboardShortcut("c", modifiers: [.command, .shift])
-                    .help("Copy this answer as plain text (⇧⌘C)")
+                    .help(copyHelp)
                 }
                 if let saveAsk {
                     Button(SaveAskItem.name, systemImage: saveAsk.symbol) { Task { await saveAsk.toggle() } }

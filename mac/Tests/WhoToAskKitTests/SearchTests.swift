@@ -674,7 +674,7 @@ struct MyRecordTests {
         #expect(me.isTied)
         #expect(me.via == [MyRecord.picked])
         #expect(!me.canPick)
-        #expect(me.line == "You picked this record by hand. Only Reset changes it.")
+        #expect(me.line == "You picked this record by hand. Only Clear Index or Reset changes it.")
         await model.showMe()
         #expect(model.detail?.id == me.person)
         model.back()

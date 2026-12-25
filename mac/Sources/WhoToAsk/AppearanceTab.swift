@@ -16,6 +16,8 @@ struct AppearanceTab: View {
     @State private var line: String?
     // confirmingDelete shows the Delete confirmation.
     @State private var confirmingDelete = false
+    // resets counts Reset Colors, so each one starts the color rows clean.
+    @State private var resets = 0
     // copied is true for two seconds after Copy as JSON, while its button reads Copied.
     @State private var copied = false
 
@@ -142,6 +144,7 @@ struct AppearanceTab: View {
                     TokenRow(token: token, swatch: theme[token], edit: editable ? { dark, value in
                         set(token, dark: dark, to: value)
                     } : nil)
+                    .id("\(theme.id) \(resets) \(token)")
                 }
             }
         }
@@ -210,6 +213,7 @@ struct AppearanceTab: View {
         let base = baseName(store.currentID)
         act {
             try store.resetColors(store.currentID)
+            resets += 1
             line = "Colors reset to \(base)'s."
         }
     }

@@ -504,7 +504,7 @@ public struct MyRecord: Codable, Equatable, Sendable {
         let via = via ?? []
         if isTied {
             if via.contains(Self.picked) {
-                return "You picked this record by hand. Only Reset changes it."
+                return "You picked this record by hand. Only Clear Index or Reset changes it."
             }
             let names = Count.list(via.map(SourceLabel.of))
             return via.count == 1 ? "Your \(names) sign-in names this record."

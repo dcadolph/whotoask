@@ -143,7 +143,7 @@ Confluence asks that source once, through the token already saved, whose token i
 the record the answer names. Slack and Microsoft Teams are never asked, and PagerDuty is not either, since its
 current-user call refuses the account-level key setup asks for. Two sources naming two different
 people tie nothing, and the page says which sources disagree. With no tie, the page offers a
-one-time pick from the list through `ClaimSelf`, and only Reset takes the pick back. The page
+one-time pick from the list through `ClaimSelf`, and only Clear Index or Reset takes the pick back. The page
 shows what the index says about the user, and Remove Me from This Index runs `ForgetPerson`, the same
 purge as `whotoask forget`, exclusion list included. It is a view of the user's own Mac and gives
 nobody else a view of anything.

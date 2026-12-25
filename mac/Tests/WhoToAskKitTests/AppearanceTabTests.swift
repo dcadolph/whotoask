@@ -424,5 +424,37 @@ extension ViewTests {
             #expect(try window.picked() == 1)
             #expect(!(try window.text()).contains("My Themes"))
         }
+
+        // Test 14: Letters that are not a color stay with the theme they were typed into: another
+        // custom theme shows its own colors, and Reset Colors clears them with their hint.
+        @Test func typedLettersStayBehind() async throws {
+            let window = try AppearanceWindow.open {
+                try $0.duplicate("tide")
+                try $0.duplicate("moss")
+            }
+            defer { window.close() }
+            Element.read()
+            let moss = window.store.currentID
+            let tide = try #require(window.store.custom.first { $0.theme.id != moss }).theme.id
+            for leave in ["pick", "reset"] {
+                try window.type("#12", into: try window.field("#F7FBF3"))
+                window.tab.hosted.press(.enter)
+                await rest(0.3)
+                #expect(try window.field("#12").stringValue == "#12")
+                #expect(try window.text().contains("six hex digits"))
+                if leave == "pick" {
+                    try window.store.choose(tide)
+                } else {
+                    let button = try #require(Element.all(in: window.tab.hosted.window).first { $0.has("Reset Colors") },
+                                              "\(Element.all(in: window.tab.hosted.window).map(\.words))")
+                    #expect(button.press())
+                }
+                await rest(0.3)
+                #expect(!window.tab.fields().contains { $0.stringValue == "#12" }, "after \(leave)")
+                #expect(try !window.text().contains("six hex digits"), "after \(leave)")
+                try window.store.choose(moss)
+                await rest(0.3)
+            }
+        }
     }
 }

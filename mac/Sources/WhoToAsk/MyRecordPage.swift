@@ -20,12 +20,16 @@ struct MyRecordPage: View {
     var openSubject: (String) -> Void = { _ in }
     // opener opens a conversation's link in its own app and reports whether it did.
     var opener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    // running says a run is reading the sources, which Remove Me waits for.
+    var running = false
     // conversations are the user's most recent conversations, newest first.
     @State private var conversations: [Episode] = []
     // picking shows the sheet that picks the user's record by hand.
     @State private var picking = false
     // removing asks the user to confirm Remove Me.
     @State private var removing = false
+    // forgetting says Remove Me was confirmed and is not done yet.
+    @State private var forgetting = false
     // width is the width the page is given.
     @State private var width = PageGrid.Kind.myRecord.standard
 
@@ -191,13 +195,21 @@ struct MyRecordPage: View {
     private var footBar: some View {
         HStack(alignment: .bottom, spacing: 12) {
             Text("Remove Me takes you out of the index, your conversations, facts, and votes on this Mac, "
-                + "and keeps you out of every later index. It cannot be undone.")
+                + "and keeps you out of every later index. What other people wrote stays and can still "
+                + "name you, such as a channel's topic. It cannot be undone.")
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.secondText.swiftUI)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 564, alignment: .leading)
             Spacer(minLength: 0)
+            if forgetting && running {
+                Text("Removing. This waits for the refresh to finish.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.text.swiftUI)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Button("Remove Me from This Index…") { removing = true }
+                .disabled(forgetting)
                 .buttonStyle(PlainFaceButton())
                 .help("Remove your record from this index. Asks first")
                 .accessibilityHint("Asks before it removes anything")
@@ -211,7 +223,9 @@ struct MyRecordPage: View {
         .confirmationDialog("Remove your record from this index?", isPresented: $removing) {
             Button("Remove Me", role: .destructive) {
                 Task {
+                    forgetting = true
                     await model.forgetMe()
+                    forgetting = false
                     await load()
                 }
             }
@@ -377,7 +391,7 @@ struct PickSheet: View {
                 }
             }
         } message: {
-            Text("You can pick only once. Only Reset changes it.")
+            Text("You can pick only once. Only Clear Index or Reset changes it.")
         }
     }
 

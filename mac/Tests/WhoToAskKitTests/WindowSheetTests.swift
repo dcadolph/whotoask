@@ -201,6 +201,8 @@ extension ViewTests {
             try act("This Is Me", on: marked)
             #expect(await waitFor(5) { ScreenFence.sheets.count == 2 })
             await rest(0.2)
+            let asks = Element.all(in: ScreenFence.sheets[1].window).flatMap(\.words)
+            #expect(asks.contains("You can pick only once. Only Clear Index or Reset changes it."), "\(asks)")
             try button("This Is Me", ScreenFence.sheets[1].window).press()
             #expect(await waitFor { ScreenFence.sheets.isEmpty && bench.heading == name }, "\(bench.text())")
         }

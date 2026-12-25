@@ -46,6 +46,12 @@ extension ViewTests {
             let seen = try lines(hosted.render())
             #expect(count("What the index says about you", in: seen) == 1, "\(seen)")
             #expect(count("Nothing on record yet", in: seen) == want, "\(seen)")
+            Element.read()
+            await rest(0.2)
+            let words = Element.all(in: hosted.window).flatMap(\.words)
+            #expect(words.contains("Remove Me takes you out of the index, your conversations, facts, and votes on "
+                + "this Mac, and keeps you out of every later index. What other people wrote stays and can still "
+                + "name you, such as a channel's topic. It cannot be undone."), "\(words)")
             hosted.expectUntouched()
         }
 
