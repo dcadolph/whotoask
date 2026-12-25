@@ -319,16 +319,30 @@ const modelFailedNote = "The model did not answer, so these results are in keywo
 // model that is down or cut off costs the ranking and never the answer. Only a
 // caller that canceled the ask gets the error back. An explicit empty ranking
 // is honored as the model abstaining, not overridden with the full candidate
-// list.
+// list. Somebody the question names comes first whatever the model says, the
+// way every mode answers a name, and is not among what it ranks.
 func (l *LLM) Resolve(ctx context.Context, query string, limit int) (Answer, error) {
 	n := candidateN(limit)
 	people, departed, channels := l.retrieve(ctx, query, n)
+	named, namedGone := index.SplitDeparted(nameMatch(l.ix, query, n, people, departed))
+	people = slices.DeleteFunc(people, func(m model.Match) bool {
+		return slices.ContainsFunc(named, func(who model.Match) bool { return who.Person.ID == m.Person.ID })
+	})
 	// The departed ride along in keyword order and never reach the model, so it
 	// ranks only people who can still be reached.
-	departed = Cap(departed, limit)
+	departed = Cap(withNamed(namedGone, departed, limit), limit)
 	teams := teamsOfRecord(l.ix, query, limit)
+	answer := func(people []model.Match, channels []model.ChannelMatch) Answer {
+		return Answer{
+			People:   Cap(withNamed(named, people, limit), limit),
+			Departed: departed,
+			Channels: Cap(channels, limit),
+			Teams:    teams,
+			ix:       l.ix,
+		}
+	}
 	if len(people) == 0 && len(channels) == 0 {
-		return Answer{Departed: departed, Teams: teams, Summary: localSummary(nil, departed, nil)}, nil
+		return grounded(answer(nil, nil)), nil
 	}
 
 	system, prompt := llmSystem, buildPrompt(query, people, channels)
@@ -340,40 +354,30 @@ func (l *LLM) Resolve(ctx context.Context, query string, limit int) (Answer, err
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return Answer{}, fmt.Errorf("llm resolve: %w", err)
 		}
-		answer := groundedAnswer(Cap(people, limit), departed, Cap(channels, limit), teams)
-		answer.Summary = strings.TrimSpace(answer.Summary + " " + modelFailedNote)
-		answer.ModelErr = fmt.Errorf("llm resolve: %w", err)
-		return answer, nil
+		failed := grounded(answer(people, channels))
+		failed.Summary = strings.TrimSpace(failed.Summary + " " + modelFailedNote)
+		failed.ModelErr = fmt.Errorf("llm resolve: %w", err)
+		return failed, nil
 	}
 
 	var out llmResult
 	if jsonErr := json.Unmarshal([]byte(extractJSON(raw)), &out); jsonErr != nil {
 		// The reply was not usable JSON: keep keyword order rather than trusting
 		// unparsed prose, and write the summary from those grounded results.
-		answer := groundedAnswer(Cap(people, limit), departed, Cap(channels, limit), teams)
-		return answer, nil //nolint:nilerr // Unusable model output falls back to grounded results.
+		return grounded(answer(people, channels)), nil //nolint:nilerr // Unusable model output falls back to grounded results.
 	}
-	return groundedAnswer(
-		rankedPeople(people, out.People, limit),
-		departed,
-		rankedChannels(channels, out.Channels, limit),
-		teams,
-	), nil
+	return grounded(answer(
+		rankedPeople(people, out.People, limit), rankedChannels(channels, out.Channels, limit))), nil
 }
 
-// groundedAnswer assembles an Answer and writes its recommendation locally from
-// the top-ranked results, so the summary can never name a non-candidate. Teams
-// ride along unranked by the model and never reach the summary, which only
-// ever tells the asker to talk to a person. The departed ride along the same
-// way and reach the summary only when no active person matched.
-func groundedAnswer(people, departed []model.Match, channels []model.ChannelMatch, teams []model.Match) Answer {
-	return Answer{
-		People:   people,
-		Departed: departed,
-		Channels: channels,
-		Teams:    teams,
-		Summary:  localSummary(people, departed, channels),
-	}
+// grounded writes the recommendation of an answer locally from its top-ranked
+// results, so the summary can never name a non-candidate. Teams ride along
+// unranked by the model and never reach the summary, which only ever tells the
+// asker to talk to a person. The departed ride along the same way and reach the
+// summary only when no active person matched.
+func grounded(a Answer) Answer {
+	a.Summary = localSummary(a.People, a.Departed, a.Channels)
+	return a
 }
 
 // rankedPeople applies the model's ordering to the candidates. A nil ranking,
@@ -395,26 +399,32 @@ func rankedChannels(cands []model.ChannelMatch, order []rankToken, limit int) []
 	return Cap(reorderChannels(cands, rankStrings(order)), limit)
 }
 
-// retrieve gets candidate people and channels, semantically when an embedder is
-// configured and the index has vectors, otherwise by keyword. A failed query
-// embedding falls back to keyword retrieval. Keyword candidates lose their
-// chatter the way the keyword answer does, so the model is never offered
-// somebody who only said the word when a stated match leads. Semantic matches
-// carry no stated evidence, so the filter would keep them all. Channel members
-// are ranked only for the channels that pass, since the prompt shows them.
+// retrieve gets candidate people and channels by keyword and, when an embedder
+// is configured and the index has vectors, by meaning too. The two are fused, so
+// somebody indexed since the vectors were made, or vectors another model made,
+// cost the question a signal and never a person. A failed query embedding leaves
+// the keyword candidates alone. Keyword candidates lose their chatter the way
+// the keyword answer does, so the model is never offered somebody who only said
+// the word when a stated match leads. Semantic matches carry no stated evidence,
+// so the filter would keep them all. Channel members are ranked only for the
+// channels that pass, since the prompt shows them.
 func (l *LLM) retrieve(
 	ctx context.Context, query string, n int,
 ) (people, departed []model.Match, channels []model.ChannelMatch) {
-	if l.embedder != nil && l.ix.HasEmbeddings() {
-		if vec, err := l.embedder.Embed(ctx, query); err == nil {
-			people, departed = l.ix.SemanticPeopleSplit(vec, n)
-			return people, departed, l.ix.SemanticChannels(vec, n)
-		}
-	}
 	people, departed = l.ix.SearchSplit(query, n)
+	people, departed = withoutChatter(people, personClass), withoutChatter(departed, personClass)
 	channels = withoutChatter(l.ix.RankChannels(query, n), channelClass)
 	l.ix.FillTopMembers(query, channels)
-	return withoutChatter(people, personClass), withoutChatter(departed, personClass), channels
+	if l.embedder == nil || !l.ix.HasEmbeddings() {
+		return people, departed, channels
+	}
+	vec, err := l.embedder.Embed(ctx, query)
+	if err != nil {
+		return people, departed, channels
+	}
+	meaning, meaningGone := l.ix.SemanticPeopleSplit(vec, n)
+	return fusePeople(people, meaning, nil, n), fusePeople(departed, meaningGone, nil, n),
+		fuseChannels(channels, l.ix.SemanticChannels(vec, n), n)
 }
 
 // candidateN returns how many candidates to retrieve for the model, a small

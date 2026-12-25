@@ -350,3 +350,91 @@ func TestBuildPromptChannelLabels(t *testing.T) {
 		}
 	}
 }
+
+// TestLLMAnswersAName checks a question that names a colleague is answered with
+// that person first whatever the model says, as the other modes answer it, and
+// that the person is not among the candidates the model ranks.
+func TestLLMAnswersAName(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Build([]connector.Record{
+		{Source: "org-csv", Name: "Holly Dunn", Email: "holly@x.com", Topics: []string{"ledger"}},
+		{Source: "org-csv", Name: "Ann Vale", Email: "ann@x.com", Topics: []string{"billing"}},
+		{Source: "slack", Name: "Bo Lind", Email: "bo@x.com", Text: "ask holly about the dunn report"},
+	})
+	ix.Canonicalize()
+	for _, query := range []string{"Holly Dunn", "who is Holly Dunn"} {
+		for _, reply := range []string{`{"people":["1"]}`, `{"people":[]}`, "no JSON at all"} {
+			chat := &fakeChat{reply: reply}
+			ans, err := NewLLM(ix, chat, nil).Resolve(context.Background(), query, 5)
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if len(ans.People) == 0 || ans.People[0].Person.Name != "Holly Dunn" {
+				t.Errorf("%q with reply %q = %v, want Holly Dunn first", query, reply, matchNames(ans.People))
+			}
+			if !strings.HasPrefix(ans.Summary, "Talk to Holly Dunn") {
+				t.Errorf("%q summary = %q, want it to name Holly Dunn", query, ans.Summary)
+			}
+			if strings.Contains(chat.gotUser, "holly@x.com") {
+				t.Errorf("%q offered the person it names for ranking:\n%s", query, chat.gotUser)
+			}
+		}
+	}
+}
+
+// TestLLMOffersPeopleTheVectorsMiss checks the model is offered whoever matches
+// the words as well as whoever matches the meaning, so a person indexed since
+// the vectors were made, or vectors another model made, cost no candidate.
+func TestLLMOffersPeopleTheVectorsMiss(t *testing.T) {
+	t.Parallel()
+	ix := embeddedIndex(t)
+	ix.Add([]connector.Record{{Source: "org-csv", Name: "Eve Stone", Email: "eve@x.com", Topics: []string{"retries"}}})
+	other := embedderFunc(func(context.Context, string) ([]float32, error) { return []float32{1, 0, 0, 0, 0}, nil })
+	tests := []struct {
+		Embedder Embedder
+		Want     []string
+	}{ // Test 0: Eve joined after the vectors were made.
+		{Embedder: fakeEmbedder{}, Want: []string{"Jane Roe", "Eve Stone"}},
+		// Test 1: Another model's vectors match nothing in the index.
+		{Embedder: other, Want: []string{"Jane Roe", "Eve Stone"}},
+	}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			chat := &fakeChat{reply: `{"people":["1"]}`}
+			if _, err := NewLLM(ix, chat, test.Embedder).Resolve(context.Background(), "retries", 5); err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			for _, name := range test.Want {
+				if !strings.Contains(chat.gotUser, name) {
+					t.Errorf("%s was not offered to the model:\n%s", name, chat.gotUser)
+				}
+			}
+		})
+	}
+}
+
+// embedderFunc adapts a function to the Embedder interface.
+type embedderFunc func(ctx context.Context, text string) ([]float32, error)
+
+// Embed calls f.
+func (f embedderFunc) Embed(ctx context.Context, text string) ([]float32, error) { return f(ctx, text) }
+
+// TestLLMAnswerListsRealSubjects checks the topics shown beside a person are the
+// subjects the organization has, as in every other mode, and not words mined
+// from prose.
+func TestLLMAnswerListsRealSubjects(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Build([]connector.Record{{Source: "jira", Name: "Ann Vale", Email: "ann@x.com",
+		Topics: []string{"billing"}, WeakTopics: []string{"billing", "runbook", "overkill"}}})
+	ix.Canonicalize()
+	ans, err := NewLLM(ix, &fakeChat{reply: `{"people":["1"]}`}, nil).Resolve(context.Background(), "billing", 5)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if diff := cmp.Diff([]string{"billing"}, ans.View("billing").People[0].Topics); diff != "" {
+		t.Errorf("topics mismatch (-want +got):\n%s", diff)
+	}
+}
