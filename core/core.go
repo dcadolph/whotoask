@@ -2051,11 +2051,8 @@ func Wipe(dir string) (out string, err error) {
 	if strings.TrimSpace(dir) == "" {
 		return "", errors.New("core: data directory is empty")
 	}
-	files, err := engine.PlanWipe(engine.Dir(dir))
+	files, err := engine.Wipe(engine.Dir(dir))
 	if err != nil {
-		return "", fmt.Errorf("core: wipe: %w", err)
-	}
-	if err := engine.Wipe(engine.Dir(dir), files); err != nil {
 		return "", fmt.Errorf("core: wipe: %w", err)
 	}
 	if files == nil {

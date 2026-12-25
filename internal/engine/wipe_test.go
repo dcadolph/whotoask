@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -88,8 +89,13 @@ func TestWipe(t *testing.T) {
 				if diff := cmp.Diff(test.WantPlan, got, cmpopts.EquateEmpty()); diff != "" {
 					t.Errorf("plan mismatch (-want +got):\n%s", diff)
 				}
-				if err := Wipe(Dir(dir), plan); err != nil {
+				removed, err := Wipe(Dir(dir))
+				if err != nil {
 					t.Fatalf("Wipe: %v", err)
+				}
+				byName := cmpopts.SortSlices(func(a, b string) bool { return a < b })
+				if diff := cmp.Diff(plan, removed, cmpopts.EquateEmpty(), byName); diff != "" {
+					t.Errorf("removed mismatch (-planned +removed):\n%s", diff)
 				}
 			}
 			entries, err := os.ReadDir(dir)
@@ -113,5 +119,50 @@ func TestWipe(t *testing.T) {
 				t.Errorf("left mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// TestWipeWaitsForTheIndexLock verifies a wipe started while a fold holds the lock
+// waits for it and takes what it wrote.
+func TestWipeWaitsForTheIndexLock(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeWipeFiles(t, dir, "index.json")
+	lock := Dir(dir).Index() + util.LockSuffix
+	unlock, err := util.LockFile(lock)
+	if err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	wiped := make(chan error)
+	go func() {
+		_, err := Wipe(Dir(dir))
+		wiped <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if diff := cmp.Diff([]string{"index.json", "index.json" + util.LockSuffix}, dirNames(t, dir)); diff != "" {
+		t.Errorf("a wipe did not wait for the lock (-want +got):\n%s", diff)
+	}
+	writeWipeFiles(t, dir, "episodes.json")
+	unlock()
+	if err := <-wiped; err != nil {
+		t.Fatalf("Wipe: %v", err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the directory outlived the wipe: %v", err)
+	}
+}
+
+// TestWipeOfNothing verifies a wipe of a missing directory makes none.
+func TestWipeOfNothing(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "absent")
+	if removed, err := Wipe(Dir(dir)); err != nil || len(removed) != 0 {
+		t.Errorf("Wipe = %v, %v; want nothing removed", removed, err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a wipe of nothing made the directory: %v", err)
 	}
 }

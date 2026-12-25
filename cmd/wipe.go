@@ -65,11 +65,11 @@ scheduled refresh are outside its reach, and it names any that remain.`,
 				fmt.Fprintln(out, "left everything as it was")
 				return nil
 			}
-			if err := runWipe(opts, plan); err != nil {
+			files, err := runWipe(opts, plan)
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "wiped %d files and %d stored credentials\n",
-				len(plan.Files), len(plan.Credentials))
+			fmt.Fprintf(out, "wiped %d files and %d stored credentials\n", files, len(plan.Credentials))
 			warnWipeLeftovers(out)
 			return nil
 		},
@@ -130,19 +130,20 @@ func confirmWipe(in io.Reader, w io.Writer) bool {
 	return strings.TrimSpace(answer) == wipeWord
 }
 
-// runWipe removes every planned file, then the data directory itself when
-// nothing else is left in it, then every planned credential. It removes
-// everything it can before reporting, so one stuck file does not leave the
-// rest behind.
-func runWipe(opts *options, plan wipePlan) error {
-	errs := []error{engine.Wipe(opts.dir(), plan.Files)}
+// runWipe removes every file whotoask keeps, then the data directory itself when
+// nothing else is left in it, then every planned credential, and returns how many
+// files went. It removes everything it can before reporting, so one stuck file
+// does not leave the rest behind.
+func runWipe(opts *options, plan wipePlan) (int, error) {
+	files, err := engine.Wipe(opts.dir())
+	errs := []error{err}
 	keychain := opts.secrets()
 	for _, name := range plan.Credentials {
 		if err := keychain.Delete(name); err != nil {
 			errs = append(errs, fmt.Errorf("wipe: remove keychain entry %s: %w", name, err))
 		}
 	}
-	return errors.Join(errs...)
+	return len(files), errors.Join(errs...)
 }
 
 // warnWipeLeftovers names what a wipe cannot reach: credentials still set in

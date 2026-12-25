@@ -105,3 +105,43 @@ func TestLockFileBadPath(t *testing.T) {
 		t.Fatal("no error for a lock path underneath a file")
 	}
 }
+
+// TestLockFileSurvivesItsFileBeingDeleted verifies a taker that waited while the
+// holder deleted the lock file, as a wipe does, ends up with a lock that excludes
+// the next taker.
+func TestLockFileSurvivesItsFileBeingDeleted(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "data", "index.json.lock")
+	first, err := LockFile(path)
+	if err != nil {
+		t.Fatalf("first lock: %v", err)
+	}
+	waited := make(chan func())
+	take := func() {
+		rel, err := LockFile(path)
+		if err != nil {
+			t.Errorf("lock: %v", err)
+			rel = func() {}
+		}
+		waited <- rel
+	}
+	go take()
+	time.Sleep(50 * time.Millisecond)
+	if err := os.RemoveAll(filepath.Dir(path)); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	first()
+	second := <-waited
+
+	go take()
+	select {
+	case rel := <-waited:
+		rel()
+		t.Error("a third taker got the lock while the second held it")
+		second()
+		return
+	case <-time.After(50 * time.Millisecond):
+	}
+	second()
+	(<-waited)()
+}
