@@ -385,6 +385,13 @@ func (g *GitHub) indexRepo(
 		repoTokens := repoTopicSet(repo)
 		tally.markCurated(repo.Topics)
 		cons, err := g.client.Contributors(ctx, owner, name)
+		if noAccess(err) {
+			// The repository itself was just read, so this is GitHub declining to
+			// list the contributors of a very large one. Its pull requests and
+			// issues can still be read.
+			fmt.Fprintf(g.opts.Log, "github: %s contributors not listed, reading the rest: %v\n", full, err)
+			cons, err = nil, nil
+		}
 		if e := g.usable(full, "contributors", len(cons), err); e != nil {
 			return nil, nil, Position{}, fmt.Errorf("contributors: %w", e)
 		}

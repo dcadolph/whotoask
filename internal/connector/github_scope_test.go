@@ -160,3 +160,49 @@ func TestGitHubLargeOrgIsRead(t *testing.T) {
 		})
 	}
 }
+
+// TestGitHubUnlistedContributorsKeepTheRest verifies a repository whose
+// contributors GitHub does not list, because it has no commits or too many
+// people, still gives its issues. A spent quota still skips it.
+func TestGitHubUnlistedContributorsKeepTheRest(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Remaining string
+		Status    int
+		WantRead  bool
+	}{{ // Test 0: No commits.
+		Status: http.StatusNoContent, Remaining: "4999", WantRead: true,
+	}, { // Test 1: Too many contributors.
+		Status: http.StatusForbidden, Remaining: "4999", WantRead: true,
+	}, { // Test 2: A spent quota.
+		Status: http.StatusForbidden, Remaining: "0",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/contributors"):
+					w.Header().Set("X-RateLimit-Remaining", test.Remaining)
+					w.WriteHeader(test.Status)
+				case strings.HasSuffix(r.URL.Path, "/issues"):
+					io.WriteString(w, `[{"number":1,"title":"Ledger drift","user":{"login":"ada"},`+
+						`"labels":[{"name":"ledger"}],"updated_at":"2026-12-01T00:00:00Z"}]`)
+				case strings.Contains(r.URL.Path, "/contents/"):
+					w.WriteHeader(http.StatusNotFound)
+				case strings.HasSuffix(r.URL.Path, "/planning"):
+					io.WriteString(w, `{}`)
+				default:
+					io.WriteString(w, `[]`)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			g := NewGitHubWithClient(github.New("t", github.WithBaseURL(srv.URL)),
+				GitHubOptions{Repos: []string{"acme/planning"}})
+			recs, err := g.Fetch(context.Background())
+			if read := err == nil && len(recs) > 0; read != test.WantRead {
+				t.Errorf("Fetch = %v, %v, skipped %v, want read %v", recs, err, g.Skipped(), test.WantRead)
+			}
+		})
+	}
+}

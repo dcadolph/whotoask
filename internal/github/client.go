@@ -442,6 +442,9 @@ func (c *Client) getURL(ctx context.Context, endpoint, path string, out any) (st
 	case (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) &&
 		resp.Header.Get("X-RateLimit-Remaining") == "0":
 		return "", fmt.Errorf("github %s: %w (resets at %s)", path, ErrRateLimited, resetTime(resp))
+	case resp.StatusCode == http.StatusNoContent:
+		// GitHub's answer for the contributors of a repository with no commits.
+		return "", nil
 	case resp.StatusCode != http.StatusOK:
 		return "", fmt.Errorf("github %s: %w: %w", path, ErrStatus, &httputil.StatusError{Code: resp.StatusCode})
 	}
