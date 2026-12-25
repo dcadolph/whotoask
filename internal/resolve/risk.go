@@ -192,7 +192,7 @@ func (t TopicRisk) SoleHolder() (RiskExpert, bool) {
 // Risk scores knowledge concentration for every topic across the graph: it is
 // deterministic arithmetic over per-person topic affinity, no model required.
 // Results are risk-first; limit caps them, and a limit of zero or less returns
-// all of them.
+// all of them. The list is empty, never nil, when nothing is scored.
 func Risk(ix *index.Index, limit int) []TopicRisk {
 	// Fragments of one compound subject are folded together first, so a body of
 	// knowledge is weighed once rather than once per name it goes by.
@@ -253,7 +253,7 @@ func Risk(ix *index.Index, limit int) []TopicRisk {
 		}
 	}
 	lead := leads(ix)
-	var out []TopicRisk
+	out := []TopicRisk{}
 	for topic, people := range byTopic {
 		// Every name the subject goes by, so work under any of them counts.
 		names := []model.ID{model.ID(topic)}
@@ -504,7 +504,7 @@ func DepartureFrom(
 		return imp
 	}
 	if len(matches) == 0 {
-		return DepartureImpact{}
+		return DepartureImpact{Sole: []string{}, Top: []string{}}
 	}
 	pid := matches[0]
 	imp := DepartureImpact{Person: string(pid)}
@@ -556,9 +556,6 @@ func topicsByWeight(risks []TopicRisk) []string {
 		}
 		return risks[i].Topic < risks[j].Topic
 	})
-	if len(risks) == 0 {
-		return nil
-	}
 	out := make([]string, 0, len(risks))
 	for _, r := range risks {
 		out = append(out, r.Topic)

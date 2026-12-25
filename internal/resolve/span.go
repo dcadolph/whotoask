@@ -65,7 +65,8 @@ type soleEdge struct {
 const maxSpanRank = 3
 
 // SoleSpans finds the connections between subjects that rest on one person,
-// strongest first. A limit of zero or less returns all of them.
+// strongest first. A limit of zero or less returns all of them. The list is
+// empty, never nil, when there are none.
 //
 // Every surface that names a person has to be checked against the people who
 // touch everything, who otherwise take every answer at once. This one is
@@ -149,7 +150,7 @@ func joinCrossings(ix *index.Index, edges []soleEdge, holders map[string]map[mod
 	}
 	people := slices.Sorted(maps.Keys(byPerson))
 
-	var out []Span
+	out := []Span{}
 	for _, who := range people {
 		mine := byPerson[who]
 		// Which subjects this person's crossings reach from each other.

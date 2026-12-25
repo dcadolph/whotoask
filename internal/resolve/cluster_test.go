@@ -52,8 +52,8 @@ func TestRelated(t *testing.T) {
 	if rel := Related(ix, "kafka", 0); len(rel) != 0 {
 		t.Errorf("Related(kafka) = %+v, want none: no shared experts", rel)
 	}
-	if rel := Related(ix, "nonexistent", 0); rel != nil {
-		t.Errorf("Related(nonexistent) = %+v, want nil", rel)
+	if rel := Related(ix, "nonexistent", 0); len(rel) != 0 {
+		t.Errorf("Related(nonexistent) = %+v, want none", rel)
 	}
 }
 

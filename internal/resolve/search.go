@@ -57,16 +57,16 @@ func holdsSubject(q string) func(model.ID) bool {
 // prefix beats a substring, and a name beats an email beats a title, team, or
 // topic. It is a direct lookup, distinct from Resolve, which ranks by who knows
 // a subject. Accents never matter, on either side. A limit of zero or less returns
-// a default cap.
+// a default cap. The list is empty, never nil, when nothing matches.
 func Search(ix *index.Index, query string, limit int) []SearchResult {
 	q := text.FoldName(strings.TrimSpace(query))
+	out := []SearchResult{}
 	if q == "" {
-		return nil
+		return out
 	}
 	if limit <= 0 {
 		limit = defaultSearchLimit
 	}
-	var out []SearchResult
 	for id, p := range ix.Graph.People {
 		team := teamName(ix, p)
 		score, matched := scorePerson(p, team, q)

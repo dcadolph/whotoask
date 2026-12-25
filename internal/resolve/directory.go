@@ -95,7 +95,10 @@ type DirectoryTopic struct {
 // BuildDirectory assembles the directory from the index graph.
 func BuildDirectory(ix *index.Index) Directory {
 	g := ix.Graph
-	var d Directory
+	d := Directory{
+		People: []DirectoryPerson{}, Channels: []DirectoryChannel{},
+		Teams: []DirectoryTeam{}, Topics: []DirectoryTopic{},
+	}
 
 	teamSize := make(map[model.ID]int)
 	topicSize := make(map[model.ID]int)

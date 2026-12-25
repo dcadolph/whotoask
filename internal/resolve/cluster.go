@@ -63,12 +63,13 @@ const (
 // Related returns the topics whose experts substantially overlap with topic's,
 // strongest first. Overlap is computed over the people who hold each topic, so
 // the result reflects who actually does the work rather than what the words look
-// like. A limit of zero or less returns all of them.
+// like. A limit of zero or less returns all of them. The list is empty, never nil,
+// when nothing is related.
 func Related(ix *index.Index, topic string, limit int) []TopicRelation {
 	holders := topicHolders(ix)
 	want := holders[strings.ToLower(strings.TrimSpace(topic))]
 	if len(want) == 0 {
-		return nil
+		return []TopicRelation{}
 	}
 	// What the work says, which is evidence about the subjects themselves.
 	out := changedTogether(ix, topic, holders)
@@ -115,7 +116,7 @@ func Related(ix *index.Index, topic string, limit int) []TopicRelation {
 		}
 		return byExperts[i].Topic < byExperts[j].Topic
 	})
-	out = append(out, byExperts...)
+	out = append(append([]TopicRelation{}, out...), byExperts...)
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}

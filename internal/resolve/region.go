@@ -36,7 +36,8 @@ func (r Region) Size() int { return len(r.Topics) }
 const minRegion = 3
 
 // Regions finds the connected bodies of work that rest on a single person,
-// largest first. A limit of zero or less returns all of them.
+// largest first. A limit of zero or less returns all of them. The list is empty,
+// never nil, when there are none.
 func Regions(ix *index.Index, limit int) []Region {
 	lead := leads(ix)
 
@@ -53,7 +54,7 @@ func Regions(ix *index.Index, limit int) []Region {
 
 	ids := slices.Sorted(maps.Keys(lead))
 
-	var out []Region
+	out := []Region{}
 	seen := make(map[model.ID]bool, len(ids))
 	for _, start := range ids {
 		if seen[start] {

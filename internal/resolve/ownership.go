@@ -337,7 +337,7 @@ func (r OwnershipReport) Share() float64 {
 // whotoask was not pointed at looks like an owner who does nothing, so the share
 // it reports is an upper bound on drift rather than a measurement of it.
 func Ownership(ix *index.Index) OwnershipReport {
-	report := OwnershipReport{}
+	report := OwnershipReport{Drift: []OwnerDrift{}}
 	for _, a := range OwnedAreas(ix) {
 		report.Declared++
 		switch a.Standing {
