@@ -759,9 +759,7 @@ func (c *Confluence) Server() *httptest.Server {
 	mux := http.NewServeMux()
 	if c.ServerMode {
 		base := "/rest/api"
-		mux.HandleFunc(base+"/space", func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, map[string]any{"results": []any{}, "size": 0})
-		})
+		mux.HandleFunc(base+"/space", c.handleV1Spaces)
 		mux.HandleFunc(base+"/user/current", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, map[string]any{"accountId": "acct-me", "email": "me@x.com"})
 		})
@@ -777,6 +775,22 @@ func (c *Confluence) Server() *httptest.Server {
 	mux.HandleFunc("/wiki/api/v2/pages", c.handleV2Pages)
 	mux.HandleFunc("/wiki/api/v2/pages/", c.handleV2PageLabels)
 	return httptest.NewServer(mux)
+}
+
+// handleV1Spaces lists the Server spaces that hold a page, those the client named
+// by key when it named any.
+func (c *Confluence) handleV1Spaces(w http.ResponseWriter, r *http.Request) {
+	wanted := r.URL.Query()["spaceKey"]
+	seen := make(map[string]bool)
+	results := []any{}
+	for _, p := range c.Pages {
+		if seen[p.SpaceKey] || len(wanted) > 0 && !slices.Contains(wanted, p.SpaceKey) {
+			continue
+		}
+		seen[p.SpaceKey] = true
+		results = append(results, map[string]any{"key": p.SpaceKey, "name": p.SpaceName})
+	}
+	writeJSON(w, map[string]any{"results": results, "size": len(results)})
 }
 
 // confluenceBodyWindow is the widest result window a real Confluence serves
