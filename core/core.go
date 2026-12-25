@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net/url"
@@ -215,6 +216,10 @@ func Open(dir, key string) (h *Handle, err error) {
 		return nil, err
 	}
 	st := engine.NewStore(engine.Dir(dir), codec)
+	old := engine.Indexer{
+		Dir: st.Dir(), Codec: func() (vault.Codec, error) { return codec, nil }, Log: io.Discard,
+	}
+	old.ScrubStored()
 	l, err := load(st)
 	if err != nil {
 		return nil, err

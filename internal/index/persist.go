@@ -151,7 +151,7 @@ func (ix *Index) Save(path string, opts ...Option) error {
 		Aliases:         ix.identityResolver().Pairs(),
 		Joins:           ix.joins,
 		SourceCounts:    ix.sourceCounts,
-		BuiltAt:         ix.now(),
+		BuiltAt:         ix.stamp(),
 	}
 	main, err := encodeFile(path, snap, cfg.codec)
 	if err != nil {
@@ -173,6 +173,14 @@ func (ix *Index) Save(path string, opts ...Option) error {
 		return fmt.Errorf("index: write %s: %w", filepath.Base(path), err)
 	}
 	return nil
+}
+
+// stamp returns the time a save records as when the index was built.
+func (ix *Index) stamp() time.Time {
+	if ix.keepBuiltAt && !ix.builtAt.IsZero() {
+		return ix.builtAt
+	}
+	return ix.now()
 }
 
 // checkSchema verifies raw carries the snapshot layout this build reads,

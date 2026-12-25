@@ -51,13 +51,15 @@ func (ix *Index) scrubHeld() bool {
 
 // ScrubStored takes the credentials an earlier version stored out of the index
 // and its source records, and rebuilds the index without them. It reports
-// whether there were any, and changes nothing when there were none. Call
+// whether there were any, and changes nothing when there were none. A save after
+// it keeps the time the index was built, since no source was read. Call
 // LoadSources first, and join identities again after it reports true.
 func (ix *Index) ScrubStored() bool {
 	if !ix.scrubHeld() {
 		return false
 	}
 	ix.rebuild()
+	ix.keepBuiltAt = true
 	return true
 }
 

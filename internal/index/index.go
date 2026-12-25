@@ -155,6 +155,9 @@ type Index struct {
 	sourceCounts map[string]int
 	// builtAt is when a loaded index was last written, empty for a fresh one.
 	builtAt time.Time
+	// keepBuiltAt has Save stamp builtAt again instead of the time now, set when
+	// what is saved was only cleaned and no source was read.
+	keepBuiltAt bool
 	// personLens, teamLens, and channelLens cache BM25 document lengths,
 	// refreshed when postings change so a query never rescans every posting.
 	personLens  entityLens

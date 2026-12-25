@@ -54,6 +54,13 @@ func (x *Indexer) scrubStored(req *IndexRequest) {
 	}
 }
 
+// ScrubStored takes the credentials an earlier version stored out of the data
+// directory, once for each version of the scrubber. A host that keeps the
+// directory open calls it before it loads anything, so what it shows never
+// holds one while it waits for the next run. A file that will not open is left
+// for the load after it to report.
+func (x *Indexer) ScrubStored() { x.scrubStored(&IndexRequest{}) }
+
 // scrubFailed reports a look that could not be finished, unless it was over a
 // file the run itself is about to open and report.
 func (x *Indexer) scrubFailed(err error) {
