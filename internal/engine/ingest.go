@@ -727,6 +727,7 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 		return nil, err
 	}
 	x.joinIdentities(ix)
+	joined := maps.Clone(ix.Graph.People)
 	purged := purgeExcluded(ix, listed)
 	if p.Embed {
 		if err := x.embed(ctx, ix, p); err != nil {
@@ -739,6 +740,17 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 	history, err := x.loadChanges()
 	if err != nil {
 		return nil, err
+	}
+	edited := 0
+	if len(purged) > 0 {
+		// Whoever a join just tied to a listed person was in the index before
+		// under a name nobody listed, so every other store may name them too.
+		gone := purgedPeople(purged, joined, prev)
+		prev = withoutExcluded(prev, gone.holds)
+		history, edited = ForgetChangeLabels(history, gone.labels)
+		if err := x.purgeStores(gone); err != nil {
+			return nil, err
+		}
 	}
 	changes := index.Diff(prev, ix.Graph)
 	// Conversations are kept by their own identifiers, so saving them ahead of
@@ -759,6 +771,9 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 	// That is no change anyone looks for, so only a fold over an index logs.
 	if prev != nil && !changes.Empty() {
 		history = append(history, ChangeEntry{At: x.now().UTC(), Changes: changes})
+		edited++
+	}
+	if edited > 0 {
 		if err := x.saveChanges(history); err != nil {
 			return nil, err
 		}
@@ -999,6 +1014,72 @@ func purgeExcluded(ix *index.Index, listed func(string) bool) []model.ID {
 	return out
 }
 
+// purge is who one fold purged on its own, by every form another store may hold
+// them in.
+type purge struct {
+	// ids are every identifier they were known by.
+	ids []model.ID
+	// labels are the forms the change log, the marks, and the pins show.
+	labels []string
+	// terms are the words a question names them by.
+	terms map[string]bool
+}
+
+// holds reports whether id is one of the purged identifiers.
+func (g purge) holds(id string) bool {
+	return id != "" && slices.Contains(g.ids, model.ID(strings.ToLower(strings.TrimSpace(id))))
+}
+
+// purgedPeople describes the people ids belonged to, found in joined, everyone in
+// the index before the purge, and in prev, the index as it was before the fold.
+func purgedPeople(ids []model.ID, joined map[model.ID]*model.Person, prev *model.Graph) purge {
+	out := purge{ids: ids, terms: map[string]bool{}}
+	describe := func(people map[model.ID]*model.Person) {
+		for _, p := range people {
+			if !personListed(p, out.holds) {
+				continue
+			}
+			known := append([]model.ID{p.ID}, p.Identities...)
+			out.labels = append(out.labels, changeLabels(p, known)...)
+			maps.Copy(out.terms, personTerms(p, known))
+		}
+	}
+	describe(joined)
+	if prev != nil {
+		describe(prev.People)
+	}
+	return out
+}
+
+// purgeStores takes the people a fold purged out of everything kept beside the
+// index and its conversations, as forget does: the recorded facts, the feedback
+// votes, the record tied to the user, the marks, the pins and pages, and the
+// kept questions. It runs before the index is saved, so a run cut short finds
+// them again.
+func (x *Indexer) purgeStores(gone purge) error {
+	st, err := x.store()
+	if err != nil {
+		return err
+	}
+	if _, err := st.ForgetFacts(gone.ids); err != nil {
+		return err
+	}
+	if _, err := st.ForgetVotes(gone.ids); err != nil {
+		return err
+	}
+	if _, err := st.ForgetSelf(gone.ids); err != nil {
+		return err
+	}
+	if _, err := st.ForgetStale(gone.labels); err != nil {
+		return err
+	}
+	if _, err := st.ForgetSaved(gone.labels, gone.terms); err != nil {
+		return err
+	}
+	_, err = st.ForgetHistory(gone.terms)
+	return err
+}
+
 // withoutExcluded returns g with every person holding an identifier listed
 // claims left out, sharing everything else with g. A nil g or listed returns g.
 func withoutExcluded(g *model.Graph, listed func(string) bool) *model.Graph {
@@ -1116,12 +1197,13 @@ func (x *Indexer) guardArchive() error {
 // dropping them would throw away history whotoask may be the last to hold.
 //
 // A conversation naming a person on the exclusion list, or one purge named
-// after joining, is dropped or edited as forget drops or edits it.
+// after joining, is dropped or edited as forget drops or edits it, and so is a
+// stored one that names somebody purge named, when the run observed none too.
 func (x *Indexer) saveEpisodes(
 	ctx context.Context, ix *index.Index, p FoldParams, listed func(string) bool, purged []model.ID,
 ) error {
 	eps := p.Episodes
-	if len(eps) == 0 {
+	if len(eps) == 0 && len(purged) == 0 {
 		return nil
 	}
 	// Participants arrive as each source names them. Resolving them against
@@ -1146,7 +1228,7 @@ func (x *Indexer) saveEpisodes(
 	// keeps terms, not messages, so an episode indexed without embeddings can
 	// never gain them later.
 	var embedder *llm.Ollama
-	if p.Embed {
+	if p.Embed && len(eps) > 0 {
 		embedder = NewDocOllama(p.EmbedModel, p.OllamaURL)
 		fmt.Fprintf(x.log(), "embedding %d conversations via Ollama...\n", len(eps))
 	}
@@ -1181,13 +1263,19 @@ func (x *Indexer) saveEpisodes(
 		}
 		store.SetVector(ep.ID, vec)
 	}
-	store.ForgetPerson(gone)
+	dropped, edited := store.ForgetPerson(gone)
+	if len(eps) == 0 && dropped+edited == 0 {
+		return nil
+	}
 	st, err := x.store()
 	if err != nil {
 		return err
 	}
 	if err := st.SaveEpisodes(store); err != nil {
 		return err
+	}
+	if len(eps) == 0 {
+		return nil
 	}
 	fmt.Fprintf(x.log(),
 		"recorded %d conversations (%d new) into %s\n",

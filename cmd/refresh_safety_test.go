@@ -360,3 +360,51 @@ func TestIndexRebuildsADamagedIndex(t *testing.T) {
 		}
 	})
 }
+
+// TestLaterJoinForgetsEverywhere verifies a person a later index ties to somebody who
+// was forgotten leaves every file, and that no change history names them leaving.
+func TestLaterJoinForgetsEverywhere(t *testing.T) {
+	fake := &fakeapi.Jira{Issues: []fakeapi.JiraIssue{
+		labeledIssue("K-1", "jr77@x.com", "billing", firstRead), labeledIssue("K-2", "amaki@x.com", "kafka", firstRead),
+	}}
+	srv := fake.Server()
+	t.Cleanup(srv.Close)
+	t.Setenv("WHOTOASK_JIRA_EMAIL", "me@x.com")
+	t.Setenv("WHOTOASK_JIRA_TOKEN", "t")
+	org := writeInput(t, "org.csv", "name,email,topics\nJane Roe,jane.roe@x.com,billing\nBob Marsh,bob.marsh@x.com,kafka\n")
+	aliases := writeInput(t, "aliases.json", `{"jane.roe@x.com":["jr77@x.com"]}`)
+	dir := t.TempDir()
+	cmdOK(t, "index", "--file", org, "--data-dir", dir)
+	cmdOK(t, "index", "--merge", "--episodes", "--source", "jira", "--jira-url", srv.URL, "--jira-project", "K", "--data-dir", dir)
+	cmdOK(t, "fact", "record", "person:jr77@x.com", "answers_questions_about", "service:billing", "--data-dir", dir)
+	cmdOK(t, "feedback", "record", "billing retries", "--person", "jr77@x.com", "--helpful", "--data-dir", dir)
+	cmdOK(t, "me", "pick", "jr77@x.com", "--data-dir", dir)
+	cmdOK(t, "forget", "jane.roe@x.com", "--yes", "--data-dir", dir)
+	naming := func() (files []string) {
+		t.Helper()
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), "jr77") {
+				files = append(files, e.Name())
+			}
+		}
+		return files
+	}
+	if len(naming()) < 5 {
+		t.Fatalf("only %v name the person before the join, too few to prove anything", naming())
+	}
+	said := cmdOK(t, "index", "--merge", "--file", org, "--aliases", aliases, "--data-dir", dir)
+	if left := naming(); len(left) > 0 {
+		t.Errorf("%v still name the person after:\n%s", left, said)
+	}
+	if strings.Contains(said, "jr77") {
+		t.Errorf("the run names the person:\n%s", said)
+	}
+}
