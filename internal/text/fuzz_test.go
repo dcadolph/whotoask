@@ -16,7 +16,7 @@ func FuzzNormalizers(f *testing.F) {
 		"", " ", "billing retries", "José Zoë Søren Müller",
 		"кириллица 漢字 عربى", "a\x00b\xff\xfe", "🎉🎉 emoji only",
 		strings.Repeat("kafka ", 500), "under_score-hyphen.dot@sign",
-		"́́ bare combining marks", "ＦＵＬＬＷＩＤＴＨ",
+		"́́ bare combining marks", "ＦＵＬＬＷＩＤＴＨ", "C++ and C#/F#, c++17 abc#12",
 	} {
 		f.Add(seed)
 	}

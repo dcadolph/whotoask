@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -299,5 +300,40 @@ func TestDirectoryActiveNeedsEvidence(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestEveryListedSubjectAnswersToItsName checks asking for a subject by the
+// name the directory lists it under names everyone the directory counts for it,
+// whatever short form or marks it was written with.
+func TestEveryListedSubjectAnswersToItsName(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Build([]connector.Record{
+		{Kind: connector.KindPerson, Source: "org-csv", Name: "Ann Vale", Email: "ann@x.com",
+			Topics: []string{"tf", "js", "C++"}},
+		{Kind: connector.KindPerson, Source: "org-csv", Name: "Bo Lind", Email: "bo@x.com",
+			Topics: []string{"pg", "ml", "C#", "billing retries"}},
+	})
+	ix.Canonicalize()
+	rows := BuildDirectory(ix).Topics
+	if len(rows) != 7 {
+		t.Fatalf("directory lists %+v, want seven subjects with C++ and C# apart", rows)
+	}
+	for _, row := range rows {
+		asked := strings.ReplaceAll(row.Name, "-", " ")
+		ans, err := NewKeyword(ix).Resolve(context.Background(), asked, 5)
+		if err != nil {
+			t.Fatalf("Resolve: %v", err)
+		}
+		if len(ans.People) != row.People {
+			t.Errorf("%q lists %d people and asking for it names %d", row.Name, row.People, len(ans.People))
+		}
+		if found := Search(ix, asked, 5); len(found) != row.People {
+			t.Errorf("%q lists %d people and searching for it finds %d", row.Name, row.People, len(found))
+		}
+	}
+	if found := Search(ix, "C++", 5); len(found) != 1 || found[0].Name != "Ann Vale" {
+		t.Errorf("searching C++ finds %+v, want Ann Vale", found)
 	}
 }

@@ -41,6 +41,17 @@ type SearchResult struct {
 	Archived bool `json:"archived,omitempty"`
 }
 
+// holdsSubject returns a test for whether a subject's id contains the lowercased
+// query, as typed or as the index would file it: billing retries is the subject
+// billing-retries, and c++ is the subject cpp.
+func holdsSubject(q string) func(model.ID) bool {
+	filed := text.Slug(q)
+	return func(tid model.ID) bool {
+		id := strings.ToLower(string(tid))
+		return strings.Contains(id, q) || (filed != "" && strings.Contains(id, filed))
+	}
+}
+
 // Search finds people and channels whose name, email, title, team, or topics
 // contain the query, ranked by how directly they match: an exact name beats a
 // prefix beats a substring, and a name beats an email beats a title, team, or
@@ -171,8 +182,9 @@ func scorePerson(p *model.Person, team, q string) (float64, []string) {
 	// name happens to fall. The bonus is bounded well below the next tier, so
 	// no amount of work in a subject outranks a title or team match.
 	var strongest float64
+	holds := holdsSubject(q)
 	for tid, w := range p.Topics {
-		if w > strongest && strings.Contains(text.FoldName(string(tid)), q) {
+		if w > strongest && holds(tid) {
 			strongest = w
 		}
 	}
@@ -208,8 +220,9 @@ func scoreChannel(ch *model.Channel, q string) (float64, []string) {
 	}
 	topicHit := ch.Topic != "" && strings.Contains(text.FoldName(ch.Topic), q)
 	if !topicHit {
+		holds := holdsSubject(q)
 		for tid := range ch.Topics {
-			if strings.Contains(text.FoldName(string(tid)), q) {
+			if holds(tid) {
 				topicHit = true
 				break
 			}
