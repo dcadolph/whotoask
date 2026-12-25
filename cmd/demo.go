@@ -121,12 +121,14 @@ set becomes an open relay to your paid account.`,
 			cfg.public = true
 			cfg.me = ix.Canonical(model.ID(demoMe))
 
-			link := "http://" + cfg.addr + "/?q=" + url.QueryEscape(query)
-			fmt.Fprintf(cmd.ErrOrStderr(),
-				"whotoask demo: %d people, %d channels across %d sources\nwhotoask demo: try %s\n",
-				model.PeopleCount(ix.Graph.People), len(ix.Graph.Channels), len(ix.SourceNames()), link)
-			if open {
-				go openBrowser(link)
+			fmt.Fprintf(cmd.ErrOrStderr(), "whotoask demo: %d people, %d channels across %d sources\n",
+				model.PeopleCount(ix.Graph.People), len(ix.Graph.Channels), len(ix.SourceNames()))
+			cfg.onListen = func(addr, _ string) {
+				link := "http://" + addr + "/?q=" + url.QueryEscape(query)
+				fmt.Fprintf(cmd.ErrOrStderr(), "whotoask demo: try %s\n", link)
+				if open {
+					go openBrowser(link)
+				}
 			}
 
 			return serveWeb(cmd, opts, engine.New(ix, opts.pol), store, cfg)
@@ -200,13 +202,19 @@ func demoRepo(
 	// Real data about real people is not sample data, so this half of the
 	// demo keeps the token and stays on loopback: the exemption that lets the
 	// simulation serve open exists because there is nothing there to protect.
-	link := "http://" + cfg.addr + "/#/exposure"
 	people, places := model.PeopleCount(ix.Graph.People), len(cfg.places)
 	fmt.Fprintf(log, "whotoask demo: %d %s, %d place%s, %d resting on one person\n",
 		people, personNoun(people), places, plural(places), soleHeld(cfg.places))
-	fmt.Fprintf(log, "whotoask demo: open %s\n", link)
-	if open {
-		go openBrowser(link)
+	cfg.onListen = func(addr, token string) {
+		link := "http://" + addr + "/"
+		if token != "" {
+			link += "?token=" + url.QueryEscape(token)
+		}
+		link += "#/exposure"
+		fmt.Fprintf(log, "whotoask demo: open %s\n", link)
+		if open {
+			go openBrowser(link)
+		}
 	}
 	return serveWeb(cmd, opts, engine.New(ix, opts.pol), store, cfg)
 }

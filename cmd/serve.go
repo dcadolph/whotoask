@@ -75,6 +75,9 @@ type webConfig struct {
 	// memoryKey signs sealed findings with a key held only in memory instead of
 	// the one under the data directory, so the demo writes nothing there.
 	memoryKey bool
+	// onListen, when set, is told the address and token once the port is held, so a
+	// link is never printed for a server that is not there or a port nobody picked.
+	onListen func(addr, token string)
 }
 
 // newServeCmd builds the serve command, which runs the web UI on localhost and
@@ -177,6 +180,11 @@ func recallFn(eng *engine.Engine, cfg webConfig, token string) web.RecallFunc {
 // then gates every request, unless cfg.public marks the index as sample data.
 func serveWeb(cmd *cobra.Command, opts *options, eng *engine.Engine, store *feedback.Store, cfg webConfig) error {
 	token := os.Getenv(serveTokenEnv)
+	if cfg.public {
+		// Sample data has nothing to protect, and a token set for a real server would
+		// only lock the demo's own link out.
+		token = ""
+	}
 	if !loopbackAddr(cfg.addr) && token == "" && !cfg.public {
 		return fmt.Errorf("%w: %s binds beyond localhost; set %s so every request needs a token",
 			ErrBadArgs, cfg.addr, serveTokenEnv)
@@ -333,9 +341,9 @@ func webBriefFn(ix *index.Index, opts *options) web.BriefFunc {
 	}
 }
 
-// listenAndServe binds addr and serves handler until the command's context
-// ends, then shuts down within shutdownTimeout.
-func listenAndServe(cmd *cobra.Command, handler http.Handler, addr string) error {
+// listenAndServe binds addr, tells onListen the address it got, and serves handler
+// until the command's context ends, then shuts down within shutdownTimeout.
+func listenAndServe(cmd *cobra.Command, handler http.Handler, addr string, onListen func(addr string)) error {
 	// The write timeout leaves room for llm-mode asks, which wait on a local
 	// model; the other bounds keep slow or idle clients from holding
 	// connections open on a shared box.
@@ -362,6 +370,7 @@ func listenAndServe(cmd *cobra.Command, handler http.Handler, addr string) error
 	if _, port, err := net.SplitHostPort(addr); err == nil && port == "0" {
 		addr = ln.Addr().String()
 	}
+	onListen(addr)
 	fmt.Fprintf(cmd.ErrOrStderr(), "whotoask serving on http://%s (Ctrl-C to stop)\n", addr)
 
 	select {

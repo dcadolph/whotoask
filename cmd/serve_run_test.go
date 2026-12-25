@@ -302,6 +302,48 @@ func TestPagesNameTheOperatorOnlyToThem(t *testing.T) {
 	}
 }
 
+// TestDemoLinkOpens checks that the link either demo prints opens a page on the port the
+// system picked, also when a serve token is set: the simulated company needs none, and the
+// link over a real repository carries it.
+func TestDemoLinkOpens(t *testing.T) {
+	t.Setenv(serveTokenEnv, "a token&more")
+	repo := newOwnersRepo(t)
+	tests := []struct {
+		Args  []string
+		Label string
+		// Open says a request with no token gets in.
+		Open bool
+	}{{ // Test 0: The simulated company.
+		Args: []string{"demo"}, Label: "whotoask demo: try ", Open: true,
+	}, { // Test 1: A real repository.
+		Args: []string{"demo", "--repo", repo}, Label: "whotoask demo: open ",
+	}}
+	for testNum, test := range tests {
+		addr, stop := serveCmd(t, append(test.Args, "--open=false", "--data-dir", t.TempDir())...)
+		bare, err := http.Get("http://" + addr + "/api/modes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = bare.Body.Close()
+		if got := bare.StatusCode == http.StatusOK; got != test.Open {
+			t.Errorf("test %d: a request with no token got status %d", testNum, bare.StatusCode)
+		}
+		stderr, err := stop()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rest, _ := strings.Cut(stderr, test.Label)
+		link, _, _ := strings.Cut(rest, "\n")
+		u, err := url.Parse(link)
+		if err != nil || u.Host != addr {
+			t.Fatalf("test %d: link %q, want one to %s", testNum, link, addr)
+		}
+		if got := u.Query().Get("token") == "a token&more"; got == test.Open {
+			t.Errorf("test %d: link %q, want a token in it only when one is needed", testNum, link)
+		}
+	}
+}
+
 // TestServersRefuseUnknownModes checks that a server started with a mode or provider that
 // does not exist says so at once.
 func TestServersRefuseUnknownModes(t *testing.T) {
