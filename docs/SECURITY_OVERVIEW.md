@@ -8,8 +8,8 @@ encryption](PRIVACY.md) lists every file WhoToAsk writes and what each one holds
 
 - WhoToAsk runs on the person's own machine. There is no WhoToAsk account and no WhoToAsk
   server. The seller holds no customer data, because none is ever sent to the seller.
-- It reads each source with the person's own credentials, so it sees only what that person
-  can already see. It adds no access of its own.
+- It reads each source with credentials the person supplies and sees only what those can
+  see. For Slack that is a bot token, which sees the public channels the app is invited to.
 - With no AI model turned on, asking a question makes no network request at all, and a test
   in the repository proves it.
 - An organization can pin what may reach a model, and whether private channels and message
@@ -27,8 +27,9 @@ not hold message text. Message text is kept only when someone runs the command l
 `--archive`, which refuses to run without an encryption key and can be forbidden for every
 user on a machine by the policy file.
 
-**Encryption at rest.** The Mac app seals every file it writes with AES-256-GCM, under a key it
-makes on first run and keeps in the macOS keychain. The command line tool seals its files the
+**Encryption at rest.** The Mac app seals what it writes with AES-256-GCM, under a key it
+makes on first run and keeps in the macOS keychain. Only the time a sample company was loaded
+and the app's settings stay plain. The command line tool seals its files the
 same way once a key or passphrase is set. A passphrase is stretched with Argon2id. Without a
 key, its files rely on file permissions alone.
 
@@ -38,7 +39,7 @@ WhoToAsk contacts three kinds of host, and nothing else.
 
 | Contact                | When                                                         |
 | ---------------------- | ------------------------------------------------------------ |
-| Your sources           | Only while indexing, only the sources you name, with your own credentials. |
+| Your sources           | While indexing, while `connect` checks a credential, and while signing in to Microsoft Teams. Only the sources you name, with your own credentials. |
 | A model provider       | Only when someone turns a model on, and only as the policy allows. |
 | Your Slack workspace   | Only when the Slack bot runs, to post its answers.           |
 
@@ -76,7 +77,7 @@ on, and the egress policy decides what it may see.
 | Mode       | What leaves the machine                                              |
 | ---------- | -------------------------------------------------------------------- |
 | `strict`   | Nothing. Only the keyword engine and a local model. The default.     |
-| `redacted` | The question and numbered candidates described by title, team, and matched words. Never names, emails, channel names, or message text. |
+| `redacted` | The question as typed and numbered candidates described by title, team, and the words of the question they matched. Never emails, channel names, or message text, and people in the index named in a title or team name are replaced with `[name]`. |
 | `open`     | Full candidate detail, to a model the team chooses.                  |
 
 A locked `/etc/whotoask/policy.json` pins the mode, and can also deny private channels, the
@@ -97,9 +98,10 @@ it. [Deploying](DEPLOY.md) has the details.
 
 ## Removing data
 
-- `whotoask forget <email or name>` removes one person from everything stored and keeps them
-  out of later index runs. The app's Remove me from this index button does the same for your
-  own record.
+- `whotoask forget <email or name>` removes one person's records from everything stored and
+  keeps them out of later index runs. What other people wrote stays and can still name them,
+  such as a channel's topic. The app's Remove Me from This Index button does the same for
+  your own record.
 - `whotoask wipe` deletes every file WhoToAsk wrote and every credential it saved in the
   keychain.
 
@@ -114,7 +116,7 @@ The [README](../README.md) has the commands to check a download.
 ## The website
 
 whotoask.app counts page views on the server as each page is sent: the page, the linking
-site, the country, and the browser. It runs no script, sets no cookie, and keeps no IP
+site, the country, and whether a browser or a program asked. It runs no script, sets no cookie, and keeps no IP
 address. The app and the command line tool send nothing to the website.
 
 ## What WhoToAsk is not for
