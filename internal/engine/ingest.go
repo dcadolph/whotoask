@@ -73,6 +73,9 @@ type Indexer struct {
 	// Outcome receives what a successful index read, once, after the fold is
 	// saved. Nil reports nothing.
 	Outcome func(Outcome)
+	// Held hears each scope a refresh left unread because its source is read at
+	// most once in a while, and when a refresh next reads it. Nil hears nothing.
+	Held func(source, scope string, until time.Time)
 	// Log receives progress, warnings, and the change report.
 	Log io.Writer
 	// Stdin is what a source reading standard input reads.

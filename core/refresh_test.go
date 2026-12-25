@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/dcadolph/whotoask/internal/engine"
 )
 
@@ -91,6 +93,51 @@ func TestSmallerPickReplaces(t *testing.T) {
 				t.Errorf("full %q: held %d people after a read of %d, want the 5 from before", full, got, n)
 			}
 		}
+	}
+}
+
+// TestRefreshSaysWhatItHeld verifies a refresh of Microsoft Teams within a day of the
+// last read says it held it and until when, since it has no result to give.
+func TestRefreshSaysWhatItHeld(t *testing.T) {
+	t.Parallel()
+	_, authority := testTeamsGraph(t)
+	h, err := Open(filepath.Join(t.TempDir(), "data"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.SetSecrets(newLockedSecrets(map[string]string{engine.TeamsAuthorityEnv: authority, engine.GraphURLEnv: authority}))
+	authURL, err := h.TeamsSignInStart("tenant-1", "client-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := h.TeamsSignInFinish(signInPage(t, authURL), now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Index("teams", "", now.Unix(), false); err != nil {
+		t.Fatal(err)
+	}
+	refresh := func(at time.Time) refreshView {
+		t.Helper()
+		raw, err := h.Refresh("", at.Unix(), true, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v refreshView
+		if err := json.Unmarshal([]byte(raw), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	v := refresh(now.Add(7 * time.Hour))
+	want := []heldScope{{
+		Source: "teams", Scope: "standard", Until: now.Add(24 * time.Hour).UTC().Format(time.RFC3339),
+	}}
+	if diff := cmp.Diff(want, v.Held); diff != "" || !v.OK || len(v.Results) != 0 {
+		t.Errorf("ok %v with %d results, held mismatch (-want +got):\n%s", v.OK, len(v.Results), diff)
+	}
+	if v := refresh(now.Add(25 * time.Hour)); v.Held != nil || len(v.Results) != 1 {
+		t.Errorf("a day later held %v with %d results, want none held and one read", v.Held, len(v.Results))
 	}
 }
 

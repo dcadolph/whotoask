@@ -1796,6 +1796,16 @@ type refreshResult struct {
 	Found *engine.Outcome `json:"found,omitempty"`
 }
 
+// heldScope is one scope a refresh did not read yet, in the JSON Refresh returns.
+type heldScope struct {
+	// Source is the source that was not read.
+	Source string `json:"source"`
+	// Scope is the refresh key the flags were recorded under.
+	Scope string `json:"scope"`
+	// Until is when a refresh reads it again, RFC 3339. Index reads it at any time.
+	Until string `json:"until"`
+}
+
 // refreshView is the JSON shape Refresh returns.
 type refreshView struct {
 	// OK is true when every replayed scope succeeded.
@@ -1804,6 +1814,9 @@ type refreshView struct {
 	Canceled bool `json:"canceled,omitempty"`
 	// Results lists each replayed scope in source then scope order.
 	Results []refreshResult `json:"results"`
+	// Held lists each recorded scope this refresh left unread because its source is read at most
+	// once a day, absent when there is none. A held scope has no result.
+	Held []heldScope `json:"held,omitempty"`
 	// Log is the end of the refresh's progress output.
 	Log string `json:"log"`
 }
@@ -1814,7 +1827,8 @@ type refreshView struct {
 // token, does not stop the others: the answer lists each scope with its error,
 // and ok is false. An error is returned only when nothing could run, or when
 // Cancel stopped the run before any scope finished, which is engine.ErrCanceled.
-// Canceled later, the answer lists what finished and canceled is true. onItsOwn
+// Canceled later, the answer lists what finished and canceled is true. A scope whose
+// source is read at most once a day and was read since is under held instead. onItsOwn
 // says the host started the run and no person asked for it, and offline that it had
 // no network when the run started. Both are recorded with each failure.
 func (h *Handle) Refresh(sources string, nowUnix int64, onItsOwn, offline bool) (out string, err error) {
@@ -1846,6 +1860,10 @@ func (h *Handle) Refresh(sources string, nowUnix int64, onItsOwn, offline bool) 
 	defer done()
 	x := h.indexer(now, began, log)
 	x.Try = engine.Try{OnItsOwn: onItsOwn, Offline: offline}
+	var held []heldScope
+	x.Held = func(source, scope string, until time.Time) {
+		held = append(held, heldScope{Source: source, Scope: scope, Until: until.UTC().Format(time.RFC3339)})
+	}
 	results, err := x.Refresh(ctx, names, now)
 	if errors.Is(err, engine.ErrNothingRecorded) {
 		return "", engine.ErrNothingRecorded
@@ -1857,7 +1875,7 @@ func (h *Handle) Refresh(sources string, nowUnix int64, onItsOwn, offline bool) 
 	if err != nil && len(results) == 0 {
 		return "", fmt.Errorf("core: refresh: %w", err)
 	}
-	v := refreshView{OK: err == nil, Canceled: canceled, Results: []refreshResult{}}
+	v := refreshView{OK: err == nil, Canceled: canceled, Results: []refreshResult{}, Held: held}
 	ranOK := false
 	for _, r := range results {
 		rr := refreshResult{

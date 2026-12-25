@@ -235,7 +235,7 @@ type RefreshResult struct {
 // scope loads the index fresh and takes the index lock on its own, so one
 // failing scope leaves the others' results in place. A scope whose source has a
 // poll floor and whose last run succeeded less than the floor before now is held:
-// it is logged and adds no result and no try. A replay is never
+// it is logged, Held hears of it, and it adds no result and no try. A replay is never
 // recorded again: the record is what it replays, and only how each try went is
 // written back. now stamps each result and each try. Failing to write a try
 // warns and does not fail the refresh, since the index itself was saved. A
@@ -280,6 +280,9 @@ func (x *Indexer) Refresh(ctx context.Context, sources []string, now time.Time) 
 			if spec, ok := SourceByName(src); ok && heldByFloor(spec, inv[src][scope], now) {
 				fmt.Fprintf(x.log(), "%s: read less than a day ago, not read again. "+
 					"Microsoft allows one check a day. Index reads it now.\n", src)
+				if x.Held != nil {
+					x.Held(src, scope, inv[src][scope].RanAt.Add(spec.PollFloor))
+				}
 				continue
 			}
 			fmt.Fprintf(x.log(), "refreshing %s...\n", what)
