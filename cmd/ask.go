@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -12,6 +13,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/render"
 	"github.com/dcadolph/whotoask/internal/resolve"
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -185,7 +187,7 @@ func suggestFromSearch(ix *index.Index, query string, limit int) []resolve.Searc
 }
 
 // showRelatedFacts prints any recorded facts whose subject, object, or detail
-// mentions a query term, so a fact somebody typed appears alongside the crawled
+// shares a word with the question, so a fact somebody typed appears alongside the crawled
 // answer, labeled with its source and date. Facts are supplementary, so a
 // failure to load them never fails the answer.
 func showRelatedFacts(cmd *cobra.Command, opts *options, query string) {
@@ -197,7 +199,7 @@ func showRelatedFacts(cmd *cobra.Command, opts *options, query string) {
 	if err != nil {
 		return
 	}
-	terms := queryTerms(query)
+	terms := text.Tokenize(query)
 	if len(terms) == 0 {
 		return
 	}
@@ -216,7 +218,7 @@ func showRelatedFacts(cmd *cobra.Command, opts *options, query string) {
 }
 
 // queryTerms lowercases the query and returns its words of three or more
-// letters or digits, the terms a fact is matched against.
+// letters or digits, each of which is looked up by name on its own.
 func queryTerms(q string) []string {
 	var out []string
 	fields := strings.FieldsFunc(strings.ToLower(q), func(r rune) bool {
@@ -230,14 +232,9 @@ func queryTerms(q string) []string {
 	return out
 }
 
-// factMentions reports whether any term appears in the fact's subject, object,
-// or detail.
+// factMentions reports whether any of terms is a word of the fact's subject, object,
+// or detail, in any form of the word. A piece of a longer word is no match.
 func factMentions(f fact.Fact, terms []string) bool {
-	hay := strings.ToLower(f.Subject + " " + f.Object + " " + f.Detail)
-	for _, t := range terms {
-		if strings.Contains(hay, t) {
-			return true
-		}
-	}
-	return false
+	words := text.Terms(f.Subject + " " + f.Object + " " + f.Detail)
+	return slices.ContainsFunc(terms, func(t string) bool { return slices.Contains(words, text.Stem(t)) })
 }

@@ -287,3 +287,40 @@ func TestAskSaysWhyTheModelFailed(t *testing.T) {
 		t.Errorf("stderr = %q, want the cause", stderr)
 	}
 }
+
+// TestAskShowsFactsOnSharedWords checks that a recorded fact comes with an answer only
+// when it shares a word that carries meaning with the question.
+func TestAskShowsFactsOnSharedWords(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	csv := writeOrgCSV(t, dir)
+	runSteps(t, dir, []cmdStep{
+		{Args: []string{"index", "--source", "org-csv", "--file", csv}},
+		{Args: []string{"fact", "record", "service:kafka", "owned_by", "team:data-platform",
+			"--detail", "ask them about retention"}},
+	})
+	tests := []struct {
+		Question string
+		Want     bool
+	}{{ // Test 0: Only the filler words are shared.
+		Question: "who do I talk to about billing retries",
+	}, { // Test 1: One word of a hyphenated name.
+		Question: "who knows data",
+		Want:     true,
+	}, { // Test 2: Part of a word in the fact.
+		Question: "form retries",
+	}, { // Test 3: The subject.
+		Question: "who runs Kafka", Want: true,
+	}, { // Test 4: Another form of a word in the detail.
+		Question: "retentions", Want: true,
+	}}
+	for testNum, test := range tests {
+		_, stderr, err := runCmd(t, "ask", "--data-dir", dir, test.Question)
+		if err != nil {
+			t.Fatalf("test %d: %v", testNum, err)
+		}
+		if got := strings.Contains(string(stderr), "data-platform"); got != test.Want {
+			t.Errorf("test %d: %q shows the fact = %v, want %v", testNum, test.Question, got, test.Want)
+		}
+	}
+}
