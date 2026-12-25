@@ -222,6 +222,7 @@ func TestFindPeopleReportsNamesakes(t *testing.T) {
 		{Kind: connector.KindPerson, Name: "Jane Roe", Email: "jane.a@x.com", Source: "org-csv"},
 		{Kind: connector.KindPerson, Name: "Jane Roe", Email: "jane.b@x.com", Source: "org-csv"},
 		{Kind: connector.KindPerson, Name: "Solo Person", Email: "solo@x.com", Source: "org-csv"},
+		{Kind: connector.KindPerson, PersonID: "slack:u9", Source: "slack"},
 	})
 
 	people := ix.FindPeople("Jane Roe")
@@ -242,5 +243,9 @@ func TestFindPeopleReportsNamesakes(t *testing.T) {
 	}
 	if got := ix.FindPeople("Nobody Here"); len(got) != 0 {
 		t.Errorf("FindPeople for an unknown name = %+v, want none", got)
+	}
+	// A blank query must not find the person on record with no name.
+	if got := ix.FindPeople(" "); len(got) != 0 {
+		t.Errorf("FindPeople for a blank query = %+v, want none", got)
 	}
 }

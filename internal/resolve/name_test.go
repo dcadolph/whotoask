@@ -248,7 +248,8 @@ func TestNameMatchYieldsToAStatedSubject(t *testing.T) {
 
 // namesPersonIndex builds a graph that holds every form TestNamesPerson needs:
 // a colleague named Will, a surname that is also a subject, a mailbox that is
-// not a name part, an email no word of the question reaches, and a team.
+// not a name part, an email no word of the question reaches, a name of two short
+// words, a Chinese name, an accented name, and a team.
 func namesPersonIndex() *index.Index {
 	ix := index.New()
 	ix.Graph.Topics = map[model.ID]*model.Topic{
@@ -261,6 +262,9 @@ func namesPersonIndex() *index.Index {
 		"bob@corp.com":    {ID: "bob@corp.com", Name: "Bob Kafka", Email: "bob@corp.com"},
 		"pam@corp.com":    {ID: "pam@corp.com", Name: "Pamela Gladstone", Email: "pam@corp.com"},
 		"a.m.1@corp.com":  {ID: "a.m.1@corp.com", Name: "Angela Rosetti", Email: "a.m.1@corp.com"},
+		"bl@corp.com":     {ID: "bl@corp.com", Name: "Bo Li", Email: "bl@corp.com"},
+		"ww@corp.com":     {ID: "ww@corp.com", Name: "王伟", Email: "ww@corp.com"},
+		"r.noe@corp.com":  {ID: "r.noe@corp.com", Name: "Renée Noé", Email: "r.noe@corp.com"},
 		"team:corp/platform": {
 			ID: "team:corp/platform", Name: "Platform", Email: "platform@corp.com",
 		},
@@ -305,6 +309,14 @@ func TestNamesPerson(t *testing.T) {
 		Index: nil, Question: "Dwight Pinkman", WantResult: false,
 	}, { // Test 11: A blank question.
 		Index: ix, Question: "   ", WantResult: false,
+	}, { // Test 12: A whole name whose parts are all short.
+		Index: ix, Question: "why did Bo Li leave the billing team", WantResult: true,
+	}, { // Test 13: One short word alone, which is as likely an initial or a fragment.
+		Index: ix, Question: "did bo break billing", WantResult: false,
+	}, { // Test 14: A name in a script written without spaces.
+		Index: ix, Question: "王伟负责什么", WantResult: true,
+	}, { // Test 15: An accented name typed without its accents.
+		Index: ix, Question: "is renee in today", WantResult: true,
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
@@ -375,6 +387,54 @@ func TestNameLookalikeLeavesASubjectToItsExpert(t *testing.T) {
 				if slices.Contains(m.Reasons, "name") {
 					t.Errorf("resolve %q matched %s by name", test.Query, m.Person.ID)
 				}
+			}
+		})
+	}
+}
+
+// TestAccentsNeverHideAPerson checks that a name finds its person in ask, search,
+// and the departure view however its accents were typed.
+func TestAccentsNeverHideAPerson(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Build([]connector.Record{
+		{Name: "José García", Email: "jg1@corp.com", Topics: []string{"ledger"}, Source: "org-csv"},
+		{Name: "Søren Müller", Email: "sm1@corp.com", Topics: []string{"kafka"}, Source: "org-csv"},
+		{Name: "Ana Ruiz", Email: "ana@corp.com", Topics: []string{"billing"}, Source: "org-csv"},
+	})
+	ix.Canonicalize()
+	tests := []struct {
+		Query string
+		Want  string
+	}{{ // Test 0: As it is on record.
+		Query: "José García", Want: "jg1@corp.com",
+	}, { // Test 1: Without accents.
+		Query: "jose garcia", Want: "jg1@corp.com",
+	}, { // Test 2: With each accent typed as a separate mark.
+		Query: "Jose\u0301 Garci\u0301a", Want: "jg1@corp.com",
+	}, { // Test 3: Half of the accents.
+		Query: "Søren Muller", Want: "sm1@corp.com",
+	}, { // Test 4: No accent and no stroke.
+		Query: "soren muller", Want: "sm1@corp.com",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			ans, err := NewKeyword(ix).Resolve(context.Background(), "who is "+test.Query, 5)
+			if err != nil {
+				t.Fatalf("resolve: %v", err)
+			}
+			if len(ans.People) != 1 || string(ans.People[0].Person.ID) != test.Want {
+				t.Errorf("ask %q = %+v, want %s", test.Query, ans.People, test.Want)
+			}
+			if got := Search(ix, test.Query, 5); len(got) != 1 || got[0].ID != test.Want {
+				t.Errorf("search %q = %+v, want %s", test.Query, got, test.Want)
+			}
+			if got := Departure(ix, test.Query).Person; got != test.Want {
+				t.Errorf("risk %q = %q, want %s", test.Query, got, test.Want)
+			}
+			if got := ix.FindPeople(test.Query); len(got) != 1 || string(got[0].ID) != test.Want {
+				t.Errorf("FindPeople %q = %+v, want %s", test.Query, got, test.Want)
 			}
 		})
 	}

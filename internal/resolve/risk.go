@@ -8,6 +8,7 @@ import (
 
 	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/model"
+	"github.com/dcadolph/whotoask/internal/text"
 )
 
 // concentrationCut is the share of expertise the bus factor must cover: the
@@ -591,7 +592,8 @@ func personName(ix *index.Index, id model.ID) string {
 
 // findPeople resolves a query to every canonical person id it could mean, in
 // id order: an exact id, email, or full name first, and only when none of
-// those matches, everyone whose id, email, or name contains it. More than one
+// those matches, everyone whose id, email, or name contains it, accents in the
+// name ignored. More than one
 // result means the query is ambiguous, which the caller must say rather than
 // settle by picking.
 func findPeople(ix *index.Index, query string) []model.ID {
@@ -609,10 +611,11 @@ func findPeople(ix *index.Index, query string) []model.ID {
 	if len(out) > 0 {
 		return out
 	}
+	folded := text.FoldName(q)
 	for id, p := range ix.Graph.People {
 		if strings.Contains(strings.ToLower(string(id)), q) ||
 			strings.Contains(strings.ToLower(p.Email), q) ||
-			strings.Contains(strings.ToLower(p.Name), q) {
+			strings.Contains(text.FoldName(p.Name), folded) {
 			out = append(out, id)
 		}
 	}
