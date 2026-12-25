@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -36,6 +37,8 @@ type credField struct {
 	site bool
 	// hint is a short format reminder shown with the prompt, e.g. "starts with xoxb-".
 	hint string
+	// optional marks a value that may be left blank.
+	optional bool
 	// minted marks a value the source's sign-in mints rather than one the user
 	// types. It is never prompted for and never printed as an export line.
 	minted bool
@@ -360,7 +363,7 @@ func graphSpec() sourceSpec {
 		},
 		creds: []credField{
 			{env: graphTokenEnv, label: "Microsoft Graph bearer token", secret: true},
-			{env: graphURLEnv, label: "Graph base URL (blank for public cloud)", hint: "only for sovereign clouds"},
+			{env: graphURLEnv, label: "Graph base URL (blank for public cloud)", hint: "only for sovereign clouds", optional: true},
 		},
 		authFix: "The token is expired or missing User.Read.All. Mint a fresh one and re-enter.",
 		validate: func(ctx context.Context, c map[string]string) error {
@@ -500,7 +503,7 @@ func runConnect(cmd *cobra.Command, opts *options, ui *prompt.IO, spec sourceSpe
 		return err
 	}
 	if !run {
-		ui.Hint("Index later with:  whotoask index --source %s%s", spec.id, mergeSuffix(opts))
+		ui.Hint("Index later with:  %s%s", laterIndex(spec), mergeSuffix(opts))
 	} else {
 		ui.Blank()
 		ui.Step("Indexing %s", spec.title)
@@ -603,6 +606,9 @@ func collect(ui *prompt.IO, store *secret.Store, spec sourceSpec) (map[string]st
 			return nil, err
 		}
 		if v == "" {
+			if cf.optional {
+				continue
+			}
 			return nil, fmt.Errorf("%w: %s is required", ErrBadArgs, cf.env)
 		}
 		if cf.site {
@@ -772,13 +778,23 @@ func firstIndexFlags(opts *options, ui *prompt.IO, id string, fs *pflag.FlagSet)
 			"confluence-space", fs)
 	case "pagerduty":
 		return fs.Set("episodes", "true")
+	case "graph":
+		return nil
 	case "org-csv":
 		return fileFlag(ui, "Path to the org chart CSV", fs)
+	case "matters":
+		return fileFlag(ui, "Path to the time entries or matters CSV", fs)
 	case "codeowners":
 		return fileFlag(ui, "Path to a CODEOWNERS file or a repo root", fs)
 	case "git":
-		if err := listFlag(ui, "Local repo paths (space-separated)", "repo-path", fs); err != nil {
+		line, err := ui.Line("Local repo paths (space-separated, quote one that holds a space)")
+		if err != nil {
 			return err
+		}
+		for _, path := range splitPaths(line) {
+			if err := fs.Set("repo-path", path); err != nil {
+				return err
+			}
 		}
 		if !fs.Changed("repo-path") {
 			return fmt.Errorf("%w: at least one repo path is required for git", ErrBadArgs)
@@ -818,16 +834,67 @@ func setTrue(fs *pflag.FlagSet, name string, on bool) error {
 	return fs.Set(name, "true")
 }
 
-// fileFlag prompts for the required path of a file source.
+// fileFlag prompts for the required path of a file source. The answer is one path,
+// so a space in it needs no quotes.
 func fileFlag(ui *prompt.IO, label string, fs *pflag.FlagSet) error {
-	path, err := ui.Line(label)
+	line, err := ui.Line(label)
 	if err != nil {
 		return err
 	}
-	if path == "" {
+	if line == "" {
 		return fmt.Errorf("%w: a path is required", ErrBadArgs)
 	}
+	path := expandHome(line)
+	if words := splitPaths(line); len(words) == 1 {
+		path = words[0]
+	}
 	return fs.Set("file", path)
+}
+
+// splitPaths splits an answer into paths the way a shell would, since no shell sees
+// what is typed at a prompt: a path in quotes or with its spaces escaped by a
+// backslash stays whole, and a leading ~ is the home directory. A quote that never
+// closes, or one inside a word, is part of the path. A backslash separates folders
+// on Windows, so it escapes nothing there.
+func splitPaths(line string) []string {
+	var paths []string
+	for rest := strings.TrimSpace(line); rest != ""; rest = strings.TrimSpace(rest) {
+		if q := rest[0]; q == '"' || q == '\'' {
+			if end := strings.IndexByte(rest[1:], q); end > 0 {
+				after := rest[end+2:]
+				if after == "" || after[0] == ' ' || after[0] == '\t' {
+					paths = append(paths, expandHome(rest[1:end+1]))
+					rest = after
+					continue
+				}
+			}
+		}
+		var b strings.Builder
+		i := 0
+		for ; i < len(rest) && rest[i] != ' ' && rest[i] != '\t'; i++ {
+			if rest[i] == '\\' && filepath.Separator != '\\' && i+1 < len(rest) {
+				i++
+			}
+			b.WriteByte(rest[i])
+		}
+		paths = append(paths, expandHome(b.String()))
+		rest = rest[i:]
+	}
+	return paths
+}
+
+// expandHome returns path with a leading ~ replaced by the home directory. The home
+// of somebody else, such as ~ann, and a home that is not known are left alone.
+func expandHome(path string) string {
+	rest, ok := strings.CutPrefix(path, "~")
+	if !ok || (rest != "" && !os.IsPathSeparator(rest[0])) {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	return home + rest
 }
 
 // gitHubFlags asks whether to index a single repo or a whole org, resolving
@@ -1007,10 +1074,10 @@ func credsSet(spec sourceSpec) bool {
 	return false
 }
 
-// allCredsSet reports whether every field resolves to a non-empty value.
+// allCredsSet reports whether every field that is needed resolves to a non-empty value.
 func allCredsSet(fields []credField) bool {
 	for _, cf := range fields {
-		if secret.Resolve(cf.env) == "" {
+		if !cf.optional && secret.Resolve(cf.env) == "" {
 			return false
 		}
 	}
@@ -1071,6 +1138,24 @@ func printPrivacy(ui *prompt.IO, opts *options) {
 	ui.Hint("written to any whotoask file. You will be offered your OS keychain to keep")
 	ui.Hint("them; decline it and nothing is stored. Your index stays local at")
 	ui.Hint("%s, readable only by you, and is never uploaded.", opts.indexPath())
+}
+
+// laterIndex returns the command that indexes spec's source, with a word in capitals
+// where a value the source cannot run without goes.
+func laterIndex(spec sourceSpec) string {
+	line := "whotoask index --source " + spec.id
+	switch spec.id {
+	case "org-csv", "matters", "codeowners":
+		line += " --file FILE"
+	case "git":
+		line += " --repo-path DIR"
+	case "github":
+		line += " --repo OWNER/NAME"
+	}
+	if spec.indexFlag != "" {
+		line += " --" + spec.indexFlag
+	}
+	return line
 }
 
 // mergeSuffix returns " --merge" when an index already exists, matching the
