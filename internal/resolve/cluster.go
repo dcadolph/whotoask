@@ -306,10 +306,15 @@ func wordSubset(a, b []string) bool {
 }
 
 // topicHolders maps each salient topic to the set of people with real affinity
-// for it, which is the evidence every relation is computed from.
+// for it, which is the evidence every relation is computed from. A team of
+// record is not a person and is left out, so a count of holders is a count of
+// people.
 func topicHolders(ix *index.Index) map[string]map[model.ID]bool {
 	out := make(map[string]map[model.ID]bool)
 	for id, p := range ix.Graph.People {
+		if id.IsTeam() {
+			continue
+		}
 		for tid, w := range p.Topics {
 			if w <= 0 || !ix.Graph.Topics[tid].Salient() {
 				continue

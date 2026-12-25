@@ -170,3 +170,27 @@ func TestRelatedLeadsWithWhatChangedTogether(t *testing.T) {
 		t.Errorf("related = %+v, want shared-expert relations still listed behind", got)
 	}
 }
+
+// TestRelatedCountsPeopleOnly checks a CODEOWNERS team is not counted among the
+// people on record for a related subject or a one-person connection.
+func TestRelatedCountsPeopleOnly(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Build([]connector.Record{
+		{Kind: connector.KindPerson, Source: "git", Name: "Ann Vale", Email: "ann@x.com",
+			Topics: []string{"billing", "ledger"}},
+		{Kind: connector.KindPerson, Source: "codeowners", Name: "@acme/pay", PersonID: "codeowners:acme/pay",
+			Topics: []string{"billing", "ledger"}},
+		{Kind: connector.KindTopic, Source: "git", Name: "billing",
+			Links: []connector.TopicLink{{To: "ledger", Weight: 0.5, Witnesses: 1, Sole: "ann@x.com"}}},
+	})
+	ix.Canonicalize()
+	rel := Related(ix, "billing", 0)
+	if len(rel) != 1 || rel[0].Topic != "ledger" || rel[0].Experts != 1 {
+		t.Errorf("Related(billing) = %+v, want ledger with one person on record", rel)
+	}
+	spans := SoleSpans(ix, 0)
+	if len(spans) != 1 || spans[0].Experts != 1 {
+		t.Errorf("SoleSpans = %+v, want one with one person on record", spans)
+	}
+}
