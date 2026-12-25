@@ -68,6 +68,14 @@ func pastedSecrets() []struct{ Name, In, Secret string } {
 		{"shared link signature", "https://x.blob.core.windows.net/a?sv=1&sig=" + r("aB3d", 11) + "%3D", "aB3daB3d"},
 		{"AWS secret key with no label", "and the other half is kX9vT2mQ7rLw4ZpB8nYc/3HsJ6dGfUe5AaNiO1+x", "kX9vT2mQ7r"},
 		{"key with no label", "use qJ4lrXUtnF3MI7K8MD9ENG2x for it", "qJ4lrXUtnF3MI"},
+		{"password in the past", "the password was Winter2026! until Monday", "Winter2026"},
+		{"XML password", "<server><username>svc</username><password>correcthorse</password></server>", "correcthorse"},
+		{"XML password with a namespace", `<ns:dbPassword type="text"> Correct Horse </ns:dbPassword>`, "Horse"},
+		{"XML password in CDATA", "<password><![CDATA[correcthorse]]></password>", "correcthorse"},
+		{"XML token", "<apiToken>y_NbAkKc66ryYTWUXYEu</apiToken>", "y_NbAkKc66ryYTWUXYEu"},
+		{"password before a word", "password: swordfish for the staging box", "swordfish"},
+		{"DigitalOcean token", "dop" + "_v1_" + r("ab3d", 16), "ab3dab3d"},
+		{"Shopify token", "shp" + "at_" + r("ab3d", 8), "ab3dab3d"},
 		{"value longer than any label looks for", "password=" + r("aB3d", 200), "aB3daB3d"},
 	}
 }
@@ -146,6 +154,18 @@ func TestScrubKeepsWords(t *testing.T) {
 		"testFloat32x16ConvertLoToInt64x2 is slow",
 		"https://db.corp.com:8080/x?owner=ada@corp.com",
 		"docker run -u 1000:1000 curl",
+		"Password: required for all users",
+		"Password: Optional",
+		"password: minimum twelve characters",
+		"the password was changed on Monday",
+		"the password was incorrect",
+		"<password>required</password> in the form",
+		"<token>JWT-based</token> sessions",
+		"<password>${env.DB_PASSWORD}</password>",
+		"the map crashed at 0xb5c0fbcfec4d3b2f again",
+		"0xE1EBCE4DC7F16DFC and 0x2c17b6a6ed39d76b",
+		"send it to 0x52908400098527886E0F7030069857D2E4169EE7",
+		"send it to 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
 	} {
 		if out, found := Scrub(in); out != in || found != 0 {
 			t.Errorf("Scrub(%q) = %q, %d found, want it unchanged", in, out, found)
@@ -159,7 +179,7 @@ func TestScrubKeepsWords(t *testing.T) {
 func TestScrubIsLinear(t *testing.T) {
 	t.Parallel()
 	for _, unit := range []string{
-		"token:", `token:"`, "a:", "=", "password=", "http://a:", "eyJ", "-----BEGIN PRIVATE KEY", "aB3d", "curl -u a", "_-.",
+		"token:", `token:"`, "a:", "=", "password=", "http://a:", "<password>", "<a password", "eyJ", "-----BEGIN PRIVATE KEY", "aB3d", "curl -u a", "_-.",
 	} {
 		in := strings.Repeat(unit, 1<<19/len(unit))
 		start := time.Now()
@@ -180,6 +200,8 @@ func TestIsSecretTerm(t *testing.T) {
 		"xb3dxb3dxb3dxb3dxb3d":   true,
 		"wj4lrxutnf3mik7mdeng":   true,
 		"kubernetes":             false,
+		"0xb5c0fbcfec4d3b2f":     false,
+		"0xb5c0fbcfec4d3b2z":     true,
 		"asiapacificoperation":   false,
 		"internationalization":   false,
 		"20261201":               false,

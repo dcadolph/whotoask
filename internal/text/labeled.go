@@ -181,6 +181,23 @@ var keyKinds = map[string]bool{
 	"refresh": true, "bearer": true, "bot": true, "session": true,
 }
 
+// passwordTalk are the words people write about a password where one would stand.
+// It holds no word somebody might pick for one, so "default" is not here.
+//
+//nolint:gochecknoglobals // Read-only lookup table.
+var passwordTalk = map[string]bool{
+	"required": true, "optional": true, "mandatory": true, "needed": true, "missing": true,
+	"incorrect": true, "invalid": true, "wrong": true, "expired": true, "expires": true,
+	"expiring": true, "expiration": true, "changed": true, "changes": true, "changing": true,
+	"rotated": true, "rotation": true, "rotate": true, "resets": true, "resetting": true,
+	"forgotten": true, "unknown": true, "unchanged": true, "hidden": true, "redacted": true,
+	"removed": true, "hashed": true, "encrypted": true, "enabled": true, "disabled": true,
+	"updated": true, "stored": true, "policy": true, "policies": true, "requirements": true,
+	"minimum": true, "maximum": true, "length": true, "characters": true, "please": true,
+	"cannot": true, "should": true, "prompt": true, "prompts": true, "confirm": true,
+	"provided": true, "requires": true, "accepted": true, "rejected": true,
+}
+
 // labelSuffixes are words after the name of a credential that leave it one:
 // PASSWORD_PROD, token2.
 //
@@ -340,6 +357,9 @@ func secretValue(s, value string, stop int, g guess, assigned, quoted bool) bool
 	switch {
 	case g == guessPassword && (assigned || quoted):
 		return len(value) >= 4
+	case g == guessPassword && passwordTalk[strings.ToLower(bare)]:
+		// "Password: required for all users" is about passwords and gives none.
+		return false
 	case g == guessPassword:
 		return len(value) >= 6 || len(bare) >= 4 && strings.ContainsAny(bare, "0123456789")
 	case assigned && g == guessSecret && (bare[0] == '/' || bare[0] == '~'):

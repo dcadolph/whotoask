@@ -175,7 +175,7 @@ func scrubNoise(s string) (string, int) {
 			i++
 		}
 		run := s[start:i]
-		if len(run) < minNoiseTerm {
+		if len(run) < minNoiseTerm || isHexNumber(run) {
 			continue
 		}
 		if len(run) >= minNoiseRun && loneDigits(run) >= 2 && isNoise(run) {
@@ -203,6 +203,11 @@ func scrubNoise(s string) (string, int) {
 	return out.String(), found
 }
 
+// isHexNumber reports whether s is a hexadecimal number written with 0x in front.
+func isHexNumber(s string) bool {
+	return len(s) > 2 && s[0] == '0' && s[1]|0x20 == 'x' && strings.Trim(s[2:], "0123456789abcdefABCDEF") == ""
+}
+
 // isWordByte reports whether c is an ASCII letter or digit.
 func isWordByte(c byte) bool { return isLower(c) || isUpper(c) || isDigit(c) }
 
@@ -215,11 +220,12 @@ func isRunByte(c byte) bool { return isWordByte(c) || c == '+' || c == '/' || c 
 // letters and digits, with at least three digits standing alone between
 // letters and a run of digits for every eight characters. That is how random
 // characters fall and how names do not: SHA256WithRSA2048 puts its digits
-// together. A word of hexadecimal digits alone stays, since a commit hash, a
-// checksum, and a UUID look the same as a hexadecimal key. Shorter words stay
+// together. A word of hexadecimal digits alone stays, with 0x in front or not,
+// since a commit hash, a checksum, a UUID, and an address in memory or on a
+// blockchain look the same as a hexadecimal key. Shorter words stay
 // too, which covers versions, ticket ids, and the names Kubernetes gives out.
 func IsSecretTerm(term string) bool {
-	if len(term) < minNoiseTerm {
+	if len(term) < minNoiseTerm || isHexNumber(term) {
 		return false
 	}
 	digits, runs, hex := 0, 0, true
