@@ -103,3 +103,35 @@ func TestSocketSlashEnvelope(t *testing.T) {
 		t.Errorf("acks = %v, want envelope s1 acknowledged", conn.writes)
 	}
 }
+
+// TestSlashPastTheLimitStaysQuiet checks that a person past the limit gets the one
+// warning and then nothing, and that an empty command still gets the usage line.
+func TestSlashPastTheLimitStaysQuiet(t *testing.T) {
+	t.Parallel()
+	ch := make(chan string, 1)
+	e := okEngine()
+	ask := func(text string) string {
+		routeSlash(context.Background(), e, chanResponder{ch: ch},
+			slashCommand{Text: text, UserID: "U2", ResponseURL: "https://hooks.slack.com/T"}, io.Discard)
+		select {
+		case got := <-ch:
+			return got
+		default:
+			return ""
+		}
+	}
+	for i := range rateMax {
+		if got := ask("billing"); got == "" || got == rateWarning {
+			t.Fatalf("question %d got %q, want an answer", i+1, got)
+		}
+	}
+	if got := ask("billing"); got != rateWarning {
+		t.Errorf("the first question past the limit got %q, want the warning", got)
+	}
+	if got := ask("billing"); got != "" {
+		t.Errorf("the next one got %q, want nothing", got)
+	}
+	if got := ask(""); got != slashUsage {
+		t.Errorf("an empty command got %q, want the usage line", got)
+	}
+}
