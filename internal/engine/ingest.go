@@ -276,13 +276,9 @@ type foldRun struct {
 // fails, or is canceled.
 func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 	had := x.indexExists()
-	ctx, saveHosts := x.TrackHosts(ctx, req.Source)
-	defer func() {
-		// A wipe during the run took the host log too, and it stays gone.
-		if !had || x.indexExists() {
-			saveHosts()
-		}
-	}()
+	// A wipe during the run took the host log too, and it stays gone.
+	ctx, saveHosts := x.trackHosts(ctx, req.Source, func() bool { return !had || x.indexExists() })
+	defer saveHosts()
 	if req.Archive {
 		if err := x.guardArchive(); err != nil {
 			return err
@@ -367,7 +363,15 @@ func (x *Indexer) indexOnce(ctx context.Context, req IndexRequest, spec SourceSp
 			}
 			return x.setPending(from.saved)
 		},
-		saved: func() error { return x.saveProgress(&req, scope, canInc, from, held, src) },
+		saved: func() error {
+			if err := x.saveProgress(&req, scope, canInc, from, held, src); err != nil {
+				return err
+			}
+			// Under the same lock too, or a wipe in between would leave a record
+			// naming what was read.
+			x.record(req.Source, rscope)
+			return nil
+		},
 		// A repository with no commits in the window is quiet, not gone, unless
 		// another one beside it could not be read.
 		quiet: quiet && len(skipped(src)) == 0,
@@ -391,15 +395,20 @@ func (x *Indexer) indexOnce(ctx context.Context, req IndexRequest, spec SourceSp
 	if self, ok := src.(connector.SelfSource); ok && ctx.Err() == nil {
 		x.tieSelf(ctx, req.Source, self, ix)
 	}
-	if x.Record != nil {
-		if err := x.Record(req.Source, rscope); err != nil {
-			fmt.Fprintf(x.log(), "warning: could not save refresh config: %v\n", err)
-		}
-	}
 	if x.Outcome != nil {
 		x.Outcome(out)
 	}
 	return nil
+}
+
+// record saves how source was read under its refresh scope.
+func (x *Indexer) record(source, scope string) {
+	if x.Record == nil {
+		return
+	}
+	if err := x.Record(source, scope); err != nil {
+		fmt.Fprintf(x.log(), "warning: could not save refresh config: %v\n", err)
+	}
 }
 
 // fetched is what one read of a source returned.

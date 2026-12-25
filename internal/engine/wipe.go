@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/dcadolph/whotoask/internal/util"
 )
@@ -38,9 +40,10 @@ func PlanWipe(dir Dir) ([]string, error) {
 
 // Wipe removes every file whotoask keeps in dir, as PlanWipe lists them, then dir
 // itself when nothing else is left in it, and returns the files it removed. It
-// holds the index lock, so a fold that is writing finishes first and what it wrote
-// goes too. It removes everything it can before reporting, so one stuck file does
-// not leave the rest behind. A missing dir is nothing to wipe and stays missing.
+// holds the index lock and the lock of every store that has its own, so whatever is
+// writing finishes first and what it wrote goes too. It removes everything it can
+// before reporting, so one stuck file does not leave the rest behind. A missing dir
+// is nothing to wipe and stays missing.
 func Wipe(dir Dir) ([]string, error) {
 	return wipe(dir, func() string { return "" })
 }
@@ -77,9 +80,7 @@ func wipe(dir Dir, keep func() string) ([]string, error) {
 		return nil, err
 	}
 	lock := dir.Index() + util.LockSuffix
-	_, err := os.Lstat(lock)
-	made := errors.Is(err, os.ErrNotExist)
-	unlock, err := util.LockFile(lock)
+	made, unlock, err := lockAll(dir)
 	if err != nil {
 		return nil, fmt.Errorf("wipe: %w", err)
 	}
@@ -92,12 +93,15 @@ func wipe(dir Dir, keep func() string) ([]string, error) {
 	kept := keep()
 	// The lock file goes last, since the next run to want it makes a new one.
 	files = slices.DeleteFunc(files, func(f string) bool { return f == lock || f == kept })
+	slices.SortStableFunc(files, func(a, b string) int {
+		return cmp.Compare(strings.Count(a, util.LockSuffix), strings.Count(b, util.LockSuffix))
+	})
 	var errs []error
 	var removed []string
 	for _, f := range append(files, lock) {
 		err := os.Remove(f)
 		switch {
-		case err == nil && (f != lock || !made):
+		case err == nil && !made[f]:
 			removed = append(removed, f)
 		case err != nil && !errors.Is(err, os.ErrNotExist):
 			errs = append(errs, fmt.Errorf("wipe: remove %s: %w", f, err))
@@ -107,4 +111,55 @@ func wipe(dir Dir, keep func() string) ([]string, error) {
 	// point: only a directory whotoask emptied goes.
 	_ = os.Remove(string(dir)) //nolint:errcheck // A non-empty or missing directory stays as it is.
 	return removed, errors.Join(errs...)
+}
+
+// lockAll takes the index lock, then the lock of every store in dir that has its
+// own and is there or being written, in the order every other holder of two takes
+// them. It returns the lock files it had to make.
+func lockAll(dir Dir) (made map[string]bool, unlock func(), err error) {
+	made = make(map[string]bool)
+	var held []func()
+	unlock = func() {
+		for _, u := range slices.Backward(held) {
+			u()
+		}
+	}
+	take := func(path string) error {
+		lock := path + util.LockSuffix
+		if _, err := os.Lstat(lock); errors.Is(err, os.ErrNotExist) {
+			made[lock] = true
+		}
+		u, err := util.LockFile(lock)
+		if err == nil {
+			held = append(held, u)
+		}
+		return err
+	}
+	if err := take(dir.Index()); err != nil {
+		return nil, nil, err
+	}
+	own := dir.ownLocks()
+	for _, path := range dir.Files() {
+		_, noFile := os.Lstat(path)
+		_, noLock := os.Lstat(path + util.LockSuffix)
+		if !own[path] || noFile != nil && noLock != nil {
+			continue
+		}
+		if err := take(path); err != nil {
+			unlock()
+			return nil, nil, err
+		}
+	}
+	return made, unlock, nil
+}
+
+// dropLock deletes the lock file of the store at path when the store is gone, and dir
+// itself when nothing else is left in it, so a writer that waited for a wipe leaves
+// nothing behind. The caller holds that lock.
+func (d Dir) dropLock(path string) {
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	_ = os.Remove(path + util.LockSuffix) //nolint:errcheck // An empty lock file left behind holds nothing.
+	_ = os.Remove(string(d))              //nolint:errcheck // A directory that holds anything stays.
 }

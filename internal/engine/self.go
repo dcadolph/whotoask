@@ -331,6 +331,10 @@ func (x *Indexer) saveSelfAnswer(source string, named []model.ID) error {
 		return err
 	}
 	defer unlock()
+	// A wipe since the fold took the record too, and it stays gone.
+	if !x.indexExists() {
+		return nil
+	}
 	st, err := x.store()
 	if err != nil {
 		return err

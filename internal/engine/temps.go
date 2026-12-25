@@ -36,10 +36,7 @@ func temps(path string) ([]string, error) {
 // each store's own lock is taken before its files go. The caller holds the index
 // lock, which guards the stores that have no lock of their own.
 func (d Dir) RemoveTemps() error {
-	ownLock := map[string]bool{
-		d.State(): true, d.Feedback(): true, d.Facts(): true, d.Refresh(): true,
-		d.Saved(): true, d.History(): true, d.Hosts(): true,
-	}
+	ownLock := d.ownLocks()
 	for _, path := range d.Files() {
 		found, err := temps(path)
 		if err != nil {
@@ -53,6 +50,15 @@ func (d Dir) RemoveTemps() error {
 		}
 	}
 	return nil
+}
+
+// ownLocks returns the stores that are written under a lock of their own, which a
+// writer takes without the index lock. The index lock guards the rest.
+func (d Dir) ownLocks() map[string]bool {
+	return map[string]bool{
+		d.State(): true, d.Feedback(): true, d.Facts(): true, d.Refresh(): true,
+		d.Saved(): true, d.History(): true, d.Hosts(): true,
+	}
 }
 
 // removeTemps deletes the temporary files found beside path, under path's own
