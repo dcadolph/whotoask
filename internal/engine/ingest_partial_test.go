@@ -203,6 +203,51 @@ func TestFullReadKeepsWhatItCouldNotRead(t *testing.T) {
 	}
 }
 
+// TestFullReadIsHeldForAWeekAtMost verifies a full read that misses something each
+// time it is tried goes ahead a week after it was first held back, though it is a
+// different repository every day.
+func TestFullReadIsHeldForAWeekAtMost(t *testing.T) {
+	t.Parallel()
+	const day = 24 * time.Hour
+	u := &testUnits{work: map[string][]string{}, broken: map[string]bool{}}
+	var repos []string
+	for i := range 40 {
+		repo := fmt.Sprintf("acme/r%02d", i)
+		u.work[repo], repos = []string{"ann"}, append(repos, repo)
+	}
+	clock := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	x := &Indexer{Dir: Dir(t.TempDir()), Now: func() time.Time { return clock }, Log: &bytes.Buffer{}}
+	args := IndexArgs{Merge: true, Repos: repos}
+	if err := u.run(t, x, args); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(8 * day)
+	first, fullAt := clock, time.Time{}
+	for i := range 20 {
+		clear(u.broken)
+		u.broken[repos[i]] = true
+		if err := u.run(t, x, args); err != nil {
+			t.Fatal(err)
+		}
+		st, err := x.loadState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, wm := range st.Watermarks {
+			if wm.FullAt.After(first.Add(-day)) && fullAt.IsZero() {
+				fullAt = clock
+			}
+		}
+		clock = clock.Add(day + time.Minute)
+	}
+	if fullAt.IsZero() {
+		t.Fatal("twenty days on, the full read is still held back")
+	}
+	if held := fullAt.Sub(first); held < 6*day || held > 9*day {
+		t.Errorf("the full read was held back for %v, want about a week", held)
+	}
+}
+
 // TestFullReadThatLeavesOutIsRefused verifies a full read that cannot be made up
 // for by an increment changes nothing when it could not read something the index
 // holds: a run that replaces the index, and one over a changed set of
