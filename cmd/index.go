@@ -113,7 +113,7 @@ func recordedIndex(
 		}
 		return st.RecordInvocation(source, scope, engine.ReplayFlags(fs), opts.now())
 	}
-	return x.Index(ctx, *req)
+	return damagedIndexError(x.Index(ctx, *req))
 }
 
 // indexer returns the engine indexer over the data directory, wired to the

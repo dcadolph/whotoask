@@ -180,6 +180,12 @@ func noIndexError(err error) error {
 				"  Then build the index:                  whotoask index",
 			ErrNoIndex)
 	}
+	return damagedIndexError(err)
+}
+
+// damagedIndexError adds how to rebuild to an error about an index file that does
+// not parse, and returns any other error as given.
+func damagedIndexError(err error) error {
 	if errors.Is(err, index.ErrDamaged) {
 		// A file that exists but will not parse is the one failure where the
 		// user cannot tell whether their data is gone. Say what to do: the
@@ -189,6 +195,7 @@ func noIndexError(err error) error {
 			"%w.\n"+
 				"  The index is rebuilt from the sources, so nothing is lost by making it again:\n"+
 				"    whotoask index --source SOURCE\n"+
+				"  Leave --merge off that one run. Then whotoask refresh reads your other sources again.\n"+
 				"  If the file was meant to be encrypted, the key is missing rather than the data:\n"+
 				"    set WHOTOASK_INDEX_KEY or WHOTOASK_INDEX_PASSPHRASE and try again",
 			err)
