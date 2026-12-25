@@ -374,6 +374,10 @@ type Match struct {
 	Reach bool
 	// Reasons explains why the person matched, for transparency.
 	Reasons []string
+	// Asked are the words of the question this person answered, as typed and each
+	// with the field it was found in. It holds nothing the index supplied: no
+	// corrected word, no synonym, and no subject that only travels with them.
+	Asked []string
 }
 
 // ChannelMatch is a ranked channel answer: the channel, its score, the reasons
@@ -394,6 +398,10 @@ type ChannelMatch struct {
 	Reach bool
 	// Reasons explains why the channel matched.
 	Reasons []string
+	// Asked are the words of the question this channel answered, as typed and each
+	// with the field it was found in. It holds nothing the index supplied: no
+	// corrected word, no synonym, and no subject that only travels with them.
+	Asked []string
 	// TopMembers are the most relevant active members, most relevant first.
 	TopMembers []*Person
 }

@@ -244,9 +244,10 @@ func NewLLM(ix *index.Index, chat Chatter, embedder Embedder) *LLM {
 
 // NewRedactedLLM returns an LLM resolver that never sends names, emails,
 // channel names, channel topics, or message text to the model: people go out
-// as numbered roles, channels as numbered matched-term entries, and the
-// written summary is composed locally. The question itself still goes to the
-// model verbatim. Use it with cloud providers under the redacted policy.
+// as numbered roles with any name in their title or team taken out, channels as
+// numbered entries with the question's own words they matched, and the written
+// summary is composed locally. The question itself still goes to the model
+// verbatim. Use it with cloud providers under the redacted policy.
 func NewRedactedLLM(ix *index.Index, chat Chatter, embedder Embedder) *LLM {
 	l := NewLLM(ix, chat, embedder)
 	l.redact = true
@@ -347,7 +348,7 @@ func (l *LLM) Resolve(ctx context.Context, query string, limit int) (Answer, err
 
 	system, prompt := llmSystem, buildPrompt(query, people, channels)
 	if l.redact {
-		system, prompt = redactedSystem, buildRedactedPrompt(query, people, channels)
+		system, prompt = redactedSystem, buildRedactedPrompt(query, people, channels, newNameMask(l.ix))
 	}
 	raw, err := l.chat.Chat(ctx, system, prompt)
 	if err != nil {
@@ -471,11 +472,20 @@ func buildPrompt(query string, people []model.Match, channels []model.ChannelMat
 }
 
 // buildRedactedPrompt renders the question and candidates without identifiers
-// from the index: each person is a numbered role with title, team, and matched
-// terms; each channel is a number with only the query terms it matched, never
-// its name, topic, or members. The matched terms come from the user's own
-// question, so nothing indexed leaves beyond titles and team names.
-func buildRedactedPrompt(query string, people []model.Match, channels []model.ChannelMatch) string {
+// from the index: each person is a numbered role with title and team, and the
+// words of the question they matched; each channel is a number with only those
+// words, never its name, topic, or members. The words are the ones the person
+// typed, never what the index read them as, so nothing indexed leaves beyond
+// titles and team names, and mask takes the people out of those.
+func buildRedactedPrompt(
+	query string, people []model.Match, channels []model.ChannelMatch, mask nameMask,
+) string {
+	matched := func(asked []string) string {
+		if len(asked) == 0 {
+			return "(no detail)"
+		}
+		return strings.Join(asked, ", ")
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Question: %s\n\nCandidate people:\n", query)
 	if len(people) == 0 {
@@ -487,18 +497,14 @@ func buildRedactedPrompt(query string, people []model.Match, channels []model.Ch
 			team = m.Team.Name
 		}
 		fmt.Fprintf(&b, "%d. %s; team %s; matched %s\n",
-			i+1, m.Person.Title, team, strings.Join(m.Reasons, ", "))
+			i+1, mask.hide(m.Person.Title), mask.hide(team), matched(m.Asked))
 	}
 	b.WriteString("\nCandidate channels:\n")
 	if len(channels) == 0 {
 		b.WriteString("(none)\n")
 	}
 	for i, c := range channels {
-		matched := strings.Join(c.Reasons, ", ")
-		if matched == "" {
-			matched = "(no detail)"
-		}
-		fmt.Fprintf(&b, "%d. matched %s\n", i+1, matched)
+		fmt.Fprintf(&b, "%d. matched %s\n", i+1, matched(c.Asked))
 	}
 	return b.String()
 }
