@@ -56,14 +56,14 @@ func New(in io.Reader, out, errOut io.Writer) *IO {
 	if f != nil && term.IsTerminal(int(f.Fd())) {
 		p.tty = f
 	}
-	p.color = colorEnabled(out)
+	p.color = ColorEnabled(out)
 	return p
 }
 
-// colorEnabled reports whether ANSI styling should be written to w. It honors
+// ColorEnabled reports whether ANSI styling should be written to w. It honors
 // the NO_COLOR convention and a dumb terminal, and requires w to be a terminal,
 // so redirected or piped output stays plain.
-func colorEnabled(w io.Writer) bool {
+func ColorEnabled(w io.Writer) bool {
 	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
 		return false
 	}

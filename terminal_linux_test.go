@@ -107,6 +107,28 @@ func whotoask(t *testing.T, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// startOn starts cmd with tty as its terminal and returns what it shows there.
+func startOn(t *testing.T, cmd *exec.Cmd, ptmx, tty *os.File) *screen {
+	t.Helper()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	shown := &screen{}
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := ptmx.Read(buf)
+			_, _ = shown.Write(buf[:n])
+			if err != nil {
+				return
+			}
+		}
+	}()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return shown
+}
+
 // waitUntil polls ok until it holds, or fails with what the screen shows.
 func waitUntil(t *testing.T, what string, shown fmt.Stringer, ok func() bool) {
 	t.Helper()
@@ -190,23 +212,8 @@ func TestCtrlCEndsEveryWait(t *testing.T) {
 			t.Parallel()
 			ptmx, tty := openTerminal(t)
 			cmd := whotoask(t, test.Args...)
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
-			var shown screen
-			go func() {
-				buf := make([]byte, 4096)
-				for {
-					n, err := ptmx.Read(buf)
-					_, _ = shown.Write(buf[:n])
-					if err != nil {
-						return
-					}
-				}
-			}()
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			waitUntil(t, "the wait", &shown, func() bool {
+			shown := startOn(t, cmd, ptmx, tty)
+			waitUntil(t, "the wait", shown, func() bool {
 				return strings.Contains(shown.String(), test.Shows) && echoes(t, tty) != test.Hidden
 			})
 			if test.Shows == "" {
@@ -215,8 +222,8 @@ func TestCtrlCEndsEveryWait(t *testing.T) {
 			if _, err := ptmx.Write([]byte{3}); err != nil {
 				t.Fatal(err)
 			}
-			if code := exitWithin(t, cmd, 5*time.Second, &shown); code != interruptCode {
-				t.Errorf("test %d: exit code %d, want %d; the screen shows:\n%s", testNum, code, interruptCode, &shown)
+			if code := exitWithin(t, cmd, 5*time.Second, shown); code != interruptCode {
+				t.Errorf("test %d: exit code %d, want %d; the screen shows:\n%s", testNum, code, interruptCode, shown)
 			}
 			if !echoes(t, tty) {
 				t.Errorf("test %d: the terminal no longer shows what is typed", testNum)
@@ -274,5 +281,33 @@ func TestHangupDiscardsTheDemo(t *testing.T) {
 	_ = exitWithin(t, cmd, 10*time.Second, &shown)
 	if left := demoDirs(); len(left) > 0 {
 		t.Errorf("the demo left %v behind", left)
+	}
+}
+
+// TestNoColorIsHonored checks that an answer at a terminal is in color, and plain when
+// NO_COLOR is set or the terminal is a dumb one.
+func TestNoColorIsHonored(t *testing.T) {
+	t.Parallel()
+	dir := writePeople(t)
+	tests := []struct {
+		Env  []string
+		Want bool
+	}{
+		{Env: []string{"TERM=xterm"}, Want: true},   // Test 0: An ordinary terminal.
+		{Env: []string{"TERM=xterm", "NO_COLOR=1"}}, // Test 1: Color turned off.
+		{Env: []string{"TERM=dumb"}},                // Test 2: A terminal with none.
+	}
+	for testNum, test := range tests {
+		ptmx, tty := openTerminal(t)
+		cmd := whotoask(t, "ask", "retries", "--data-dir", dir)
+		cmd.Env = append(cmd.Env, test.Env...)
+		shown := startOn(t, cmd, ptmx, tty)
+		waitUntil(t, "the answer", shown, func() bool { return strings.Contains(shown.String(), "Ann Vale") })
+		if code := exitWithin(t, cmd, 5*time.Second, shown); code != 0 {
+			t.Fatalf("test %d: exit code %d:\n%s", testNum, code, shown)
+		}
+		if got := strings.Contains(shown.String(), "\x1b["); got != test.Want {
+			t.Errorf("test %d: %v: color = %v, want %v", testNum, test.Env, got, test.Want)
+		}
 	}
 }
