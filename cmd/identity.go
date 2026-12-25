@@ -10,6 +10,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/render"
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -137,15 +138,15 @@ func buildIdentityView(ix *index.Index) render.IdentityView {
 // filterIdentityView narrows the view to people whose id, email, or name
 // contains the query, so `whotoask identity kim` audits one person's merges.
 func filterIdentityView(v render.IdentityView, query string) render.IdentityView {
-	q := strings.ToLower(strings.TrimSpace(query))
+	q := text.FoldName(strings.TrimSpace(query))
 	if q == "" {
 		return v
 	}
 	out := render.IdentityView{People: []render.IdentityPerson{}}
 	for _, p := range v.People {
-		if strings.Contains(strings.ToLower(p.ID), q) ||
-			strings.Contains(strings.ToLower(p.Email), q) ||
-			strings.Contains(strings.ToLower(p.Name), q) {
+		if strings.Contains(text.FoldName(p.ID), q) ||
+			strings.Contains(text.FoldName(p.Email), q) ||
+			strings.Contains(text.FoldName(p.Name), q) {
 			out.People = append(out.People, p)
 			out.Merges += len(p.Joins)
 		}
