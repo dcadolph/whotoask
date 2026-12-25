@@ -71,11 +71,17 @@ func (ix *Index) expandedQuery(query string) (terms []string, covers map[string]
 }
 
 // applyExpansionPenalty discounts the resolved expansions, so a synonym never
-// outranks the words the person actually used.
+// outranks the words the person actually used. An expansion the index does not
+// hold is dropped rather than corrected: nobody mistyped it, and a near word is
+// another subject, such as sql for the psql a question about postgres brings in.
 func applyExpansionPenalty(resolved map[string]termHit, asked map[string]string) {
 	for term, from := range asked {
 		hit, ok := resolved[term]
 		if !ok {
+			continue
+		}
+		if hit.fuzzy() {
+			delete(resolved, term)
 			continue
 		}
 		if strings.HasPrefix(from, tieAskedPrefix) {

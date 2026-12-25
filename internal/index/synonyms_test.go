@@ -98,3 +98,42 @@ func TestExpandTermsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+// TestSubjectAnswersToTheNameItIsListedUnder checks a subject written in a
+// short form is found by the full name the index files it under, for every
+// short form there is, and says which word it found.
+func TestSubjectAnswersToTheNameItIsListedUnder(t *testing.T) {
+	t.Parallel()
+	for short, listed := range topicAliases {
+		t.Run(short, func(t *testing.T) {
+			t.Parallel()
+			ix := New()
+			ix.Build([]connector.Record{
+				{Name: "Ann Vale", Email: "ann@x.com", Topics: []string{short}, Source: "org-csv"},
+				{Name: "Bo Lind", Email: "bo@x.com", Topics: []string{"kafka"}, Source: "org-csv"},
+			})
+			asked := strings.ReplaceAll(listed, "-", " ")
+			got := ix.Search(asked, 5)
+			if len(got) != 1 || got[0].Person.ID != "ann@x.com" {
+				t.Fatalf("asking %q = %+v, want Ann, who holds it as %s", asked, got, short)
+			}
+			if want := fmt.Sprintf("%s (topic) for %q", short, asked); got[0].Reasons[0] != want {
+				t.Errorf("reason = %q, want %q", got[0].Reasons[0], want)
+			}
+		})
+	}
+}
+
+// TestSynonymIsNeverCorrected checks a word a question brings in by itself is
+// matched as it is: a question about postgres brings in psql, and somebody
+// known for sql is not an answer to it.
+func TestSynonymIsNeverCorrected(t *testing.T) {
+	t.Parallel()
+	ix := New()
+	ix.Build([]connector.Record{
+		{Name: "Ann Vale", Email: "ann@x.com", Topics: []string{"sql"}, Source: "org-csv"},
+	})
+	if got := ix.Search("postgres", 5); len(got) != 0 {
+		t.Errorf("postgres = %+v, want nobody", got[0].Reasons)
+	}
+}
