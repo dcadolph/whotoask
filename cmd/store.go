@@ -131,16 +131,6 @@ func (o *options) loadSources(ix *index.Index) error {
 	return st.LoadSources(ix)
 }
 
-// saveIndex writes the index, encrypting it when a key is configured. It reuses
-// any passphrase entered during a preceding loadIndex.
-func (o *options) saveIndex(ix *index.Index) error {
-	st, err := o.store()
-	if err != nil {
-		return err
-	}
-	return st.SaveIndex(ix)
-}
-
 // loadEpisodes reads the episode store, decrypting with the same key as the
 // index. A missing file is an empty store, since a run that has never indexed
 // episodes has no history rather than a problem. When the file is encrypted
