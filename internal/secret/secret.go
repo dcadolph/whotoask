@@ -7,7 +7,13 @@
 package secret
 
 import (
+	"errors"
+	"fmt"
+	"net"
 	"os"
+	"os/exec"
+	"runtime"
+	"strings"
 
 	"github.com/zalando/go-keyring"
 )
@@ -16,15 +22,24 @@ import (
 // they group together and never collide with another program's entries.
 const service = "whotoask"
 
+// ErrNotFound matches the error for a name the keychain holds no entry under. Any
+// other error from a read or a delete says nothing about whether an entry is there.
+var ErrNotFound = keyring.ErrNotFound
+
+// ErrNoKeychain matches the error for a machine where no keychain answers, such as a
+// Linux server with no desktop session, as opposed to a keychain that refuses.
+var ErrNoKeychain = errors.New("no keychain answers on this machine")
+
 // Keychain is the OS secret store a Store reads and writes. The default is
 // backed by the login keychain on macOS, the Credential Manager on Windows, and
 // the Secret Service on Linux; tests supply a fake.
 type Keychain interface {
-	// Get returns the secret stored under name, or an error when it is absent.
+	// Get returns the secret stored under name, or an error matching ErrNotFound
+	// when it is absent.
 	Get(name string) (string, error)
 	// Set stores value under name.
 	Set(name, value string) error
-	// Delete removes name.
+	// Delete removes name, or returns an error matching ErrNotFound when it is absent.
 	Delete(name string) error
 }
 
@@ -77,10 +92,14 @@ func (s *Store) Source(name string) string {
 }
 
 // Stored reports whether the keychain holds an entry under name, ignoring the
-// environment. A keychain error, including a missing entry, reads as absent.
-func (s *Store) Stored(name string) bool {
+// environment. A missing entry is no error. Any other error means the keychain could
+// not be read, such as one that is locked, so an entry may be there.
+func (s *Store) Stored(name string) (bool, error) {
 	_, err := s.kc.Get(name)
-	return err == nil
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Save stores value in the keychain under name, so a later run resolves it
@@ -89,7 +108,8 @@ func (s *Store) Save(name, value string) error {
 	return s.kc.Set(name, value)
 }
 
-// Delete removes name from the keychain.
+// Delete removes name from the keychain. An error matching ErrNotFound means there
+// was nothing to remove, and any other means the entry may still be there.
 func (s *Store) Delete(name string) error {
 	return s.kc.Delete(name)
 }
@@ -99,13 +119,39 @@ func (s *Store) Delete(name string) error {
 type osKeychain struct{}
 
 // Get returns the secret stored under name in the OS keychain.
-func (osKeychain) Get(name string) (string, error) { return keyring.Get(service, name) }
+func (osKeychain) Get(name string) (string, error) {
+	v, err := keyring.Get(service, name)
+	return v, explain(err)
+}
 
 // Set stores value under name in the OS keychain.
 func (osKeychain) Set(name, value string) error { return keyring.Set(service, name, value) }
 
 // Delete removes name from the OS keychain.
-func (osKeychain) Delete(name string) error { return keyring.Delete(service, name) }
+func (osKeychain) Delete(name string) error { return explain(keyring.Delete(service, name)) }
+
+// explain marks an error that means no keychain answers with ErrNoKeychain and
+// returns any other as it is. macOS and Windows always have a keychain. Elsewhere it
+// is a service on the desktop session's bus, so it is missing when the bus cannot be
+// reached or started, or when nothing on the bus provides it.
+func explain(err error) error {
+	if err == nil || errors.Is(err, ErrNotFound) {
+		return err
+	}
+	missing := errors.Is(err, keyring.ErrUnsupportedPlatform)
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		var dial *net.OpError
+		var start *exec.Error
+		var stopped *exec.ExitError
+		missing = missing || errors.As(err, &dial) || errors.As(err, &start) || errors.As(err, &stopped) ||
+			strings.Contains(err.Error(), "was not provided by any .service files") ||
+			strings.Contains(err.Error(), "address of session bus")
+	}
+	if !missing {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrNoKeychain, err)
+}
 
 // defaultStore backs the package-level helpers with the OS keychain, so a
 // credential read site can call secret.Resolve as a drop-in for os.Getenv.
@@ -123,6 +169,7 @@ func Save(name, value string) error { return defaultStore.Save(name, value) }
 // "keychain", or the empty string.
 func Source(name string) string { return defaultStore.Source(name) }
 
-// Delete removes name from the default keychain-backed store. It cannot unset
-// an environment variable; the caller says so when one is still set.
+// Delete removes name from the default keychain-backed store, with the errors
+// Store.Delete returns. It cannot unset an environment variable; the caller says so
+// when one is still set.
 func Delete(name string) error { return defaultStore.Delete(name) }

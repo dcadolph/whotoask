@@ -3,13 +3,17 @@ package secret
 import (
 	"errors"
 	"fmt"
+	"net"
+	"os/exec"
+	"runtime"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/zalando/go-keyring"
 )
 
 // errNoEntry is the fake keychain's not-found error.
-var errNoEntry = errors.New("not found")
+var errNoEntry = ErrNotFound
 
 // fakeKeychain is an in-memory Keychain for tests.
 type fakeKeychain struct {
@@ -133,4 +137,70 @@ func TestNewWithNilPanics(t *testing.T) {
 		}
 	}()
 	NewWith(nil)
+}
+
+// TestStored verifies only a missing entry reads as nothing stored, so a keychain that
+// refuses is never taken for an empty one.
+func TestStored(t *testing.T) {
+	t.Parallel()
+	locked := errors.New("exit status 36")
+	tests := []struct {
+		Data       map[string]string
+		Fail       error
+		WantResult bool
+		Want       error
+	}{{ // Test 0: An entry is there.
+		Data: map[string]string{"N": "v"}, WantResult: true,
+	}, { // Test 1: No entry is there.
+	}, { // Test 2: The keychain refuses.
+		Data: map[string]string{"N": "v"}, Fail: locked, Want: locked,
+	}, { // Test 3: No keychain answers.
+		Fail: ErrNoKeychain, Want: ErrNoKeychain,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			got, err := NewWith(&fakeKeychain{data: test.Data, failGet: test.Fail}).Stored("N")
+			if got != test.WantResult || !errors.Is(err, test.Want) {
+				t.Errorf("Stored = %t, %v; want %t, %v", got, err, test.WantResult, test.Want)
+			}
+		})
+	}
+}
+
+// TestExplain verifies a machine with no keychain is told from a keychain that
+// refuses, and that a missing entry stays a missing entry.
+func TestExplain(t *testing.T) {
+	t.Parallel()
+	desktop := runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	tests := []struct {
+		Err      error
+		WantNone bool
+	}{{  // Test 0: No error.
+	}, { // Test 1: A missing entry.
+		Err: keyring.ErrNotFound,
+	}, { // Test 2: A locked keychain.
+		Err: errors.New("exit status 36: User interaction is not allowed"),
+	}, { // Test 3: A platform with no keychain at all.
+		Err: keyring.ErrUnsupportedPlatform, WantNone: true,
+	}, { // Test 4: No session bus to dial.
+		Err: &net.OpError{Op: "dial", Net: "unix", Err: errors.New("no such file or directory")}, WantNone: !desktop,
+	}, { // Test 5: No program to start a session bus.
+		Err: &exec.Error{Name: "dbus-launch", Err: exec.ErrNotFound}, WantNone: !desktop,
+	}, { // Test 6: A session bus with no keychain on it.
+		Err:      errors.New("The name org.freedesktop.secrets was not provided by any .service files"),
+		WantNone: !desktop,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			got := explain(test.Err)
+			if !errors.Is(got, test.Err) {
+				t.Errorf("explain(%v) = %v, want the cause kept", test.Err, got)
+			}
+			if none := errors.Is(got, ErrNoKeychain); none != test.WantNone {
+				t.Errorf("explain(%v) says no keychain = %t, want %t", test.Err, none, test.WantNone)
+			}
+		})
+	}
 }

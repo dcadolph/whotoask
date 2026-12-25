@@ -16,7 +16,7 @@ import (
 )
 
 // errTestNoEntry is the test keychain's not-found error.
-var errTestNoEntry = errors.New("not found")
+var errTestNoEntry = secret.ErrNotFound
 
 // testKeychain is an in-memory keychain, so no test touches the real one.
 type testKeychain struct {
@@ -229,6 +229,70 @@ func TestFindingsCarryNotForLine(t *testing.T) {
 			}
 			if diff := cmp.Diff(test.WantCount, strings.Count(string(got), "performance reviews, pay, discipline, or layoffs")); diff != "" {
 				t.Errorf("not-for count mismatch (-want +got):\n%s\n%s", diff, got)
+			}
+		})
+	}
+}
+
+// refusingKeychain is a keychain that cannot be read. Its deletes fail with del, so
+// it stands in for a locked keychain or for a machine with none.
+type refusingKeychain struct {
+	// get is the error of every read.
+	get error
+	// del is the error of every delete, nil when deletes work.
+	del error
+}
+
+// Get returns the read error.
+func (k refusingKeychain) Get(string) (string, error) { return "", k.get }
+
+// Set returns the read error, since nothing here can be stored.
+func (k refusingKeychain) Set(string, string) error { return k.get }
+
+// Delete returns the delete error.
+func (k refusingKeychain) Delete(string) error { return k.del }
+
+// TestWipeUnreadKeychain verifies a wipe that could not read the keychain still
+// deletes the files and tries every credential, fails and names what may remain when
+// the keychain refuses that too, and only warns when no keychain answers.
+func TestWipeUnreadKeychain(t *testing.T) {
+	t.Parallel()
+	locked := errors.New("exit status 36: User interaction is not allowed")
+	tests := []struct {
+		Keychain refusingKeychain
+		Want     error
+		WantOut  string
+	}{{ // Test 0: Locked for reads and deletes.
+		Keychain: refusingKeychain{get: locked, del: locked}, Want: locked,
+		WantOut: "wiped 18 files and 0 stored credentials",
+	}, { // Test 1: Locked for reads, and nothing turns out to be there.
+		Keychain: refusingKeychain{get: locked, del: secret.ErrNotFound},
+		WantOut:  "wiped 18 files and 0 stored credentials",
+	}, { // Test 2: No keychain on the machine.
+		Keychain: refusingKeychain{get: secret.ErrNoKeychain, del: secret.ErrNoKeychain},
+		WantOut:  "no keychain answers here",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			dir, _ := newWipeFixture(t)
+			var out bytes.Buffer
+			cmd := newWipeCmd(&options{dataDir: dir, keychain: secret.NewWith(test.Keychain)})
+			cmd.SetErr(&out)
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"--yes"})
+			err := cmd.Execute()
+			if !errors.Is(err, test.Want) {
+				t.Fatalf("wipe error = %v, want %v", err, test.Want)
+			}
+			if err != nil && !strings.Contains(err.Error(), slackTokenEnv) {
+				t.Errorf("error does not name what may remain: %v", err)
+			}
+			if !strings.Contains(out.String(), test.WantOut) {
+				t.Errorf("output lacks %q:\n%s", test.WantOut, out.String())
+			}
+			if left := dirEntries(t, dir); len(left) != 0 {
+				t.Errorf("files left = %v, want none", left)
 			}
 		})
 	}

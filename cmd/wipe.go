@@ -12,6 +12,7 @@ import (
 
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/keyring"
+	"github.com/dcadolph/whotoask/internal/secret"
 )
 
 // wipeWord is what a person types to confirm a wipe. A word rather than a y/n
@@ -24,10 +25,17 @@ type wipePlan struct {
 	Files []string
 	// Credentials are the keychain entries whotoask stored, present now.
 	Credentials []string
+	// Unread are the keychain entries that could not be read, so each may or may not
+	// be there. A wipe tries to delete them all the same.
+	Unread []string
+	// NoKeychain reports that no keychain answers on this machine.
+	NoKeychain bool
 }
 
 // empty reports whether there is nothing to remove.
-func (p wipePlan) empty() bool { return len(p.Files) == 0 && len(p.Credentials) == 0 }
+func (p wipePlan) empty() bool {
+	return len(p.Files) == 0 && len(p.Credentials) == 0 && len(p.Unread) == 0
+}
 
 // newWipeCmd builds the wipe command, which removes every file whotoask writes
 // under the data directory and every credential it stored in the keychain.
@@ -55,9 +63,12 @@ scheduled refresh are outside its reach, and it names any that remain.`,
 				return err
 			}
 			if plan.empty() {
-				fmt.Fprintf(out, "nothing to wipe: no whotoask files in %s and no stored credentials\n",
-					opts.dataDir)
-				warnWipeLeftovers(out)
+				credentials := " and no stored credentials"
+				if plan.NoKeychain {
+					credentials = ""
+				}
+				fmt.Fprintf(out, "nothing to wipe: no whotoask files in %s%s\n", opts.dataDir, credentials)
+				warnWipeLeftovers(out, plan)
 				return nil
 			}
 			printWipePlan(out, plan)
@@ -65,13 +76,10 @@ scheduled refresh are outside its reach, and it names any that remain.`,
 				fmt.Fprintln(out, "left everything as it was")
 				return nil
 			}
-			files, err := runWipe(opts, plan)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(out, "wiped %d files and %d stored credentials\n", files, len(plan.Credentials))
-			warnWipeLeftovers(out)
-			return nil
+			files, credentials, err := runWipe(opts, plan)
+			fmt.Fprintf(out, "wiped %d files and %d stored credentials\n", files, credentials)
+			warnWipeLeftovers(out, plan)
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "Wipe without asking.")
@@ -88,7 +96,14 @@ func planWipe(opts *options) (wipePlan, error) {
 	plan := wipePlan{Files: files}
 	keychain := opts.secrets()
 	for _, name := range credentialNames() {
-		if keychain.Stored(name) {
+		stored, err := keychain.Stored(name)
+		switch {
+		case errors.Is(err, secret.ErrNoKeychain):
+			plan.NoKeychain = true
+			return plan, nil
+		case err != nil:
+			plan.Unread = append(plan.Unread, name)
+		case stored:
 			plan.Credentials = append(plan.Credentials, name)
 		}
 	}
@@ -117,6 +132,9 @@ func printWipePlan(w io.Writer, plan wipePlan) {
 	for _, c := range plan.Credentials {
 		fmt.Fprintf(w, "  keychain: %s\n", c)
 	}
+	for _, c := range plan.Unread {
+		fmt.Fprintf(w, "  keychain: %s, if it is there; the keychain could not be read\n", c)
+	}
 }
 
 // confirmWipe asks the person to type the wipe word and reports whether they
@@ -132,23 +150,39 @@ func confirmWipe(in io.Reader, w io.Writer) bool {
 
 // runWipe removes every file whotoask keeps, then the data directory itself when
 // nothing else is left in it, then every planned credential, and returns how many
-// files went. It removes everything it can before reporting, so one stuck file
-// does not leave the rest behind.
-func runWipe(opts *options, plan wipePlan) (int, error) {
-	files, err := engine.Wipe(opts.dir())
+// files and credentials went. It removes everything it can before reporting, so one
+// stuck file does not leave the rest behind. The error names every credential that
+// may remain.
+func runWipe(opts *options, plan wipePlan) (files, credentials int, err error) {
+	removed, err := engine.Wipe(opts.dir())
 	errs := []error{err}
 	keychain := opts.secrets()
-	for _, name := range plan.Credentials {
-		if err := keychain.Delete(name); err != nil {
-			errs = append(errs, fmt.Errorf("wipe: remove keychain entry %s: %w", name, err))
+	var remain []string
+	var refused error
+	for _, name := range slices.Concat(plan.Credentials, plan.Unread) {
+		err := keychain.Delete(name)
+		switch {
+		case err == nil:
+			credentials++
+		case !errors.Is(err, secret.ErrNotFound):
+			remain, refused = append(remain, name), err
 		}
 	}
-	return len(files), errors.Join(errs...)
+	if len(remain) > 0 {
+		errs = append(errs, fmt.Errorf("the keychain refused, so these credentials may still be in it: %s. "+
+			"Unlock it and run `whotoask wipe` again: %w", strings.Join(remain, ", "), refused))
+	}
+	return len(removed), credentials, errors.Join(errs...)
 }
 
-// warnWipeLeftovers names what a wipe cannot reach: credentials still set in
-// the environment, and a scheduled refresh that would rebuild the index.
-func warnWipeLeftovers(w io.Writer) {
+// warnWipeLeftovers names what a wipe cannot reach: a keychain that never answered,
+// credentials still set in the environment, and a scheduled refresh that would
+// rebuild the index.
+func warnWipeLeftovers(w io.Writer, plan wipePlan) {
+	if plan.NoKeychain {
+		fmt.Fprintln(w, "no keychain answers here, so none was checked; if you saved a token in a desktop "+
+			"session on this machine, run whotoask wipe there too")
+	}
 	for _, name := range credentialNames() {
 		if os.Getenv(name) != "" {
 			fmt.Fprintf(w, "%s is still set in your environment; unset it yourself\n", name)
