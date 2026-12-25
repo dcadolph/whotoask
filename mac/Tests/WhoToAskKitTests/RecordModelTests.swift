@@ -71,7 +71,7 @@ struct RecordModelTests {
         #expect(model.team?.id == team.id)
         #expect(model.team?.name == team.name)
         await model.showSubject("no-such-subject-anywhere")
-        #expect(model.pageError != nil)
+        #expect(model.subjectError != nil)
     }
 
     // Test 2: Only a name the index offers joins the area, the counts add up to the subjects

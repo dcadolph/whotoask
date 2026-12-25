@@ -95,6 +95,8 @@ public final class SearchModel: ObservableObject {
     public var onCommit: ((String) -> Void)?
     // answering asks the core a question. Tests replace it to hold an answer on its way.
     var answering: (Core, String) async throws -> AskAnswer = { try await $0.ask($1, limit: 5) }
+    // reading reads the person with an id. Tests replace it to hold a read on its way.
+    var reading: (Core, String) async throws -> PersonDetail = { try await $0.person($1) }
     // openPin opens the window on a pin Return acts on while the field is empty.
     public var openPin: ((SavedPin) -> Void)?
 
@@ -697,7 +699,7 @@ public final class SearchModel: ObservableObject {
     private func lookUp(_ id: String, _ mine: Int) async -> PersonDetail? {
         guard let core else { return nil }
         do {
-            return try await core.person(id)
+            return try await reading(core, id)
         } catch {
             if mine == generation {
                 message = Self.describe(error)
@@ -706,10 +708,11 @@ public final class SearchModel: ObservableObject {
         }
     }
 
-    // show puts person in place of the results and clears any older message and risk.
+    // show puts person in place of the results and clears any older message, and any risk that is
+    // someone else's. The same person read again keeps theirs until the new one is in.
     private func show(_ person: PersonDetail) {
+        if detail?.id != person.id { risk = nil }
         detail = person
-        risk = nil
         message = nil
     }
 
@@ -723,6 +726,7 @@ public final class SearchModel: ObservableObject {
             risk = PersonRisk(answer)
         } catch {
             if mine == generation {
+                risk = nil
                 message = Self.describe(error)
             }
         }

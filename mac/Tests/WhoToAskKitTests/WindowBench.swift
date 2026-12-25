@@ -54,7 +54,16 @@ struct Element {
 
 extension Hosted {
     // elements lists everything the window shows, as VoiceOver walks it.
-    func elements() -> [Element] {
+    func elements() -> [Element] { Element.all(in: window) }
+
+    // click presses element through its own press action, as Element does.
+    @discardableResult
+    func click(_ element: Element) -> Bool { element.press() }
+}
+
+extension Element {
+    // all lists everything window shows, as VoiceOver walks it.
+    static func all(in window: NSWindow) -> [Element] {
         var found: [Element] = []
         var seen: Set<ObjectIdentifier> = []
         func walk(_ object: NSObject, _ depth: Int) {
@@ -67,14 +76,14 @@ extension Hosted {
         return found
     }
 
-    // click presses element through its own press action, which runs what a click runs, and reports
-    // whether it took it. SwiftUI takes no mouse event in a window that is not on the screen.
+    // press runs the element's own press action, which runs what a click runs, and reports whether it
+    // took it. SwiftUI takes no mouse event in a window that is not on the screen.
     @discardableResult
-    func click(_ element: Element) -> Bool {
+    func press() -> Bool {
         typealias Press = @convention(c) (AnyObject, Selector) -> Bool
         let press = Selector(("accessibilityPerformPress"))
-        guard element.enabled, element.object.responds(to: press) else { return false }
-        let took = unsafeBitCast(element.object.method(for: press), to: Press.self)(element.object, press)
+        guard enabled, object.responds(to: press) else { return false }
+        let took = unsafeBitCast(object.method(for: press), to: Press.self)(object, press)
         settle(0.05)
         return took
     }
@@ -108,6 +117,58 @@ enum Unfinished {
     }()
 }
 
+// ReadGate stands between the window's page models and their core, and holds or fails the reads a
+// test names.
+@MainActor
+final class ReadGate {
+    // held are the person ids, subject names, and team ids whose reads wait.
+    var held: Set<String> = []
+    // failing are the ones whose reads fail.
+    var failing: Set<String> = []
+
+    // Refused is the error a failing read throws.
+    struct Refused: Error, LocalizedError {
+        // errorDescription is the error's words.
+        var errorDescription: String? { "The test refused the read." }
+    }
+
+    // stand puts the gate in front of both models' cores.
+    func stand(before person: SearchModel, _ record: RecordModel) {
+        person.reading = { [weak self] core, id in
+            try await self?.pass(id)
+            return try await core.person(id)
+        }
+        record.readingSubject = { [weak self] core, name in
+            try await self?.pass(name)
+            return try await core.subject(name)
+        }
+        record.readingTeam = { [weak self] core, id in
+            try await self?.pass(id)
+            return try await core.team(id)
+        }
+    }
+
+    // pass waits while key is held and throws when it fails.
+    private func pass(_ key: String) async throws {
+        while held.contains(key) { try await Task.sleep(for: .milliseconds(5)) }
+        if failing.contains(key) { throw Refused() }
+    }
+}
+
+// KeysReader hears what the window in front offers the menus, as the menus do.
+struct KeysReader: View {
+    // hear takes what the window offers.
+    let hear: (WindowKeys?) -> Void
+    // keys is what the window offers.
+    @FocusedValue(\.windowKeys) private var keys
+
+    // body draws nothing and passes on each change.
+    var body: some View {
+        let _ = hear(keys)
+        Color.clear
+    }
+}
+
 // WindowBench is the real main window in a fence, wired as the app wires it, over its own data
 // directory, preferences, and secrets.
 @MainActor
@@ -118,6 +179,14 @@ final class WindowBench {
     let search: SearchModel
     // gate lists the questions the Search page asked.
     let gate = Gate()
+    // person reads the People page.
+    let person: SearchModel
+    // record reads Subjects, Channels, and Teams.
+    let record: RecordModel
+    // reads holds the page reads a test names until the test lets them go.
+    let reads = ReadGate()
+    // request asks the window for a page, as the owl does.
+    private(set) var request = WindowRequest()
     // history holds the kept questions.
     let history: HistoryModel
     // opened records the links the window opens.
@@ -127,13 +196,15 @@ final class WindowBench {
     // folders counts the times the window asked for a folder.
     var folders = 0
     // hosted is the window on the bench.
-    private(set) var hosted: Hosted<MainWindowView>!
+    private(set) var hosted: Hosted<AnyView>!
+    // keys are what the menus call on the window, nil when it offers none.
+    var keys: WindowKeys?
     // size is the window's content size.
     let size: NSSize
     // owl is the owl's search.
     private let owl: SearchModel
     // saved holds the pins, saved asks, and pages.
-    private let saved: SavedModel
+    let saved: SavedModel
     // themes holds the theme in use.
     private let themes: ThemeStore
     // defaults are the walk's own preferences.
@@ -159,11 +230,14 @@ final class WindowBench {
         try #require(settings.core != nil, "\(settings.lines)")
         owl = SearchModel(core: settings.core, defaults: defaults, opener: opened.open)
         search = SearchModel(core: settings.core, delay: .milliseconds(400), defaults: defaults, opener: opened.open)
+        person = SearchModel(core: settings.core, defaults: defaults, opener: opened.open)
+        record = RecordModel(core: settings.core)
         saved = SavedModel(core: settings.core)
         history = HistoryModel(core: settings.core, defaults: defaults)
         themes = ThemeStore(defaults: defaults)
         AppModel.connect(settings, search: owl, saved: saved, history: history, themes: themes)
         gate.stand(before: search)
+        reads.stand(before: person, record)
         Unfinished.watch
         Unfinished.walks += 1
         open()
@@ -187,14 +261,16 @@ final class WindowBench {
 
     // open puts a new window over the same data on the bench.
     func open() {
+        request = WindowRequest()
         let view = MainWindowView(
-            settings: settings, owl: owl, request: WindowRequest(), saved: saved, history: history,
-            defaults: defaults, opener: opened.open, search: search,
+            settings: settings, owl: owl, request: request, saved: saved, history: history,
+            defaults: defaults, opener: opened.open, search: search, person: person, record: record,
             pickFolder: { [weak self] in
                 self?.folders += 1
                 return nil
             }, presence: { [weak self] in self?.presence.append($0) })
-        hosted = host(view, size: size, style: [.titled, .closable, .resizable, .fullSizeContentView])
+        let read = KeysReader { [weak self] in self?.keys = $0 }
+        hosted = host(AnyView(view.background(read)), size: size, style: [.titled, .closable, .resizable, .fullSizeContentView])
         // SwiftUI lists its elements only once something says it reads them.
         NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
     }
@@ -260,13 +336,52 @@ final class WindowBench {
     // press presses the button named name on the page or in the toolbar, and fails when there is none
     // or it is off.
     func press(_ name: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
-        let item = hosted.window.toolbar?.items.first { $0.label == name }?.view
-        let button = item.flatMap { Self.button(name, under: $0) }
+        let button = tool(name)
             ?? hosted.elements().first { $0.role == "AXButton" && $0.has(name) }
         let found = try #require(button, "no \(name) button on \(title)", sourceLocation: sourceLocation)
         try #require(found.enabled, "\(name) is off", sourceLocation: sourceLocation)
         #expect(hosted.click(found), "\(name) took no press", sourceLocation: sourceLocation)
     }
+
+    // tool is the toolbar's button named name, nil when the toolbar has none.
+    func tool(_ name: String) -> Element? {
+        hosted.window.toolbar?.items.first { $0.label == name }?.view.flatMap { Self.button(name, under: $0) }
+    }
+
+    // loadSample loads the sample company, as Home's button does, and waits for every list to be read.
+    func loadSample(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        try #require(await waitFor(20) { settings.status != nil }, sourceLocation: sourceLocation)
+        await settings.loadSample()
+        let read = await waitFor(30) {
+            settings.busy == nil && settings.people.count == 220 && !record.subjects.isEmpty && record.team != nil
+                && person.detail != nil
+        }
+        try #require(read, "\(settings.lines)", sourceLocation: sourceLocation)
+    }
+
+    // names are everyone in the index as the People list orders them.
+    var names: [ListedPerson] {
+        settings.people.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    // ask asks the window for target, as the owl does.
+    func ask(_ target: WindowRequest.Target) { request.pending = WindowRequest.Ask(target: target) }
+
+    // row is the list pane's row named name, nil when the list has not laid it out.
+    func row(_ name: String) -> Element? { list().first { $0.role == "AXButton" && $0.has(name) } }
+
+    // inView says where the row named name stands in the list pane: how far its middle is from the
+    // pane's, nil when any of the row is out of view.
+    func inView(_ name: String) -> CGFloat? {
+        guard let frame = row(name)?.frame else { return nil }
+        // The pane runs from under the filter bar to the window's foot.
+        let pane = (low: hosted.window.frame.minY, high: hosted.window.frame.maxY - 52 - 40)
+        guard frame.minY >= pane.low - 1, frame.maxY <= pane.high + 1 else { return nil }
+        return abs(frame.midY - (pane.low + pane.high) / 2)
+    }
+
+    // heading is the page's title, the topmost thing on it.
+    var heading: String? { page().max { $0.frame.maxY < $1.frame.maxY }?.words.first }
 
     // go presses section's row in the sidebar and waits for the window to show it.
     func go(_ section: SidebarItem, sourceLocation: SourceLocation = #_sourceLocation) async throws {
@@ -287,7 +402,7 @@ final class WindowBench {
     private static func button(_ name: String, under view: NSView) -> Element? {
         func search(_ object: NSObject, _ depth: Int) -> Element? {
             let element = Element(object)
-            if element.role == "AXButton", element.has(name) { return element }
+            if ["AXButton", "AXMenuButton", "AXPopUpButton"].contains(element.role), element.has(name) { return element }
             guard depth < 20 else { return nil }
             let below = element.children + ((object as? NSView)?.subviews ?? [])
             for child in below { if let found = search(child, depth + 1) { return found } }

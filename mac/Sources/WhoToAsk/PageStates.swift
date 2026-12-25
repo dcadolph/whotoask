@@ -192,6 +192,40 @@ struct LateSpinner: View {
     }
 }
 
+// HeldPage keeps the page last read up for a moment after the list moves on, so a quick read never
+// flashes, then gives way to the loading page until the new one is in. It takes no click meanwhile,
+// and the window drops what its links ask for, so nobody acts on the page before. It is not disabled,
+// since that would dim it.
+struct HeldPage<Page: View>: View {
+    // late says the page shown is not the one asked for.
+    let late: Bool
+    // shown names what the page shows, so each page is held for its own moment.
+    let shown: String
+    // hold is how long the page before stays up.
+    var hold = Duration.milliseconds(300)
+    // page is the page last read.
+    @ViewBuilder let page: () -> Page
+    // overdue is what the page showed when its moment ran out, nil before it does.
+    @State private var overdue: String?
+
+    // body is the page, the page held still, or the loading page.
+    var body: some View {
+        Group {
+            if late && overdue == shown {
+                LoadingPage()
+            } else {
+                page().allowsHitTesting(!late)
+            }
+        }
+        .task(id: late ? shown : nil) {
+            overdue = nil
+            guard late else { return }
+            try? await Task.sleep(for: hold)
+            if !Task.isCancelled { overdue = shown }
+        }
+    }
+}
+
 // LoadingPage is a page with nothing to show yet: the page color, and the late spinner where the
 // title's first line would start.
 struct LoadingPage: View {

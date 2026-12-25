@@ -83,7 +83,7 @@ extension ViewTests {
             let detail: PersonDetail = try Core.decode(fixture("person"))
             let risk = PersonRisk(try Core.decode(fixture("departure")))
             let model = SearchModel(core: nil, opener: { _ in true })
-            let page = PersonPage(person: detail, risk: risk, model: model)
+            let page = PersonPage(person: detail, risk: risk, openLink: model.openLink)
             let hosted = host(page, size: NSSize(width: width, height: 1000))
             defer { hosted.window.close() }
             await hosted.steady()

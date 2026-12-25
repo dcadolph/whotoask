@@ -87,20 +87,42 @@ public final class RecordModel: ObservableObject {
     @Published public private(set) var subject: SubjectAnswer?
     // team is the team the page shows.
     @Published public private(set) var team: TeamAnswer?
-    // pageError says why the page's subject or team could not be read, nil when it was.
-    @Published public private(set) var pageError: String?
+    // subjectError says why the page's subject could not be read, nil when it was.
+    @Published public private(set) var subjectError: String?
+    // teamError says why the page's team could not be read, nil when it was.
+    @Published public private(set) var teamError: String?
+    // wantedSubject is the subject last asked for, and landedSubject the one the page answers for.
+    @Published private var wantedSubject: String?
+    // landedSubject is the subject the last landed read was for, whether it was read or failed.
+    @Published private var landedSubject: String?
+    // wantedTeam is the id of the team last asked for, and landedTeam the one the page answers for.
+    @Published private var wantedTeam: String?
+    // landedTeam is the id of the team the last landed read was for, whether it was read or failed.
+    @Published private var landedTeam: String?
     // markError says why the last mark or undo failed, nil when it did not. It clears when the
     // page changes.
     @Published public private(set) var markError: String?
     // core is the open index, nil when none is open.
     private var core: Core?
-    // reads counts page reads, so only the newest one lands.
-    private var reads = 0
+    // subjectReads counts subject reads and marks, so only the newest one lands.
+    private var subjectReads = 0
+    // teamReads counts team reads, so only the newest one lands.
+    private var teamReads = 0
+    // readingSubject reads the subject with a name. Tests replace it to hold a read on its way.
+    var readingSubject: (Core, String) async throws -> SubjectAnswer = { try await $0.subject($1) }
+    // readingTeam reads the team with an id. Tests replace it to hold a read on its way.
+    var readingTeam: (Core, String) async throws -> TeamAnswer = { try await $0.team($1) }
 
     // init reads through core.
     public init(core: Core?) {
         self.core = core
     }
+
+    // subjectLate says the page still shows an older subject than the one last asked for.
+    public var subjectLate: Bool { wantedSubject != landedSubject }
+
+    // teamLate says the page still shows an older team than the one last asked for.
+    public var teamLate: Bool { wantedTeam != landedTeam }
 
     // use switches to core and forgets everything read through the old one.
     public func use(_ core: Core?) {
@@ -112,8 +134,12 @@ public final class RecordModel: ObservableObject {
         listError = nil
         subject = nil
         team = nil
-        pageError = nil
+        subjectError = nil
+        teamError = nil
         markError = nil
+        (wantedSubject, landedSubject, wantedTeam, landedTeam) = (nil, nil, nil, nil)
+        subjectReads += 1
+        teamReads += 1
     }
 
     // headings maps each subject's name to its heading, for the rows that show one beside a
@@ -154,39 +180,42 @@ public final class RecordModel: ObservableObject {
         teams.filter { !$0.group } + teams.filter(\.group)
     }
 
-    // showSubject reads the subject called name into the page.
+    // showSubject reads the subject called name into the page, which is late until it lands.
     public func showSubject(_ name: String) async {
         guard let core else { return }
-        reads += 1
-        let mine = reads
+        subjectReads += 1
+        let mine = subjectReads
+        wantedSubject = name
         markError = nil
         do {
-            let answer = try await core.subject(name)
-            guard mine == reads else { return }
+            let answer = try await readingSubject(core, name)
+            guard mine == subjectReads else { return }
             subject = answer
-            pageError = nil
+            subjectError = nil
         } catch {
-            guard mine == reads else { return }
+            guard mine == subjectReads else { return }
             subject = nil
-            pageError = SearchModel.describe(error)
+            subjectError = SearchModel.describe(error)
         }
+        landedSubject = name
     }
 
     // toggleMark marks the subject the page shows out of date, or takes the mark off when it is
-    // marked, and lands the answer the core returns. A failure says why in markError.
+    // marked, and lands the answer the core returns. A failure says why in markError. It does
+    // nothing while another subject is on its way.
     public func toggleMark(now: Date = Date()) async {
-        guard let core, let shown = subject else { return }
-        reads += 1
-        let mine = reads
+        guard let core, let shown = subject, !subjectLate else { return }
+        subjectReads += 1
+        let mine = subjectReads
         do {
             let answer = shown.marked == nil
                 ? try await core.markSubject(shown.subject, now: now)
                 : try await core.unmarkSubject(shown.subject)
-            guard mine == reads else { return }
+            guard mine == subjectReads else { return }
             subject = answer
             markError = nil
         } catch {
-            guard mine == reads else { return }
+            guard mine == subjectReads else { return }
             markError = SearchModel.describe(error)
         }
     }
@@ -203,21 +232,23 @@ public final class RecordModel: ObservableObject {
         return "You marked this subject out of date on this Mac. \(date.formatted(style))."
     }
 
-    // showTeam reads the team with id into the page.
+    // showTeam reads the team with id into the page, which is late until it lands.
     public func showTeam(_ id: String) async {
         guard let core else { return }
-        reads += 1
-        let mine = reads
+        teamReads += 1
+        let mine = teamReads
+        wantedTeam = id
         do {
-            let answer = try await core.team(id)
-            guard mine == reads else { return }
+            let answer = try await readingTeam(core, id)
+            guard mine == teamReads else { return }
             team = answer
-            pageError = nil
+            teamError = nil
         } catch {
-            guard mine == reads else { return }
+            guard mine == teamReads else { return }
             team = nil
-            pageError = SearchModel.describe(error)
+            teamError = SearchModel.describe(error)
         }
+        landedTeam = id
     }
 }
 

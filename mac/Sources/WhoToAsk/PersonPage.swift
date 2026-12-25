@@ -11,8 +11,8 @@ struct PersonPage: View {
     @Environment(\.theme) private var theme
     // risk is every subject the person is on record for, nil while it loads.
     let risk: PersonRisk?
-    // model opens the contact link.
-    let model: SearchModel
+    // openLink opens a contact link in its own app.
+    let openLink: (String) -> Void
     // roles maps a person's id to their title and team, for the direct reports' rows.
     var roles: [String: String] = [:]
     // openPerson opens another person's page, such as the manager's.
@@ -148,7 +148,7 @@ struct PersonPage: View {
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Self.shown(links), id: \.self) { link in
-                    Button(Self.title(link)) { model.openLink(link) }
+                    Button(Self.title(link)) { openLink(link) }
                         .buttonStyle(.plain)
                         .foregroundStyle(Palette.link.swiftUI)
                         .pointerStyle(.link)

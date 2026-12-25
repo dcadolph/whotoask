@@ -213,8 +213,12 @@ struct MainWindowView: View {
     @State private var filterField = 0
     // peopleRead says the people list has been read once, so an empty list means an empty index.
     @State private var peopleRead = false
-    // personError says why the selected person could not be read, nil when they were.
-    @State private var personError: String?
+    // unread is the person who could not be read and why, nil when the last one was.
+    @State private var unread: (id: String, why: String)?
+    // personReads counts person reads, so only the newest one says why it failed.
+    @State private var personReads = 0
+    // wanted is the page asked for before its list was read, nil when none is.
+    @State private var wanted: Place?
     // peopleStarted says People has had its first selection, so the start row is picked once a
     // window and the row last shown wins after that.
     @State private var peopleStarted = false
@@ -240,10 +244,12 @@ struct MainWindowView: View {
     // init reads people and answers through the core settings holds. It keeps what it remembers in
     // defaults, opens links with opener, asks for a folder with pickFolder, and tells presence when it
     // opens and closes, which puts the app in the Dock and takes it out. search answers the Search page,
-    // the window's own model when nil.
+    // person reads People's page, and record reads Subjects, Channels, and Teams. Each is the window's
+    // own model when nil.
     init(settings: SettingsModel, owl: SearchModel, request: WindowRequest, saved: SavedModel, history: HistoryModel,
          defaults: UserDefaults = .standard, opener: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
-         search: SearchModel? = nil, pickFolder: @escaping () -> URL? = HomeFirstRun.askForFolder,
+         search: SearchModel? = nil, person: SearchModel? = nil, record: RecordModel? = nil,
+         pickFolder: @escaping () -> URL? = HomeFirstRun.askForFolder,
          presence: @escaping @MainActor (Bool) -> Void = DockPresence.follow) {
         self.defaults = defaults
         self.opener = opener
@@ -256,10 +262,10 @@ struct MainWindowView: View {
         kept = history
         _open = State(initialValue: SidebarItem.first(defaults.string(forKey: SidebarItem.storeKey)))
         _home = StateObject(wrappedValue: HomeModel(defaults: defaults))
-        _person = StateObject(wrappedValue: SearchModel(core: settings.core, defaults: defaults, opener: opener))
+        _person = StateObject(wrappedValue: person ?? SearchModel(core: settings.core, defaults: defaults, opener: opener))
         _search = StateObject(wrappedValue: search ?? SearchModel(core: settings.core, defaults: defaults, opener: opener))
         _mine = StateObject(wrappedValue: SearchModel(core: settings.core, defaults: defaults, opener: opener))
-        _record = StateObject(wrappedValue: RecordModel(core: settings.core))
+        _record = StateObject(wrappedValue: record ?? RecordModel(core: settings.core))
         _area = StateObject(wrappedValue: AreaModel(core: settings.core))
     }
 
@@ -365,8 +371,9 @@ struct MainWindowView: View {
         .onChange(of: owl.sample) { _, sample in search.sample = sample }
         .onChange(of: owl.empty) { _, empty in search.empty = empty }
         .onChange(of: selected) { _, row in Task { await show(row) } }
-        .onChange(of: subjectRow) { _, row in Task { await showSubject(row) } }
-        .onChange(of: teamRow) { _, row in Task { await showTeam(row) } }
+        // Each read starts at once, so the page before is held from the moment the row changes.
+        .onChange(of: subjectRow) { _, row in Task.immediate { await showSubject(row) } }
+        .onChange(of: teamRow) { _, row in Task.immediate { await showTeam(row) } }
         .onChange(of: pages.map(\.id)) { old, new in keepPage(old: old, new: new) }
         .onChange(of: pageRow) { wantedPage = nil }
         .confirmationDialog(PagesList.deleteTitle(deleting?.name ?? ""), isPresented: Binding(
@@ -463,16 +470,27 @@ struct MainWindowView: View {
             } else {
                 LoadingPage()
             }
-        } else if let error = record.pageError {
-            FailedRead(error: error) {
-                Task { open == .subjects ? await showSubject(subjectRow) : await showTeam(teamRow) }
+        } else if open == .subjects, record.subject != nil || record.subjectError != nil {
+            HeldPage(late: record.subjectLate, shown: record.subject?.subject ?? "") {
+                if let subject = record.subject {
+                    SubjectPage(subject: subject, roles: roles, failed: settings.failedSources,
+                                openSources: live(openSources), openPerson: live(openPerson),
+                                openSubject: live(openSubject), openChannel: live(openChannel),
+                                openTeam: live(openTeam), markError: record.markError,
+                                undo: { Task { await record.toggleMark() } })
+                } else if let error = record.subjectError {
+                    FailedRead(error: error) { Task { await showSubject(subjectRow) } }
+                }
             }
-        } else if open == .subjects, let subject = record.subject {
-            SubjectPage(subject: subject, roles: roles, failed: settings.failedSources, openSources: openSources,
-                        openPerson: openPerson, openSubject: openSubject, openChannel: openChannel, openTeam: openTeam,
-                        markError: record.markError, undo: { Task { await record.toggleMark() } })
-        } else if open == .teams, let team = record.team {
-            TeamPage(team: team, roles: roles, openPerson: openPerson, openSubject: openSubject)
+        } else if open == .teams, record.team != nil || record.teamError != nil {
+            HeldPage(late: record.teamLate, shown: record.team?.id ?? "") {
+                if let team = record.team {
+                    TeamPage(team: team, roles: roles, openPerson: live(openPerson),
+                             openSubject: live(openSubject))
+                } else if let error = record.teamError {
+                    FailedRead(error: error) { Task { await showTeam(teamRow) } }
+                }
+            }
         } else {
             LoadingPage()
         }
@@ -582,19 +600,21 @@ struct MainWindowView: View {
         }
     }
 
-    // delete deletes page once confirmed, drops it from Back and Forward, and selects the row now
-    // at the same place, or the one before.
+    // delete deletes page once confirmed and drops it from Back and Forward. When it was the page
+    // shown, the row now at the same place is selected, or the one before. Any other leaves the
+    // selection on its page.
     private func delete(_ page: PageRef) async {
-        let (row, count) = (pageRow, pages.count)
+        let (row, count, shown) = (pageRow, pages.count, shownPage == page.id)
         guard await saved.deletePage(page.id) else { return }
         history.removeAll { $0.section == .pages && $0.item == page.id }
         ahead.removeAll { $0.section == .pages && $0.item == page.id }
-        pageRow = PagesList.after(deleting: row, of: count) ?? 0
+        if shown { pageRow = PagesList.after(deleting: row, of: count) ?? 0 }
     }
 
     // useCore points the window's own models at the core the settings hold now.
     private func useCore() {
         person.use(settings.core)
+        unread = nil
         search.use(settings.core)
         mine.use(settings.core)
         record.use(settings.core)
@@ -620,6 +640,7 @@ struct MainWindowView: View {
         subjectRow = KeptRow.row(subjectRow, old: subjects, new: record.subjects.map(\.id))
         channelRow = KeptRow.row(channelRow, old: channels, new: record.channels.map(\.id))
         teamRow = KeptRow.row(teamRow, old: teams, new: record.teams.map(\.id))
+        if let place = wanted, [.subjects, .channels, .teams].contains(place.section) { pick(place) }
         await showSubject(subjectRow)
         await showTeam(teamRow)
     }
@@ -640,23 +661,54 @@ struct MainWindowView: View {
     // in its place while there is no person to show.
     @ViewBuilder private var peoplePage: some View {
         switch PeopleState.pick(listError: settings.peopleError, listRead: peopleRead, count: people.count,
-                                personError: personError, shown: person.detail != nil) {
+                                personError: unread?.why, shown: person.detail != nil) {
         case .listFailed(let error):
             FailedRead(error: error) { Task { await readPeople() } }
         case .empty:
             EmptySection(symbol: SidebarItem.people.symbol, sentence: "Nobody is in the index yet.",
                          link: Self.emptyLink, action: openSources)
         case .personFailed(let error):
-            FailedRead(error: error) { Task { await show(selected) } }
+            HeldPage(late: personLate, shown: unread?.id ?? "") {
+                FailedRead(error: error) { Task { await show(selected) } }
+            }
         case .person:
             if let detail = person.detail {
-                PersonPage(person: detail, risk: person.risk, model: person, roles: roles, openPerson: openPerson,
-                           openSubject: openSubject, openTeam: openTeam, failed: settings.failedSources,
-                           openSources: openSources, openSettings: showSettings)
+                HeldPage(late: personLate, shown: detail.id) {
+                    PersonPage(person: detail, risk: person.risk, openLink: live { person.openLink($0) },
+                               roles: roles, openPerson: live(openPerson), openSubject: live(openSubject),
+                               openTeam: live(openTeam), failed: settings.failedSources,
+                               openSources: live(openSources),
+                               openSettings: live(showSettings))
+                }
             }
         case .loading:
             LoadingPage()
         }
+    }
+
+    // live is action for a link on the open section's page, dropped while that page is still the one
+    // before, since its links are for someone or something no longer selected.
+    private func live<T>(_ action: @escaping (T) -> Void) -> (T) -> Void {
+        { target in
+            let late = switch open {
+            case .people: personLate
+            case .subjects: record.subjectLate
+            case .teams: record.teamLate
+            default: false
+            }
+            if !late { action(target) }
+        }
+    }
+
+    // live is the same for a link that names nothing.
+    private func live(_ action: @escaping () -> Void) -> () -> Void {
+        let held: (Void) -> Void = live { (_: Void) in action() }
+        return { held(()) }
+    }
+
+    // personLate says the page still shows someone other than the person selected.
+    private var personLate: Bool {
+        people.indices.contains(selected) && people[selected].id != (unread?.id ?? person.detail?.id)
     }
 
     // readPeople reads everyone in the index into the list pane, then the selected person. The
@@ -673,6 +725,7 @@ struct MainWindowView: View {
             peopleStarted = true
             selected = PeopleStart.row(people)
         }
+        if let place = wanted, place.section == .people { pick(place) }
         Probe.note("people", "\(settings.people.count) loaded")
         await show(selected)
     }
@@ -732,7 +785,7 @@ struct MainWindowView: View {
                 add.start()
             }
         )
-        let subject = record.listError == nil && record.pageError == nil ? record.subject : nil
+        let subject = record.listError == nil && !record.subjectLate ? record.subject : nil
         bar.mark = MarkItem(marked: subject?.marked != nil, enabled: subject != nil) {
             Task { await record.toggleMark() }
         }
@@ -750,7 +803,7 @@ struct MainWindowView: View {
         guard record.listError == nil else { return nil }
         switch open {
         case .subjects:
-            guard record.pageError == nil, let subject = record.subject else { return nil }
+            guard !record.subjectLate, let subject = record.subject else { return nil }
             return SavedTarget(kind: .subject, key: subject.subject)
         case .channels:
             guard record.channels.indices.contains(channelRow) else { return nil }
@@ -762,7 +815,8 @@ struct MainWindowView: View {
 
     // here is the page the window shows now.
     private var here: Place {
-        switch open {
+        if let wanted, wanted.section == open { return wanted }
+        return switch open {
         case .people: Place(section: open, item: people.indices.contains(selected) ? people[selected].id : nil)
         case .subjects:
             Place(section: open,
@@ -796,26 +850,51 @@ struct MainWindowView: View {
         if open == .search && place.section != .search { search.commit() }
         open = place.section
         wantedPage = nil
+        wanted = nil
+        pick(place)
+    }
+
+    // pick selects the row place's item names. An item whose list is still being read is kept in
+    // wanted, and picked once the list is in.
+    private func pick(_ place: Place) {
+        wanted = nil
         guard let id = place.item else { return }
         switch place.section {
         case .people:
+            guard peopleRead else {
+                wanted = place
+                return
+            }
             peopleStarted = true
             if let row = people.firstIndex(where: { $0.id == id }) { selected = row }
-        case .subjects: if let row = record.subjects.firstIndex(where: { $0.id == id }) { subjectRow = row }
-        case .channels: if let row = record.channels.firstIndex(where: { $0.id == id }) { channelRow = row }
+        case .subjects, .channels, .teams:
+            guard record.read else {
+                wanted = place
+                return
+            }
+            pickRecord(place.section, id)
         case .pages:
             if let row = pages.firstIndex(where: { $0.id == id }) {
                 pageRow = row
             } else {
                 wantedPage = id
             }
-        case .teams:
+        default: break
+        }
+    }
+
+    // pickRecord selects the row of the subject, channel, or team with id. A team the list does not
+    // hold is read into the page alone.
+    private func pickRecord(_ section: SidebarItem, _ id: String) {
+        switch section {
+        case .subjects: if let row = record.subjects.firstIndex(where: { $0.id == id }) { subjectRow = row }
+        case .channels: if let row = record.channels.firstIndex(where: { $0.id == id }) { channelRow = row }
+        default:
             if let row = record.teams.firstIndex(where: { $0.id == id }) {
                 teamRow = row
             } else {
                 Task { await record.showTeam(id) }
             }
-        default: break
         }
     }
 
@@ -825,13 +904,15 @@ struct MainWindowView: View {
     }
 
     // show reads the person on row into the page, and records why when they could not be read.
-    // A read that a newer selection overtook changes nothing.
+    // A read that a newer one overtook changes nothing.
     private func show(_ row: Int) async {
         guard people.indices.contains(row) else { return }
         let id = people[row].id
+        personReads += 1
+        let mine = personReads
         await person.select(id)
-        guard people.indices.contains(selected), people[selected].id == id else { return }
-        personError = person.detail?.id == id ? nil : (person.message ?? "The person could not be read.")
+        guard mine == personReads else { return }
+        unread = person.detail?.id == id ? nil : (id, person.message ?? "The person could not be read.")
     }
 
     // take shows the page the owl asked for, if it asked for one. Search asks the owl's question
@@ -847,7 +928,7 @@ struct MainWindowView: View {
         case .subject(let name):
             Task {
                 await record.showSubject(name)
-                if record.pageError == nil, let subject = record.subject {
+                if let subject = record.subject, !record.subjectLate {
                     openSubject(subject.subject)
                 } else {
                     ask(name)
@@ -1101,6 +1182,12 @@ struct ListPane: View {
     @State private var typed = ""
     // typedAt is when the last letter was typed, so a pause starts a new jump.
     @State private var typedAt = Date.distantPast
+    // picked is the row a click or an arrow key just selected, which stays where it is in the list.
+    @State private var picked: Int?
+    // waiting says the row selected has yet to be brought into view, since its rows are not in.
+    @State private var waiting = false
+    // place knows where the rows and the pane's edges are.
+    @State private var place = ListPlace()
     // active says the window is the key window.
     @Environment(\.appearsActive) private var active
     // scheme and contrast say when the picked row wears its link-colored edge.
@@ -1123,16 +1210,28 @@ struct ListPane: View {
                                 .padding(.horizontal, 24)
                                 .accessibilityAddTraits(.isHeader)
                         }
-                        if let rowMenu {
-                            row(i).contextMenu { rowMenu(i) }.id(i)
-                        } else {
-                            row(i).id(i)
+                        Group {
+                            if let rowMenu {
+                                row(i).contextMenu { rowMenu(i) }
+                            } else {
+                                row(i)
+                            }
                         }
+                        .id(i)
+                        .onGeometryChange(for: CGRect.self) {
+                            $0.frame(in: .named(ListPlace.space))
+                        } action: { place.rows[i] = $0 }
+                        .onDisappear { place.rows[i] = nil }
                     }
                 }
                 .padding(.bottom, 8)
+                .coordinateSpace(.named(ListPlace.space))
                 if visible.isEmpty { emptyLine }
             }
+            .onScrollGeometryChange(for: CGRect.self) {
+                CGRect(x: 0, y: $0.contentOffset.y + $0.contentInsets.top, width: $0.containerSize.width,
+                       height: $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom)
+            } action: { _, shown in place.shown = shown }
             .focusable()
             .focused($focused)
             .accessibilityElement(children: .contain)
@@ -1145,6 +1244,12 @@ struct ListPane: View {
                 guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
                 return jump(press.characters, scroll)
             }
+            .onAppear { reveal(scroll) }
+            .onChange(of: selected) { _, row in
+                defer { picked = nil }
+                if picked != row { reveal(scroll) }
+            }
+            .onChange(of: rows) { if waiting { reveal(scroll) } }
         }
         .safeAreaInset(edge: .top, spacing: 0) { filterBar }
         .background(Palette.listPane.swiftUI)
@@ -1206,8 +1311,23 @@ struct ListPane: View {
         return filter.isEmpty ? .rows : .noMatch
     }
 
+    // reveal brings the selected row into view, in the middle of the pane, and leaves the list alone
+    // when the row is in full view already. A filter that hides the row is cleared. With no such row
+    // yet it waits for the rows. The keys stay where they are.
+    private func reveal(_ scroll: ScrollViewProxy) {
+        waiting = !rows.indices.contains(selected)
+        guard !waiting else { return }
+        if !visible.contains(selected) { filter = "" }
+        Task {
+            // The rows are placed on the next pass, after a filter is cleared or the pane appears.
+            try? await Task.sleep(for: .milliseconds(20))
+            guard rows.indices.contains(selected), !place.holds(selected) else { return }
+            scroll.scrollTo(selected, anchor: .center)
+        }
+    }
+
     // jump selects the first shown row whose label starts with the letters typed in a row, a
-    // pause of a second starting over, and keeps it in view.
+    // pause of a second starting over, and brings it into view.
     private func jump(_ letters: String, _ scroll: ScrollViewProxy) -> KeyPress.Result {
         let now = Date()
         typed = now.timeIntervalSince(typedAt) > 1 ? letters : typed + letters
@@ -1215,8 +1335,9 @@ struct ListPane: View {
         guard let row = Self.firstRow(startingWith: typed, in: visible.map { ($0, rows[$0]) }) else {
             return .handled
         }
+        picked = row
         selected = row
-        scroll.scrollTo(row)
+        reveal(scroll)
         return .handled
     }
 
@@ -1269,13 +1390,20 @@ struct ListPane: View {
             .contentShape(Rectangle())
             .padding(.horizontal, 12)
             .onTapGesture {
-                selected = i
+                pick(i)
                 focused = true
                 Probe.note("B10 click", "row \(i), focused \(focused)")
             }
             .help(rowHelp.indices.contains(i) ? rowHelp[i] : "")
             .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction { selected = i }
+            .accessibilityAction { pick(i) }
+    }
+
+    // pick selects row i where it stands in the list, as a click does.
+    private func pick(_ i: Int) {
+        guard i != selected else { return }
+        picked = i
+        selected = i
     }
 
     // move steps the selection by delta, or to the last or first shown row when toEdge is set,
@@ -1287,7 +1415,7 @@ struct ListPane: View {
         let step = toEdge ? (delta > 0 ? shown.count : -shown.count) : delta
         let next = shown[min(max(at + step, 0), shown.count - 1)]
         Probe.note("B10 arrow", "from \(selected) to \(next)")
-        selected = next
+        pick(next)
         scroll.scrollTo(next)
         return .handled
     }
@@ -1331,6 +1459,24 @@ struct ListPane: View {
         guard let start = groups.keys.filter({ $0 <= i }).max(), let label = groups[start] else { return nil }
         let first = visible.first { $0 >= start }
         return first == i ? label : nil
+    }
+}
+
+// ListPlace is where a list pane's rows and its edges are, read by a scroll and never drawn, so a
+// change to it draws nothing again.
+@MainActor
+final class ListPlace {
+    // space names the rows' own space, which scrolls with them.
+    static let space = "rows"
+    // rows holds the frame of each row laid out.
+    var rows: [Int: CGRect] = [:]
+    // shown is the part of the rows' space in the pane, under the filter bar.
+    var shown = CGRect.zero
+
+    // holds reports whether row is in full view.
+    func holds(_ row: Int) -> Bool {
+        guard let frame = rows[row] else { return false }
+        return frame.minY >= shown.minY - 0.5 && frame.maxY <= shown.maxY + 0.5
     }
 }
 

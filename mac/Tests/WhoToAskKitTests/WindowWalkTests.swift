@@ -117,9 +117,7 @@ extension ViewTests {
         }
 
         // heading is the page's title, the topmost thing on it.
-        func heading(_ bench: WindowBench) -> String? {
-            bench.page().max { $0.frame.maxY < $1.frame.maxY }?.words.first
-        }
+        func heading(_ bench: WindowBench) -> String? { bench.heading }
 
         // noMatch is step 6: a question no one matches says so, and Return opens nobody.
         func noMatch(_ bench: WindowBench) async throws {

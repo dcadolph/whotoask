@@ -12,6 +12,13 @@ final class FencedWindow: NSWindow {
     // fenced lists every attempt to show the window or make it key, in order.
     var fenced: [String] = []
 
+    // claimsVisible has the window say it is on the screen while it stays out, since SwiftUI opens a
+    // sheet only on a window that is.
+    var claimsVisible = false
+
+    // isVisible is what claimsVisible says, or the truth.
+    override var isVisible: Bool { claimsVisible || super.isVisible }
+
     // makeKeyAndOrderFront records the attempt and leaves the window out.
     override func makeKeyAndOrderFront(_ sender: Any?) { fenced.append("makeKeyAndOrderFront") }
 
@@ -58,6 +65,9 @@ final class TerminationGuard: NSObject, NSApplicationDelegate {
 enum ScreenFence {
     // stopped names each thing kept off the screen, in order.
     static var stopped: [String] = []
+    // sheets are the sheets open now, each kept off the screen with what its window hears once it
+    // ends, so a test can work one as a person would.
+    static var sheets: [(window: NSWindow, parent: NSWindow, done: ((NSApplication.ModalResponse) -> Void)?)] = []
 
     // up puts the fence up, once, by replacing the calls AppKit shows a window or a dialog through.
     static let up: Void = {
@@ -86,9 +96,35 @@ enum ScreenFence {
                 return NSApplication.ModalResponse.cancel.rawValue
             } as @convention(block) (NSAlert) -> Int)
         }
-        replace(NSWindow.self, "beginSheet:completionHandler:", with: { (_: NSWindow, sheet: NSWindow, _: Any?) in
+        // A text field hands Return to the default button through the app's current event.
+        let current = class_getInstanceMethod(NSApplication.self, #selector(getter: NSApplication.currentEvent))
+            .map(method_getImplementation)
+        replace(NSApplication.self, "currentEvent", with: { (app: NSApplication) in
+            typealias Read = @convention(c) (NSApplication, Selector) -> NSEvent?
+            return MainActor.assumeIsolated { Key.pressing }
+                ?? current.flatMap { unsafeBitCast($0, to: Read.self)(app, Selector(("currentEvent"))) }
+        } as @convention(block) (NSApplication) -> NSEvent?)
+        replace(NSWindow.self, "beginSheet:completionHandler:", with: { (parent: NSWindow, sheet: NSWindow, done: AnyObject?) in
             note("sheet \(type(of: sheet))")
-        } as @convention(block) (NSWindow, NSWindow, Any?) -> Void)
+            let hear = done.map { unsafeBitCast($0, to: (@convention(block) (Int) -> Void).self) }
+            MainActor.assumeIsolated {
+                sheets.append((sheet, parent, hear.map { hear in { hear($0.rawValue) } }))
+            }
+        } as @convention(block) (NSWindow, NSWindow, AnyObject?) -> Void)
+        // A dialog's button ends its sheet through the window the sheet sits on, so each open sheet
+        // names its own.
+        replace(NSWindow.self, "sheetParent", with: { (window: NSWindow) in
+            MainActor.assumeIsolated { sheets.first { $0.window === window }?.parent }
+        } as @convention(block) (NSWindow) -> NSWindow?)
+        replace(NSWindow.self, "isSheet", with: { (window: NSWindow) in
+            MainActor.assumeIsolated { sheets.contains { $0.window === window } }
+        } as @convention(block) (NSWindow) -> Bool)
+        replace(NSWindow.self, "endSheet:", with: { (_: NSWindow, sheet: NSWindow) in
+            MainActor.assumeIsolated { end(sheet, .stop) }
+        } as @convention(block) (NSWindow, NSWindow) -> Void)
+        replace(NSWindow.self, "endSheet:returnCode:", with: { (_: NSWindow, sheet: NSWindow, code: Int) in
+            MainActor.assumeIsolated { end(sheet, NSApplication.ModalResponse(rawValue: code)) }
+        } as @convention(block) (NSWindow, NSWindow, Int) -> Void)
         replace(NSApplication.self, "activateIgnoringOtherApps:", with: { (_: NSApplication, _: Bool) in
             note("activate")
         } as @convention(block) (NSApplication, Bool) -> Void)
@@ -96,6 +132,12 @@ enum ScreenFence {
             note("activate")
         } as @convention(block) (NSApplication) -> Void)
     }()
+
+    // end takes sheet off the open ones and tells its window how it ended.
+    private static func end(_ sheet: NSWindow, _ code: NSApplication.ModalResponse) {
+        guard let at = sheets.firstIndex(where: { $0.window === sheet }) else { return }
+        sheets.remove(at: at).done?(code)
+    }
 
     // note records one thing kept off the screen.
     nonisolated private static func note(_ what: String) {
@@ -121,6 +163,9 @@ struct Key {
     // modifiers are the modifier keys held.
     let modifiers: NSEvent.ModifierFlags
 
+    // pressing is the key event being delivered, which the app reports as its current one.
+    @MainActor static var pressing: NSEvent?
+
     // down is the Down arrow.
     static let down = Key(characters: "\u{F701}", code: 125, modifiers: [.numericPad, .function])
     // up is the Up arrow.
@@ -133,6 +178,35 @@ struct Key {
     static let commandEnter = Key(characters: "\r", code: 36, modifiers: .command)
     // delete is the Delete key.
     static let delete = Key(characters: "\u{7F}", code: 51, modifiers: [])
+
+    // press delivers the key down and up the way NSApplication does for its key window: a Command
+    // key is offered as a key equivalent first, then everything goes through the window.
+    @MainActor
+    func press(in window: NSWindow) {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let event = NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: modifiers,
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
+            ) else { continue }
+            Key.pressing = event
+            defer { Key.pressing = nil }
+            let command = type == .keyDown && modifiers.contains(.command)
+            if command, window.performKeyEquivalent(with: event) { continue }
+            window.sendEvent(event)
+        }
+        settle(0.03)
+    }
+
+    // type presses one key per character of text in window.
+    @MainActor
+    static func type(_ text: String, in window: NSWindow) {
+        for character in text {
+            let code: UInt16 = character == " " ? 49 : 0
+            Key(characters: String(character), code: code, modifiers: []).press(in: window)
+        }
+    }
 }
 
 // Hosted is a view in a fenced window, with what a test needs to drive and read it.
@@ -143,30 +217,11 @@ struct Hosted<V: View> {
     // view is the hosting view.
     let view: NSHostingView<V>
 
-    // press delivers key down and up the way NSApplication does for its key window: a Command
-    // key is offered as a key equivalent first, then everything goes through the window.
-    func press(_ key: Key) {
-        for type in [NSEvent.EventType.keyDown, .keyUp] {
-            guard let event = NSEvent.keyEvent(
-                with: type, location: .zero, modifierFlags: key.modifiers,
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, characters: key.characters,
-                charactersIgnoringModifiers: key.characters, isARepeat: false, keyCode: key.code
-            ) else { continue }
-            let command = type == .keyDown && key.modifiers.contains(.command)
-            if command, window.performKeyEquivalent(with: event) { continue }
-            window.sendEvent(event)
-        }
-        settle(0.03)
-    }
+    // press delivers key down and up to the window.
+    func press(_ key: Key) { key.press(in: window) }
 
     // type presses one key per character of text.
-    func type(_ text: String) {
-        for character in text {
-            let code: UInt16 = character == " " ? 49 : 0
-            press(Key(characters: String(character), code: code, modifiers: []))
-        }
-    }
+    func type(_ text: String) { Key.type(text, in: window) }
 
     // render draws the view at twice its point size.
     func render() throws -> NSBitmapImageRep {
