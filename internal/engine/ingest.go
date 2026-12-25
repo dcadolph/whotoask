@@ -691,6 +691,9 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 		return nil, err
 	}
 	defer unlock()
+	if err := x.Dir.RemoveTemps(); err != nil {
+		return nil, err
+	}
 	if err := call(run.check); err != nil {
 		return nil, err
 	}

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/dcadolph/whotoask/internal/util"
 )
@@ -17,11 +16,11 @@ func PlanWipe(dir Dir) ([]string, error) {
 	var files []string
 	for _, path := range dir.Files() {
 		candidates := []string{path, path + util.LockSuffix}
-		temps, err := filepath.Glob(path + ".tmp-*")
+		found, err := temps(path)
 		if err != nil {
-			return nil, fmt.Errorf("wipe: list temporary files: %w", err)
+			return nil, fmt.Errorf("wipe: %w", err)
 		}
-		candidates = append(candidates, temps...)
+		candidates = append(candidates, found...)
 		for _, c := range candidates {
 			info, err := os.Lstat(c)
 			if err != nil {
