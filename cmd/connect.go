@@ -404,7 +404,7 @@ Sources: org-csv, matters, codeowners, git, slack, teams, github, jira, confluen
 				if !ok {
 					return fmt.Errorf("%w: %q (want %s)", ErrUnknownSource, args[0], strings.Join(specIDs(), ", "))
 				}
-				return runForget(cmd, spec)
+				return runForget(cmd, opts.secrets(), spec)
 			}
 			var chosen *sourceSpec
 			if len(args) == 1 {
@@ -878,27 +878,38 @@ func promptList(ui *prompt.IO, label string) ([]string, error) {
 
 // runForget removes a source's stored credentials from the OS keychain, so a
 // rotated or revoked token does not outlive its welcome. Environment variables
-// are out of reach here, so any still set are named for the user to unset.
-func runForget(cmd *cobra.Command, spec sourceSpec) error {
+// are out of reach here, so any still set are named for the user to unset. A
+// keychain that refuses, as a locked one does, is an error that names what may
+// still be there, never a word that nothing is stored.
+func runForget(cmd *cobra.Command, store *secret.Store, spec sourceSpec) error {
 	ui := prompt.New(cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 	if len(spec.creds) == 0 {
 		ui.Detail("%s uses no credentials; nothing to forget.", spec.title)
 		return nil
 	}
 	removed := 0
+	var stuck []error
 	for _, cf := range spec.creds {
-		if err := secret.Delete(cf.env); err == nil {
+		switch err := store.Delete(cf.env); {
+		case err == nil:
 			removed++
+		case !secret.Absent(err):
+			stuck = append(stuck, fmt.Errorf("%s: %w", cf.env, err))
 		}
 		if os.Getenv(cf.env) != "" {
 			ui.Warn("%s is still set in your environment; unset it yourself.", cf.env)
 		}
 	}
+	if removed > 0 {
+		ui.Success("Removed %d stored credential(s) for %s from the keychain.", removed, spec.title)
+	}
+	if len(stuck) > 0 {
+		return fmt.Errorf("connect: the keychain did not say whether these are gone, so they may still be there. "+
+			"Unlock it and run this again: %w", errors.Join(stuck...))
+	}
 	if removed == 0 {
 		ui.Detail("No stored credentials for %s in the keychain.", spec.title)
-		return nil
 	}
-	ui.Success("Removed %d stored credential(s) for %s from the keychain.", removed, spec.title)
 	return nil
 }
 
