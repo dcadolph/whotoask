@@ -172,6 +172,7 @@ extension ViewTests {
             defer { bench.close() }
             try await bench.go(.people)
             #expect(await waitFor { bench.person.risk != nil && bench.heading == bench.person.detail?.name })
+            #expect(await waitFor { !bench.text().contains("Reading the record…") })
             let id = try #require(bench.person.detail?.id)
             let before = bench.text()
             bench.reads.held = [id]
