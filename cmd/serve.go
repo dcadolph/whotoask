@@ -473,24 +473,28 @@ func modeReadiness(
 	modes := map[string]web.ModeInfo{
 		"keyword": {Ready: true, Hint: "Matches your exact words, with typo tolerance. Always available."},
 	}
-	if ix.HasEmbeddings() {
+	const semantic = "Matches by meaning, so \"failed payments\" can find \"billing retries\". "
+	switch host := remoteHost(cfg.ollamaURL); {
+	case ix.HasEmbeddings() && host == "":
+		modes["semantic"] = web.ModeInfo{Ready: true, Hint: semantic + "Uses this index's local embeddings."}
+	case ix.HasEmbeddings() && pol.Mode() != policy.Open:
+		modes["semantic"] = web.ModeInfo{Ready: false, Hint: semantic + remoteDenied(pol, host)}
+	case ix.HasEmbeddings():
 		modes["semantic"] = web.ModeInfo{
 			Ready: true,
-			Hint: "Matches by meaning, so \"failed payments\" can find \"billing retries\". " +
-				"Uses this index's local embeddings.",
+			Hint:  semantic + "To do that it sends your question to " + host + ", which is not this computer.",
 		}
-	} else {
+	default:
 		modes["semantic"] = web.ModeInfo{
 			Ready: false,
-			Hint: "Matches by meaning, so \"failed payments\" can find \"billing retries\". " +
-				"This index has none yet: rebuild it with whotoask index --embed (uses local Ollama).",
+			Hint:  semantic + "This index has none yet: rebuild it with whotoask index --embed (uses local Ollama).",
 		}
 	}
 
 	providers := map[string]web.ModeInfo{
-		"ollama":    ollamaReadiness(ctx, cfg),
+		"ollama":    ollamaReadiness(ctx, pol, cfg),
 		"anthropic": cloudReadiness(pol, "Claude", engine.AnthropicKeyEnv),
-		"openai":    cloudReadiness(pol, "ChatGPT", engine.OpenAIKeyEnv),
+		"openai":    openAIReadiness(pol, cfg),
 		"gemini":    cloudReadiness(pol, "Gemini", engine.GeminiKeyEnv),
 	}
 	provider := cfg.provider
@@ -543,8 +547,63 @@ func demoModeHints(r web.ModesReport) web.ModesReport {
 	return r
 }
 
-// ollamaReadiness live-probes the local Ollama server.
-func ollamaReadiness(ctx context.Context, cfg webConfig) web.ModeInfo {
+// remoteHost returns the host of a model server at raw when it is not this machine,
+// and nothing when it is or raw names no host.
+func remoteHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || engine.IsLoopbackHost(u.Hostname()) {
+		return ""
+	}
+	return u.Hostname()
+}
+
+// remoteDenied says why a model server on another host is off under pol. It gets
+// profiles as they are, so only the open policy allows one.
+func remoteDenied(pol policy.Policy, host string) string {
+	return "Its model server, " + host + ", is not this computer, and the " + pol.Mode().String() +
+		" policy does not allow that. Restart serve with --policy open to allow it."
+}
+
+// remoteReady describes a model server on another host under the open policy: what it
+// does and what it is sent.
+func remoteReady(host string) web.ModeInfo {
+	return web.ModeInfo{
+		Ready: true,
+		Hint: "A model on " + host + ", which is not this computer, sets the order of the matches. " +
+			"It gets your question and the matches' profiles, names and emails included. " +
+			"The summary is still written locally.",
+	}
+}
+
+// openAIReadiness describes the openai provider: ChatGPT, or the compatible server
+// --openai-url names, which needs no key and, on this machine, no policy.
+func openAIReadiness(pol policy.Policy, cfg webConfig) web.ModeInfo {
+	if cfg.openaiURL == "" {
+		return cloudReadiness(pol, "ChatGPT", engine.OpenAIKeyEnv)
+	}
+	switch host := remoteHost(cfg.openaiURL); {
+	case host == "":
+		return web.ModeInfo{
+			Ready: true,
+			Hint: "The model server on this machine sets the order of the matches. " +
+				"The summary is still written locally, and nothing leaves your computer.",
+		}
+	case pol.Mode() != policy.Open:
+		return web.ModeInfo{Ready: false, Hint: remoteDenied(pol, host)}
+	default:
+		return remoteReady(host)
+	}
+}
+
+// ollamaReadiness live-probes the local Ollama server. One on another host is not
+// probed: it is off unless the policy is open, and then its host is named.
+func ollamaReadiness(ctx context.Context, pol policy.Policy, cfg webConfig) web.ModeInfo {
+	if host := remoteHost(cfg.ollamaURL); host != "" {
+		if pol.Mode() != policy.Open {
+			return web.ModeInfo{Ready: false, Hint: remoteDenied(pol, host)}
+		}
+		return remoteReady(host)
+	}
 	model := cfg.model
 	if model == "" {
 		model = "llama3.1"
