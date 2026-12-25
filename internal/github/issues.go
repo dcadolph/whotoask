@@ -29,8 +29,8 @@ type Issue struct {
 // IsPullRequest reports whether this issue is really a pull request.
 func (i Issue) IsPullRequest() bool { return len(i.PullRequest) > 0 }
 
-// Author returns the issue author's login.
-func (i Issue) Author() string { return i.User.Login }
+// Author returns the issue author's login, empty when an automation opened it.
+func (i Issue) Author() string { return i.User.person() }
 
 // LabelNames returns the label names.
 func (i Issue) LabelNames() []string { return labelNames(i.Labels) }
