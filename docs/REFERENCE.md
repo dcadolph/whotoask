@@ -167,8 +167,13 @@ between is lost. A channel or repository with no position yet, such as a channel
 the bot was just invited to, is read over the whole window the first time it is
 seen. A full read that could not read something the index holds does not replace
 the source. It adds what is new elsewhere, and the full read is tried again a day
-later. Once that repository or channel has been out of reach for a week, the full
-read goes ahead without it.
+later. Once a repository or channel has been out of reach for a week, or full
+reads have been put off for a week in a row, the full read goes ahead without
+what it could not read.
+
+A git refresh reads a repository in full when its history was rewritten, or after
+an update that changed what is read. That read takes the newest `--max-commits`
+commits, so older ones that earlier refreshes had added leave the index.
 
 An item edited after it was read is counted again on each edit, so a `--merge`
 run reads the source in full once the last full read is more than seven days
@@ -1263,7 +1268,7 @@ Everything lives under `--data-dir` (default `~/.whotoask`):
 
 | File            | What it holds                                                                    |
 | --------------- | -------------------------------------------------------------------------------- |
-| `index.json`    | The graph, channel topics, search terms, embeddings, and aliases. No message text. |
+| `index.json`    | The graph, channel topics, search terms, embeddings, aliases, and the half-life its weights were worked out with. No message text. |
 | `feedback.json` | Votes and the queries behind them, kept apart so they survive re-indexing. Encrypted with the same key as the index. |
 | `changes.json`  | Who and what joined or left in each of the last 100 index runs that changed anything, stamped with the run's time. A first index logs nothing. Encrypted with the same key as the index. |
 | `episodes.json` | Past conversations: who took part, where, when, the link back, and matched terms. Written by `whotoask index --episodes`, and by `whotoask connect`, which records conversations as a matter of course. Holds the words themselves only after an `--archive` index. Encrypted with the same key as the index. |

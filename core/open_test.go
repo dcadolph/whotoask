@@ -9,6 +9,7 @@ import (
 
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/keyring"
+	"github.com/dcadolph/whotoask/internal/util"
 	"github.com/dcadolph/whotoask/internal/vault"
 )
 
@@ -91,6 +92,67 @@ func TestOpenCleansWhatAnEarlierVersionStored(t *testing.T) {
 			}
 			if got := h.loaded.eng.Status(time.Now()).People; got != len(before.Graph.People) {
 				t.Errorf("people = %d after the clean, want %d", got, len(before.Graph.People))
+			}
+		})
+	}
+}
+
+// TestOpenNeverWaits checks that an index another run is writing opens at once and
+// shows no credential an earlier version stored, and that the files are cleaned the
+// next time nobody holds them.
+func TestOpenNeverWaits(t *testing.T) {
+	key, err := keyring.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, key := range map[string]string{"plain": "", "sealed": key} {
+		t.Run(name, func(t *testing.T) {
+			codec, err := keyCodec(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := index521(t, codec)
+			unlock, err := util.LockFile(dir.Index() + util.LockSuffix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opened := make(chan *Handle, 1)
+			go func() {
+				h, err := Open(string(dir), key)
+				if err != nil {
+					t.Errorf("Open: %v", err)
+				}
+				opened <- h
+			}()
+			var h *Handle
+			select {
+			case h = <-opened:
+			case <-time.After(10 * time.Second):
+				unlock()
+				<-opened
+				t.Fatal("Open waited for the run that holds the index")
+			}
+			for _, ask := range []func(string, int) (string, error){h.Ask, h.Search} {
+				for _, query := range []string{openedKey, "billing", "rotate"} {
+					out, err := ask(query, 10)
+					if err != nil {
+						t.Fatalf("%q: %v", query, err)
+					}
+					if shown := strings.ReplaceAll(strings.ToLower(out), `"query":"`+openedKey+`"`, ""); strings.Contains(shown, openedKey) {
+						t.Errorf("%q shows the credential: %s", query, out)
+					}
+				}
+			}
+			unlock()
+			if _, err := Open(string(dir), key); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(dir.Index())
+			if err == nil && codec != nil {
+				raw, err = codec.Decode(raw)
+			}
+			if err != nil || strings.Contains(strings.ToLower(string(raw)), openedKey) {
+				t.Errorf("the next open left the credential in the file: %v", err)
 			}
 		})
 	}

@@ -238,6 +238,7 @@ func load(st *engine.Store) (*loaded, error) {
 	if err != nil {
 		return nil, openError(st.Dir().Index(), st.Codec(), err)
 	}
+	st.CleanIndex(ix)
 	eng := engine.New(ix, policy.Default())
 	fb, err := st.LoadFeedback()
 	if err != nil {
@@ -248,6 +249,7 @@ func load(st *engine.Store) (*loaded, error) {
 	if err != nil {
 		return nil, openError(st.Dir().Episodes(), st.Codec(), err)
 	}
+	st.CleanEpisodes(eps)
 	return &loaded{eng: eng, episodes: eps}, nil
 }
 

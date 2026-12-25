@@ -288,7 +288,7 @@ func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 	if !ok {
 		return fmt.Errorf("%w: %q (want %s)", ErrUnknownSource, req.Source, SourceNames())
 	}
-	x.scrubStored(&req)
+	stored := x.scrubStored(true)
 	quiet := req.Source == "git" && !req.Full
 	for range maxReads {
 		err := x.indexOnce(ctx, req, spec, had, quiet)
@@ -299,6 +299,12 @@ func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 			fmt.Fprintf(x.log(), "%s: the index no longer holds what was read before, so this reads all of it\n", req.Source)
 			req.Full = true
 		default:
+			if err == nil && !stored {
+				// This version wrote all there is, so there is nothing to look over.
+				if err := x.markScrubbed(); err != nil {
+					x.scrubFailed(err)
+				}
+			}
 			return err
 		}
 	}

@@ -161,7 +161,7 @@ func runForgetPerson(cmd *cobra.Command, opts *options, query string, yes bool) 
 	} else if !loadedAt.IsZero() {
 		return engine.ErrSample
 	}
-	ix, err := opts.loadIndex(cmd)
+	ix, err := opts.openIndex(cmd)
 	if err != nil {
 		return noIndexError(err)
 	}
@@ -185,7 +185,7 @@ func runForgetPerson(cmd *cobra.Command, opts *options, query string, yes bool) 
 	// The conversations load first, so a store sealed under a passphrase of
 	// its own can still be asked for, and the store is taken after it so a
 	// passphrase entered to load the index seals everything under that key.
-	store, err := opts.loadEpisodes(cmd)
+	store, err := opts.openEpisodes(cmd)
 	if err != nil {
 		return err
 	}

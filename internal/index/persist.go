@@ -64,6 +64,11 @@ type snapshot struct {
 	// BuiltAt is when the index was last written, so a reader can tell how stale
 	// it is without re-running an index.
 	BuiltAt time.Time `json:"built_at,omitempty"`
+	// HalfLife is the age at which a dated record's weight halves, zero or negative
+	// for none. Every weight here was worked out with it, so a rebuild that reads no
+	// source has to use it again. It is missing from an index saved before it was
+	// recorded.
+	HalfLife *time.Duration `json:"half_life,omitempty"`
 }
 
 // sourcesSnapshot is the sidecar that holds the raw records per source, read
@@ -138,6 +143,10 @@ func (ix *Index) Save(path string, opts ...Option) error {
 	// lock itself, since flock on a second descriptor blocks even within one
 	// process. A crash between the two renames still leaves a torn pair with
 	// nobody holding any lock, which is why LoadSources checks the counts.
+	var halfLife *time.Duration
+	if ix.halfLifeKnown {
+		halfLife = &ix.halfLife
+	}
 	snap := snapshot{
 		Schema:          snapshotSchema,
 		Graph:           ix.Graph,
@@ -152,6 +161,7 @@ func (ix *Index) Save(path string, opts ...Option) error {
 		Joins:           ix.joins,
 		SourceCounts:    ix.sourceCounts,
 		BuiltAt:         ix.stamp(),
+		HalfLife:        halfLife,
 	}
 	main, err := encodeFile(path, snap, cfg.codec)
 	if err != nil {
@@ -269,6 +279,9 @@ func Load(path string, opts ...Option) (*Index, error) {
 		joins:        snap.Joins,
 		halfLife:     DefaultHalfLife,
 		now:          cfg.now,
+	}
+	if snap.HalfLife != nil {
+		ix.SetHalfLife(*snap.HalfLife)
 	}
 	ix.resolver.Restore(snap.Aliases)
 	if ix.Graph == nil {

@@ -1549,7 +1549,7 @@ func TestWipe(t *testing.T) {
 		WantRemoved int
 		WantHosts   bool
 	}{{ // Test 0: Everything an index wrote goes, then the directory.
-		WantRemoved: 5,
+		WantRemoved: 7,
 	}, { // Test 1: A symlink at a kept path stops the wipe.
 		Symlink: true, WantMsg: "not a regular file",
 	}, { // Test 2: A source that contacted a host leaves a host log, and the wipe takes it too.

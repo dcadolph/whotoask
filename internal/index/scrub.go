@@ -4,9 +4,13 @@
 package index
 
 import (
+	"maps"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/dcadolph/whotoask/internal/connector"
+	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/text"
 )
 
@@ -58,9 +62,82 @@ func (ix *Index) ScrubStored() bool {
 	if !ix.scrubHeld() {
 		return false
 	}
+	// Everybody's weight is worked out as it was when the index was built, so the
+	// clean moves nobody up or down.
+	now := ix.now
+	if !ix.builtAt.IsZero() {
+		ix.now = func() time.Time { return ix.builtAt }
+	}
 	ix.rebuild()
+	ix.now = now
 	ix.keepBuiltAt = true
 	return true
+}
+
+// DropSources lets go of the source records, as in an index loaded to answer
+// questions, so a save leaves the ones on disk alone.
+func (ix *Index) DropSources() { ix.sources = nil }
+
+// StripStored takes the credentials an earlier version stored out of the loaded
+// index itself, for when its source records cannot be read and it cannot be
+// rebuilt. Nothing it leaves shows or matches one. It is for answering questions
+// only: ScrubStored cleans what is saved.
+func (ix *Index) StripStored() {
+	seen := make(secretTopics)
+	gone := make(map[model.ID]bool)
+	words := make(map[string]bool)
+	note := func(topic string) bool {
+		if !seen.holds(topic) {
+			return false
+		}
+		gone[topicID(topic)] = true
+		for _, tok := range tokenize(topic) {
+			words[stem(tok)] = strings.ContainsAny(tok, "0123456789") || words[stem(tok)]
+		}
+		return true
+	}
+	scrub := func(s *string) { *s, _ = text.Scrub(*s) }
+	for _, pt := range ix.texts {
+		pt.Topics = slices.DeleteFunc(pt.Topics, note)
+		for i := range pt.Titles {
+			scrub(&pt.Titles[i])
+		}
+	}
+	for _, ct := range ix.channelTexts {
+		ct.Topics = slices.DeleteFunc(ct.Topics, note)
+		scrub(&ct.Topic)
+	}
+	for id, topic := range ix.Graph.Topics {
+		if note(string(id)) || note(topic.Name) {
+			gone[id] = true
+		}
+	}
+	drop := func(id model.ID) bool { return gone[id] }
+	for id := range gone {
+		delete(ix.Graph.Topics, id)
+		delete(ix.topicVecs, id)
+	}
+	for _, topic := range ix.Graph.Topics {
+		maps.DeleteFunc(topic.Near, func(id model.ID, _ model.Tie) bool { return gone[id] })
+	}
+	for _, p := range ix.Graph.People {
+		scrub(&p.Title)
+		for _, held := range []map[model.ID]float64{p.Topics, p.Recent, p.Direct, p.Stated} {
+			maps.DeleteFunc(held, func(id model.ID, _ float64) bool { return gone[id] })
+		}
+		maps.DeleteFunc(p.Quiet, func(id model.ID, _ bool) bool { return gone[id] })
+		p.Owns = slices.DeleteFunc(p.Owns, drop)
+	}
+	for _, ch := range ix.Graph.Channels {
+		scrub(&ch.Topic)
+		maps.DeleteFunc(ch.Topics, func(id model.ID, _ float64) bool { return gone[id] })
+	}
+	for _, postings := range []map[string]map[model.ID]float64{ix.postings, ix.channelPostings} {
+		maps.DeleteFunc(postings, func(term string, _ map[model.ID]float64) bool {
+			return words[term] || text.IsSecretTerm(term)
+		})
+	}
+	ix.refreshStats()
 }
 
 // secretTopics remembers which topics hold a credential, since a record repeats

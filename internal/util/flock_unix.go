@@ -3,6 +3,7 @@
 package util
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,9 +19,22 @@ const LockSuffix = ".lock"
 // returns a function that releases the lock and closes the file. A holder may
 // delete the lock file, as a wipe does, so a lock won on a file no longer at path
 // guards nothing and is taken again on the file that is.
-func LockFile(path string) (func(), error) {
+func LockFile(path string) (func(), error) { return lockFile(path, syscall.LOCK_EX) }
+
+// TryLockFile takes the lock LockFile takes without waiting for it, and reports
+// false when somebody else holds it.
+func TryLockFile(path string) (unlock func(), ok bool, err error) {
+	unlock, err = lockFile(path, syscall.LOCK_EX|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil, false, nil
+	}
+	return unlock, err == nil, err
+}
+
+// lockFile takes the lock on path as how says.
+func lockFile(path string, how int) (func(), error) {
 	for {
-		unlock, current, err := tryLock(path)
+		unlock, current, err := lockOnce(path, how)
 		if err != nil || current {
 			return unlock, err
 		}
@@ -28,9 +42,9 @@ func LockFile(path string) (func(), error) {
 	}
 }
 
-// tryLock waits for the lock on path once and reports whether the file it locked
-// is still the one at path.
-func tryLock(path string) (unlock func(), current bool, err error) {
+// lockOnce takes the lock on path once and reports whether the file it locked is
+// still the one at path.
+func lockOnce(path string, how int) (unlock func(), current bool, err error) {
 	// The directory has to exist before the lock file can. A lock taken around
 	// a store's first write runs before anything has created the data
 	// directory, so opening the lock failed and the first index of a fresh
@@ -45,7 +59,7 @@ func tryLock(path string) (unlock func(), current bool, err error) {
 	if err != nil {
 		return nil, false, fmt.Errorf("util: open lock: %w", err)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := syscall.Flock(int(f.Fd()), how); err != nil {
 		_ = f.Close()
 		return nil, false, fmt.Errorf("util: lock: %w", err)
 	}

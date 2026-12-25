@@ -241,7 +241,7 @@ func rewriteIndex(cmd *cobra.Command, opts *options, w io.Writer, codec vault.Co
 		fmt.Fprintln(w, already)
 		return nil
 	}
-	ix, err := opts.loadIndex(cmd)
+	ix, err := opts.openIndex(cmd)
 	if err != nil {
 		return err
 	}
@@ -446,7 +446,7 @@ func sealEpisodes(cmd *cobra.Command, opts *options, w io.Writer) error {
 		fmt.Fprintln(w, "conversations are already encrypted")
 		return nil
 	}
-	store, err := opts.loadEpisodes(cmd)
+	store, err := opts.openEpisodes(cmd)
 	if err != nil {
 		return err
 	}
@@ -471,7 +471,7 @@ func openEpisodes(cmd *cobra.Command, opts *options, w io.Writer) error {
 		fmt.Fprintln(w, "conversations are already plain JSON")
 		return nil
 	}
-	store, err := opts.loadEpisodes(cmd)
+	store, err := opts.openEpisodes(cmd)
 	if err != nil {
 		return err
 	}
