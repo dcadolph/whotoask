@@ -59,6 +59,12 @@ func newFeedbackRecordCmd(opts *options) *cobra.Command {
 			if notHelpful {
 				vote = feedback.NotHelpful
 			}
+			if person != "" {
+				var err error
+				if person, err = votedPerson(cmd, opts, person); err != nil {
+					return err
+				}
+			}
 			store, err := opts.loadFeedback()
 			if err != nil {
 				return err
@@ -79,12 +85,41 @@ func newFeedbackRecordCmd(opts *options) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&person, "person", "", "Person identifier from the answer.")
+	f.StringVar(&person, "person", "", "Person from the answer, by name, email, or id.")
 	f.StringVar(&channel, "channel", "", "Channel name from the answer.")
 	f.StringVar(&comment, "comment", "", "Optional note explaining a vote on a channel.")
 	f.BoolVar(&helpful, "helpful", false, "The result answered the question.")
 	f.BoolVar(&notHelpful, "not-helpful", false, "The result was wrong for the question.")
 	return cmd
+}
+
+// votedPerson returns the id of the one person in the index that query names, the
+// form a vote needs to reach the answers. The answer shows a person by name, so a
+// name works here too. It refuses a query that names nobody, since that vote would
+// change nothing, and one that names several. With no index there is nothing to
+// check against, so the query stays as given.
+func votedPerson(cmd *cobra.Command, opts *options, query string) (string, error) {
+	if !indexExists(opts) {
+		return query, nil
+	}
+	ix, err := opts.loadIndex(cmd)
+	if err != nil {
+		return "", noIndexError(err)
+	}
+	people := ix.FindPeople(query)
+	switch len(people) {
+	case 0:
+		return "", fmt.Errorf("%w: no person in the index matches %q. Give the name as the answer shows it, "+
+			"or an email or id", ErrBadArgs, query)
+	case 1:
+		return string(people[0].ID), nil
+	}
+	ids := make([]string, 0, len(people))
+	for _, p := range people {
+		ids = append(ids, "  "+render.EscapeControls(string(p.ID)))
+	}
+	return "", fmt.Errorf("%w: %q names %d people. Give the id of the one you mean:\n%s",
+		ErrBadArgs, query, len(people), strings.Join(ids, "\n"))
 }
 
 // newFeedbackListCmd builds the list subcommand. It lists votes by question and
@@ -135,13 +170,22 @@ func newFeedbackClearCmd(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if removed == 0 && filter.Person != "" {
+				// The votes are kept under the person's id, so a name is tried as one.
+				if id, err := votedPerson(cmd, opts, filter.Person); err == nil {
+					filter.Person = id
+					if removed, err = store.Clear(filter); err != nil {
+						return err
+					}
+				}
+			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "cleared %d votes\n", removed)
 			return nil
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&filter.Query, "query", "", "Match votes for this exact question.")
-	f.StringVar(&filter.Person, "person", "", "Match votes on this person identifier.")
+	f.StringVar(&filter.Person, "person", "", "Match votes on this person, by name, email, or id.")
 	f.StringVar(&filter.Channel, "channel", "", "Match votes on this channel name.")
 	f.BoolVar(&all, "all", false, "Clear every recorded vote.")
 	return cmd
