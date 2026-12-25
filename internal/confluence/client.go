@@ -4,6 +4,7 @@
 package confluence
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -415,13 +416,17 @@ const searchWindow = 50
 const maxSearchRequests = 2000
 
 // searchCQL reads pages through the v1 content search, paginating in windows
-// of searchWindow. A non-positive max returns all matches. It expands the
+// of searchWindow. Cloud pages by the cursor in the link to the next window, and
+// Server and Data Center by the offset of the first result. A page that comes
+// back in two windows is kept once. A non-positive max returns all matches. It expands the
 // space, labels, creator, and last editor inline, which is what the v2 path
 // reassembles by hand from separate endpoints. A read cut short by max or by
 // the request bound returns what it has alongside ErrTruncated, so the caller
 // can warn rather than index a partial wiki as whole.
 func (c *Client) searchCQL(ctx context.Context, cql string, max int) ([]Page, error) {
 	var all []Page
+	seen := make(map[string]bool)
+	follow := ""
 	for start, requests := 0, 0; ; requests++ {
 		if requests >= maxSearchRequests {
 			return all, fmt.Errorf("%w after %d result windows", ErrTruncated, requests)
@@ -440,11 +445,23 @@ func (c *Client) searchCQL(ctx context.Context, cql string, max int) ([]Page, er
 			"expand": {"space,metadata.labels,history,version,body.storage"},
 		}
 		var resp searchResponse
-		if err := c.get(ctx, c.searchPath, params, &resp); err != nil {
+		if err := c.getRaw(ctx, cmp.Or(follow, c.searchPath+"?"+params.Encode()), &resp); err != nil {
 			return nil, err
 		}
-		all = append(all, resp.Results...)
+		before := len(all)
+		for _, p := range resp.Results {
+			if p.ID == "" || !seen[p.ID] {
+				seen[p.ID] = true
+				all = append(all, p)
+			}
+		}
 		c.progress.Report(len(all))
+		if len(resp.Results) > 0 && len(all) == before {
+			return all, fmt.Errorf("%w: the site sent the same pages twice", ErrTruncated)
+		}
+		if max > 0 && len(all) > max {
+			return all[:max], fmt.Errorf("%w after %d pages read", ErrTruncated, max)
+		}
 		// The window advances by the window the server used, not by what came
 		// back: permission filtering shrinks a page after the window is cut, so
 		// a short page does not mean the results are over, and advancing by the
@@ -453,20 +470,48 @@ func (c *Client) searchCQL(ctx context.Context, cql string, max int) ([]Page, er
 		// used, and advancing by the wider request would skip every row
 		// between the two. The server says whether more exist through the next
 		// link; a response without one falls back to the size heuristic for
-		// servers old enough to omit it.
+		// servers old enough to omit it, which Cloud never does.
 		step := limit
 		if resp.Limit > 0 && resp.Limit < limit {
 			step = resp.Limit
 		}
 		start += step
-		if resp.Links.Next == "" && (resp.Size == 0 || resp.Size < step) {
+		if resp.Links.Next == "" && (c.cloud || resp.Size == 0 || resp.Size < step) {
 			break
 		}
+		follow = c.cursorLink(resp.Links.Next, params)
 		if max > 0 && len(all) >= max {
 			return all, fmt.Errorf("%w after %d pages read", ErrTruncated, len(all))
 		}
 	}
 	return all, nil
+}
+
+// cursorLink returns the path and query of the next search window when next
+// pages by a cursor, as Cloud's links do, and empty when it does not, so the
+// caller pages by offset. The link is kept as the site wrote it, since its cursor
+// is opaque, with the /wiki context Cloud leaves off and whichever of the query,
+// the expansions, and the window it does not repeat. A link that leaves the
+// site's own host is not followed.
+func (c *Client) cursorLink(next string, params url.Values) string {
+	u, err := url.Parse(next)
+	if err != nil || !c.cloud || !u.Query().Has("cursor") {
+		return ""
+	}
+	if u.Host != "" && !strings.HasPrefix(next, c.baseURL+"/") {
+		return ""
+	}
+	link := "/" + strings.TrimPrefix(u.EscapedPath(), "/")
+	if !strings.HasPrefix(link, "/wiki/") {
+		link = "/wiki" + link
+	}
+	link += "?" + u.RawQuery
+	for _, name := range []string{"cql", "expand", "limit"} {
+		if !u.Query().Has(name) {
+			link += "&" + name + "=" + url.QueryEscape(params.Get(name))
+		}
+	}
+	return link
 }
 
 // v2Page decodes one page from the Cloud v2 pages endpoint, which names people

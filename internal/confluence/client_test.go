@@ -453,3 +453,66 @@ func TestWhoami(t *testing.T) {
 		})
 	}
 }
+
+// TestCloudSearchFollowsTheCursor verifies a Cloud search reads every window by
+// the cursor in the link to the next one, with the expansions kept, whether or
+// not the link names them or the site's context path. A link to another host is
+// never asked, and a site that pages by offset still reads whole.
+func TestCloudSearchFollowsTheCursor(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Want    error
+		Next    string
+		WantIDs string
+		Max     int
+		Offset  bool
+	}{{ // Test 0: The link Cloud documents, relative to its context path.
+		Next: "/rest/api/content/search?cql=x&limit=50&cursor=C%s", WantIDs: "1 2 3",
+	}, { // Test 1: A link that holds the context path.
+		Next: "/wiki/rest/api/content/search?cql=x&cursor=C%s", WantIDs: "1 2 3",
+	}, { // Test 2: A whole address on the site's own host.
+		Next: "SITE/wiki/rest/api/content/search?cursor=C%s", WantIDs: "1 2 3",
+	}, { // Test 3: A cap stops the read and says so.
+		Next: "/rest/api/content/search?cursor=C%s", Max: 2, WantIDs: "1 2", Want: ErrTruncated,
+	}, { // Test 4: A link with no cursor pages by offset.
+		Next: "/rest/api/content/search?start=%s", Offset: true, WantIDs: "1 2 3",
+	}, { // Test 5: A link to another host is not followed, and the repeat is not counted.
+		Next: "https://elsewhere.example/wiki/rest/api/content/search?cursor=C%s", WantIDs: "1", Want: ErrTruncated,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if r.URL.Path != "/wiki/rest/api/content/search" || !strings.Contains(q.Get("expand"), "body.storage") {
+					t.Errorf("asked %s, want the content search with page bodies", r.URL)
+				}
+				// Three windows holding one visible page each.
+				window := 1
+				if c := q.Get("cursor"); c != "" {
+					window, _ = strconv.Atoi(strings.TrimPrefix(c, "C"))
+				} else if start, _ := strconv.Atoi(q.Get("start")); test.Offset {
+					window = start/searchWindow + 1
+				}
+				next := ""
+				if window < 3 {
+					next = strings.Replace(fmt.Sprintf(test.Next, strconv.Itoa(window+1)), "SITE", srv.URL, 1)
+				}
+				fmt.Fprintf(w, `{"results":[{"id":"%d"}],"size":1,"limit":50,"_links":{"next":%q}}`, window, next)
+			}))
+			t.Cleanup(srv.Close)
+			pages, err := New(srv.URL, "a@x.com", "t").Pages(context.Background(), Query{CQL: "type = page", Max: test.Max})
+			if !errors.Is(err, test.Want) {
+				t.Errorf("err = %v, want %v", err, test.Want)
+			}
+			ids := make([]string, 0, len(pages))
+			for _, p := range pages {
+				ids = append(ids, p.ID)
+			}
+			if got := strings.Join(ids, " "); got != test.WantIDs {
+				t.Errorf("pages = %s, want %s", got, test.WantIDs)
+			}
+		})
+	}
+}
