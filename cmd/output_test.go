@@ -24,3 +24,18 @@ func TestJSONHumanContradiction(t *testing.T) {
 		t.Errorf("--human alone: %v", err)
 	}
 }
+
+// TestEmptyListsPrintAsLists checks that a command with nothing to list prints an empty
+// JSON list, which a script can walk, and not null.
+func TestEmptyListsPrintAsLists(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	csv := writeOrgCSV(t, dir)
+	runSteps(t, dir, []cmdStep{
+		{Args: []string{"index", "--source", "org-csv", "--file", csv}},
+		{Args: []string{"fact", "list", "--json"}, WantOut: "[]"},
+		{Args: []string{"identity", "--json"}, WantOut: `"people":[]`},
+		{Args: []string{"identity", "nobody", "--json"}, WantOut: `"people":[]`},
+		{Args: []string{"identity", "--unlinked", "--json"}, WantOut: `"owners":[]`},
+	})
+}
