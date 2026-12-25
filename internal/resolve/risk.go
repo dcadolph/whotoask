@@ -108,6 +108,10 @@ type TopicRisk struct {
 	// Closed is how many people on record for the subject have a closed
 	// account, counted before Experts is cut short.
 	Closed int `json:"closed,omitempty"`
+	// LeadOnRecord is the lead as the arithmetic reads them, kept before Experts
+	// is cut. The lead is not always among the largest holders, and reading them
+	// off the shortened list lost that they had stopped.
+	LeadOnRecord RiskExpert `json:"-"`
 	// Cover holds the active people on record, by name, when there are two or
 	// fewer of them. It is kept whole before Experts is cut, because an active
 	// person with a small share could otherwise fall off a list led by people
@@ -133,11 +137,14 @@ func (t TopicRisk) LeadDeactivated() bool {
 	return ok && e.Deactivated
 }
 
-// leadEntry returns the lead's entry in Experts, and false when the subject
-// has no lead or the shortened list does not hold them.
+// leadEntry returns what the record says of the lead, and false when the
+// subject has no lead or nothing about them was kept.
 func (t TopicRisk) leadEntry() (RiskExpert, bool) {
 	if t.LeadID == "" {
 		return RiskExpert{}, false
+	}
+	if t.LeadOnRecord.ID == t.LeadID {
+		return t.LeadOnRecord, true
 	}
 	for _, e := range t.Experts {
 		if e.ID == t.LeadID {
@@ -162,6 +169,10 @@ const expertsShown = 5
 func (t TopicRisk) SoleHolder() (RiskExpert, bool) {
 	if len(t.Experts) == 1 {
 		return t.Experts[0], true
+	}
+	// The active people are counted and kept before the list is cut short.
+	if t.Active == 1 && len(t.Cover) == 1 {
+		return t.Cover[0], true
 	}
 	// A full list may have been cut short, and the people cut could be active.
 	if len(t.Experts) >= expertsShown {
@@ -244,6 +255,11 @@ func Risk(ix *index.Index, limit int) []TopicRisk {
 	lead := leads(ix)
 	var out []TopicRisk
 	for topic, people := range byTopic {
+		// Every name the subject goes by, so work under any of them counts.
+		names := []model.ID{model.ID(topic)}
+		for alias := range aliases[topic] {
+			names = append(names, model.ID(alias))
+		}
 		var total float64
 		ranked := make([]weighed, 0, len(people))
 		for _, id := range slices.Sorted(maps.Keys(people)) {
@@ -252,7 +268,7 @@ func Risk(ix *index.Index, limit int) []TopicRisk {
 			ranked = append(ranked, weighed{
 				RiskExpert: RiskExpert{
 					ID: string(id), Name: personName(ix, id),
-					Quiet:       hasMovedOn(ix, id, model.ID(topic)),
+					Quiet:       hasMovedOn(ix, id, names...),
 					Deactivated: isDeactivated(ix, id),
 					Declared:    !worked[topic][id],
 				},
@@ -292,19 +308,23 @@ func Risk(ix *index.Index, limit int) []TopicRisk {
 		}
 		active, cover := activeOnRecord(experts)
 		listedPeople, declared := listed(experts)
+		leadName, leadID := "", ""
+		var leading RiskExpert
+		if who := lead[model.ID(topic)]; who != "" {
+			leadName, leadID = personName(ix, who), string(who)
+			if i := slices.IndexFunc(experts, func(e RiskExpert) bool { return e.ID == leadID }); i >= 0 {
+				leading = experts[i]
+			}
+		}
 		if len(experts) > expertsShown {
 			experts = experts[:expertsShown]
 		}
 		includes := slices.Sorted(maps.Keys(aliases[topic]))
-		leadName, leadID := "", ""
-		if who := lead[model.ID(topic)]; who != "" {
-			leadName, leadID = personName(ix, who), string(who)
-		}
 		out = append(out, TopicRisk{
 			Topic: topic, Level: concentrated, Concentration: ranked[0].share, BusFactor: bus,
 			Weight: total, Experts: experts, Includes: includes,
 			Lead: leadName, LeadID: leadID, People: listedPeople, Declared: declared,
-			Active: active, Closed: len(people) - active, Cover: cover,
+			Active: active, Closed: len(people) - active, Cover: cover, LeadOnRecord: leading,
 		})
 	}
 	demoteSlightSubjects(out)
@@ -546,18 +566,18 @@ func topicsByWeight(risks []TopicRisk) []string {
 	return out
 }
 
-// hasMovedOn reports whether somebody holds a subject but has stopped working
-// on it, by the rule Person.QuietOn gives every view. A deactivated person has
-// moved on from everything they hold.
-func hasMovedOn(ix *index.Index, id model.ID, topic model.ID) bool {
+// hasMovedOn reports whether somebody holds a subject under any of its names
+// but has stopped working on it under all of them, by the rule Person.QuietOn
+// gives every view. A deactivated person has moved on from everything they hold.
+func hasMovedOn(ix *index.Index, id model.ID, names ...model.ID) bool {
 	p := ix.Graph.People[ix.CanonicalID(id)]
 	if p == nil {
 		return false
 	}
 	if p.Deactivated() {
-		return p.Topics[topic] > 0
+		return slices.ContainsFunc(names, func(name model.ID) bool { return p.Topics[name] > 0 })
 	}
-	return p.QuietOn(topic)
+	return p.QuietOn(names...)
 }
 
 // isDeactivated reports whether a person's account is deactivated.
