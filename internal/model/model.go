@@ -64,11 +64,16 @@ type Person struct {
 	// Owns lists topic IDs this person is a declared owner of, from a source of
 	// record such as CODEOWNERS, as opposed to topics they merely work in.
 	Owns []ID
-	// Recent holds the part of each topic weight earned lately, so a subject
-	// somebody knows best but has stopped working on can be told from one they
-	// are still in. Absent from this map while present in Topics means their
-	// work on it has stopped.
+	// Recent holds the part of each topic weight that dated work earned lately.
+	// Absent from this map while present in Topics means no source dated any
+	// work on it as recent, which is not the same as the work having stopped:
+	// Quiet says that.
 	Recent map[ID]float64
+	// Quiet marks the subjects the person has stopped working on: some source
+	// dated their work on it, none of that work is recent, and no source holds
+	// it without a date. An index saved before this was recorded marks nothing,
+	// so it claims nothing until it is rebuilt.
+	Quiet map[ID]bool `json:"Quiet,omitempty"`
 	// Direct is the part of each topic weight earned by changing something
 	// inside the area itself, rather than by a file elsewhere that happens to
 	// carry its name. A platform file inside another integration, such as
@@ -92,6 +97,24 @@ type Person struct {
 // the person is deactivated. They stay in the graph, since what they knew is
 // still on record, and rank below everyone who can still be reached.
 func (p *Person) Deactivated() bool { return p.Account == AccountDeactivated }
+
+// QuietOn reports whether the person has stopped working on a subject that goes
+// by names. It is the one rule every view reads for no recent activity: they
+// hold the subject under at least one of the names, and are quiet under every
+// name they hold it by, so recent work under one name speaks for the others.
+func (p *Person) QuietOn(names ...ID) bool {
+	held := false
+	for _, name := range names {
+		if p.Topics[name] <= 0 {
+			continue
+		}
+		if !p.Quiet[name] {
+			return false
+		}
+		held = true
+	}
+	return held
+}
 
 // AccountStatus is what a source says about a person's account.
 type AccountStatus int

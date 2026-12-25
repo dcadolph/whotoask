@@ -489,6 +489,7 @@ func (ix *Index) buildPerson(rec connector.Record) {
 		pt = &personText{}
 		texts[pid] = pt
 	}
+	ix.noteQuiet(p, rec)
 	addKey := func(key string, weight float64) {
 		if postings[key] == nil {
 			postings[key] = make(map[model.ID]float64)
@@ -508,12 +509,22 @@ func (ix *Index) buildPerson(rec connector.Record) {
 		pt.Teams = appendUnique(pt.Teams, strings.ToLower(rec.Team))
 		add(rec.Team, weightTeam*w)
 	}
+	// What they have worked on lately, which is a subset of what they know.
+	// Kept apart so a subject somebody knows best but has stopped touching can
+	// be told from one they are still in.
+	lately := ix.recency(rec)
 	addTopic := func(top string, curated bool) {
 		tid := topicID(top)
 		if tid == "" {
 			return
 		}
 		tw := weightTopic * topicW(top)
+		if lately(top, !curated) == workRecent {
+			if p.Recent == nil {
+				p.Recent = make(map[model.ID]float64)
+			}
+			p.Recent[tid] += tw
+		}
 		noteTopic(g, tid, top, rec.Source, curated)
 		p.Topics[tid] += tw
 		if statesOwnership(rec.Source) {
@@ -533,25 +544,6 @@ func (ix *Index) buildPerson(rec connector.Record) {
 	}
 	for _, top := range rec.WeakTopics {
 		addTopic(top, false)
-	}
-	// What they have worked on lately, which is a subset of what they know.
-	// Kept apart so a subject somebody knows best but has stopped touching can
-	// be told from one they are still in. A source marks a subject recent as of
-	// its own read, so a subject whose newest activity has since aged past the
-	// window is no longer recent: an incremental run keeps earlier runs'
-	// recent subjects, and without this they would stay recent forever.
-	for _, top := range rec.RecentTopics {
-		tid := topicID(top)
-		if tid == "" {
-			continue
-		}
-		if at, ok := rec.TopicTimes[top]; ok && !ix.withinRecent(at) {
-			continue
-		}
-		if p.Recent == nil {
-			p.Recent = make(map[model.ID]float64)
-		}
-		p.Recent[tid] += weightTopic * topicW(top)
 	}
 	// Work done inside the area itself, as against a file elsewhere carrying
 	// its name. Ownership reads this; search reads the whole of Topics, because
@@ -577,6 +569,87 @@ func (ix *Index) buildPerson(rec connector.Record) {
 		for _, term := range rec.Terms {
 			addKey(term, weightText*w)
 		}
+	}
+}
+
+// workRecency is what a record says about when its person last worked on one of
+// its subjects.
+type workRecency int
+
+const (
+	// workUndated is a subject the record holds and does not date, such as a
+	// CODEOWNERS line or an on-call: true today, and silent about when.
+	workUndated workRecency = iota
+	// workRecent is a subject worked on inside the recent window.
+	workRecent
+	// workStopped is a subject whose newest work is older than the window.
+	workStopped
+)
+
+// recency returns what rec says about each of its subjects. The subject's own
+// date decides, and then whether a source that names its recent subjects named
+// this one. A subject with neither takes the record's own time, the newest
+// activity it could have. A source names recent subjects among the ones it
+// states, so leaving out a weak one, mined from prose, says nothing about it.
+func (ix *Index) recency(rec connector.Record) func(top string, weak bool) workRecency {
+	dated := func(at time.Time) workRecency {
+		if ix.withinRecent(at) {
+			return workRecent
+		}
+		return workStopped
+	}
+	named := make(map[model.ID]bool, len(rec.RecentTopics))
+	for _, top := range rec.RecentTopics {
+		named[topicID(top)] = true
+	}
+	return func(top string, weak bool) workRecency {
+		if at := rec.TopicTimes[top]; !at.IsZero() {
+			return dated(at)
+		}
+		if !rec.Time.IsZero() && !ix.withinRecent(rec.Time) {
+			return workStopped
+		}
+		switch {
+		case named[topicID(top)]:
+			return workRecent
+		case len(named) > 0 && weak:
+			return workUndated
+		case len(named) > 0:
+			return workStopped
+		case !rec.Time.IsZero():
+			return workRecent
+		}
+		return workUndated
+	}
+}
+
+// noteQuiet folds what rec says about each of its subjects into the ones p has
+// stopped working on. A subject is quiet only while every record that holds it
+// dates it and none dates it recent, so one recent or undated record clears it
+// whatever order the records arrive in. It runs before the record's subjects
+// join p.Topics, which is how it tells a subject seen before from a new one.
+func (ix *Index) noteQuiet(p *model.Person, rec connector.Record) {
+	lately := ix.recency(rec)
+	quiet := make(map[model.ID]bool, len(rec.Topics)+len(rec.WeakTopics))
+	note := func(tops []string, weak bool) {
+		for _, top := range tops {
+			if tid := topicID(top); tid != "" {
+				was, seen := quiet[tid]
+				quiet[tid] = lately(top, weak) == workStopped && (was || !seen)
+			}
+		}
+	}
+	note(rec.Topics, false)
+	note(rec.WeakTopics, true)
+	for tid, stopped := range quiet {
+		if !stopped || (p.Topics[tid] > 0 && !p.Quiet[tid]) {
+			delete(p.Quiet, tid)
+			continue
+		}
+		if p.Quiet == nil {
+			p.Quiet = make(map[model.ID]bool)
+		}
+		p.Quiet[tid] = true
 	}
 }
 

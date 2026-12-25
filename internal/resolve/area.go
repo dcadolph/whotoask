@@ -373,15 +373,14 @@ func OnRecord(ix *index.Index, t TopicRisk) []SubjectPerson {
 
 // onRecordReason says why p is on record for the subject name tid, in the form
 // an ask answer gives a topic hit. Work counts what a source of record did not
-// assign, the rule Risk reads for a declared share, and a subject is quiet when
-// the person's sources say what was recent and it is not among it, the rule an
-// ask answer reads.
+// assign, the rule Risk reads for a declared share, and no recent activity is
+// the rule Person.QuietOn gives every view.
 func onRecordReason(p *model.Person, tid model.ID) string {
 	notes := []string{"topic"}
 	if p.Topics[tid]-p.Stated[tid] <= 0 {
 		notes = append(notes, "declared by a source of record")
 	}
-	if len(p.Recent) > 0 && p.Recent[tid] == 0 {
+	if p.QuietOn(tid) {
 		notes = append(notes, "no recent activity on record")
 	}
 	return string(tid) + " (" + strings.Join(notes, ", ") + ")"

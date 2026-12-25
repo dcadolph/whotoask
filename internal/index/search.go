@@ -860,6 +860,14 @@ func (ix *Index) reasons(
 		evidence = max(evidence, strength)
 		// mapsum: the product is this iteration's own, and max is exact in any order.
 		shown = max(shown, strength*hit.correction)
+		// Being on record for a subject is not the same as still being in it.
+		// On a real repository the lead on record of two subjects in five had
+		// stopped touching them, and was less than half as likely to still
+		// hold the subject six months on, so sending somebody to ask them
+		// without saying so is how an answer goes stale.
+		if field == "topic" && quietOn(p, hit.key, found) {
+			field += ", no recent activity on record"
+		}
 		// A synonym arrives with a deliberate discount, which must not read as a
 		// typo correction: the "for" clause already says why the word differs
 		// from the question.
@@ -872,14 +880,6 @@ func (ix *Index) reasons(
 			}
 			out = append(out, fmt.Sprintf("%s (%s) for %q", term, field, from))
 			continue
-		}
-		// Being on record for a subject is not the same as still being in it.
-		// On a real repository the lead on record of two subjects in five had
-		// stopped touching them, and was less than half as likely to still
-		// hold the subject six months on, so sending somebody to ask them
-		// without saying so is how an answer goes stale.
-		if field == "topic" && quietOn(p, found) {
-			field += ", no recent activity on record"
 		}
 		// A correction has to name what it corrected to. Told only that
 		// "zigby" was fuzzy, a reader cannot tell whether whotoask read it as
@@ -917,15 +917,31 @@ func readAs(term, found string, hit termHit) string {
 	return found
 }
 
-// quietOn reports whether somebody knows a subject but has stopped working on
-// it. An empty recent record means the source never said what was recent, so
-// nothing is claimed either way.
-func quietOn(p *model.Person, topic string) bool {
-	if p == nil || len(p.Recent) == 0 || topic == "" {
+// quietOn reports whether p has stopped working on what a topic hit matched:
+// the subject word names and every other subject of theirs that holds a word
+// with the stem key. A question about billing answered by somebody who worked on
+// billing-retries yesterday must not say their work on billing has stopped.
+func quietOn(p *model.Person, key, word string) bool {
+	if p == nil || len(p.Quiet) == 0 {
 		return false
 	}
-	tid := topicID(topic)
-	return p.Topics[tid] > 0 && p.Recent[tid] == 0
+	if own := topicID(word); p.Topics[own] > 0 && !p.QuietOn(own) {
+		return false
+	}
+	// Stemming every subject of somebody with thousands costs more than the
+	// search did, so only the ones with a word that starts like the key are
+	// read. A stem keeps the first letters of its word.
+	start := key[:min(len(key), 2)]
+	for tid := range p.Topics {
+		name := string(tid)
+		if p.Quiet[tid] || (!strings.HasPrefix(name, start) && !strings.Contains(name, "-"+start)) {
+			continue
+		}
+		if _, ok := stemMatch(key, name); ok {
+			return false
+		}
+	}
+	return true
 }
 
 // channelReasons describes, for each matched term, which field of the channel
