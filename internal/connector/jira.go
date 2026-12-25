@@ -274,10 +274,12 @@ func (j *Jira) jql(loc *time.Location) string {
 		}
 		return scope + " ORDER BY updated ASC"
 	}
-	if scope != "" {
-		return scope + " ORDER BY updated DESC"
+	if scope == "" {
+		// Jira Cloud refuses a query that restricts nothing, an order on its own
+		// included, so every project is asked for by a date every issue is past.
+		scope = `created >= "1970-01-01"`
 	}
-	return "ORDER BY updated DESC"
+	return scope + " ORDER BY updated DESC"
 }
 
 // jiraJQLTime formats t as a JQL absolute timestamp, backed off by a small

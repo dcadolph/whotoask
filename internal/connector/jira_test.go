@@ -229,7 +229,9 @@ func TestJiraJQL(t *testing.T) {
 	}, { // Test 2: A full read keeps newest-first and adds no since clause.
 		Name: "full with projects", Opts: JiraOptions{Projects: []string{"SEC"}},
 		WantHas: []string{`project in ("SEC")`, "ORDER BY updated DESC"}, WantLacks: []string{"updated >="},
-	}, { // Test 3: An explicit JQL is authoritative and ignores the cursor.
+	}, { // Test 3: A full read of every project still restricts something.
+		Name: "full no projects", WantHas: []string{`created >= "1970-01-01" ORDER BY updated DESC`},
+	}, { // Test 4: An explicit JQL is authoritative and ignores the cursor.
 		Name: "explicit jql", Opts: JiraOptions{JQL: "assignee = currentUser() ORDER BY created DESC", Resume: since},
 		WantHas: []string{"assignee = currentUser() ORDER BY created DESC"}, WantLacks: []string{"updated >=", "ASC"},
 	}}

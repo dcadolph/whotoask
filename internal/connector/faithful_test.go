@@ -429,3 +429,18 @@ func TestConfluenceServerAgainstFaithfulSite(t *testing.T) {
 		t.Errorf("records = %+v, want the creator and editor keyed by username", recs)
 	}
 }
+
+// TestJiraCloudReadsEveryProject verifies a read that names no project is one
+// Jira Cloud answers.
+func TestJiraCloudReadsEveryProject(t *testing.T) {
+	t.Parallel()
+	srv := (&fakeapi.Jira{Issues: []fakeapi.JiraIssue{{
+		Key: "OPS-1", Summary: "Ledger drift", AssigneeEmail: "jane@x.com", ProjectKey: "OPS",
+		Updated: "2026-06-20T09:30:00.000-0500",
+	}}}).Server()
+	t.Cleanup(srv.Close)
+	recs, err := NewJira(srv.URL, "me@x.com", "token", JiraOptions{}).Fetch(context.Background())
+	if err != nil || len(recs) == 0 {
+		t.Errorf("Fetch = %v, %v, want Jane's record", recs, err)
+	}
+}

@@ -264,10 +264,17 @@ func (j *Jira) handleOffsetSearch(w http.ResponseWriter, r *http.Request) {
 // opaque nextPageToken and flagging the final page rather than reporting a
 // total. The token encodes the next offset, but the client must treat it as
 // opaque and send it back to advance, which is what the paging code is verified
-// to do.
+// to do. A query with no restriction is refused, as Cloud refuses one.
 func (j *Jira) handleTokenSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	j.record(r)
+	if unboundedJQL(q.Get("jql")) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, map[string]any{"errorMessages": []string{
+			"Unbounded JQL queries are not allowed here. Please add a search restriction to your query."}})
+		return
+	}
 	wanted := wantedFields(q.Get("fields"))
 	maxResults, err := strconv.Atoi(q.Get("maxResults"))
 	if err != nil || maxResults <= 0 {
@@ -286,6 +293,13 @@ func (j *Jira) handleTokenSearch(w http.ResponseWriter, r *http.Request) {
 		resp["isLast"] = true
 	}
 	writeJSON(w, resp)
+}
+
+// unboundedJQL reports a query that restricts nothing: an empty one, or an order
+// on its own.
+func unboundedJQL(jql string) bool {
+	words := strings.Fields(strings.ToLower(jql))
+	return len(words) == 0 || len(words) > 1 && words[0] == "order" && words[1] == "by"
 }
 
 // selectPage returns the issues in [startAt, startAt+maxResults) shaped to the
