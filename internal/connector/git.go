@@ -141,6 +141,8 @@ type GitHistory struct {
 	ambiguousPulls map[PullRef]bool
 	// repos counts the repositories the last Fetch read without error.
 	repos int
+	// skipped holds the paths the last Fetch could not read.
+	skipped []string
 	// now returns the current time, read once per walk so a window boundary
 	// never drifts inside one run. Tests fix it.
 	now func() time.Time
@@ -174,6 +176,9 @@ func (g *GitHistory) RepoIDs() []string {
 	sort.Strings(out)
 	return out
 }
+
+// Skipped names the repository paths the last Fetch could not read.
+func (g *GitHistory) Skipped() []string { return slices.Clone(g.skipped) }
 
 // PlaceLabels returns, per repository path read, the prefix its directory keys
 // carry in the place tally: empty for a single-repository read, a short
@@ -264,6 +269,7 @@ func (g *GitHistory) Fetch(ctx context.Context) ([]Record, error) {
 	var unreadable []string
 	g.repos = 0
 	clear(g.whole)
+	g.skipped = nil
 	for _, path := range g.opts.Paths {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -276,6 +282,7 @@ func (g *GitHistory) Fetch(ctx context.Context) ([]Record, error) {
 			}
 			fmt.Fprintf(g.opts.Log, "git: skipping %s: %v\n", path, err)
 			unreadable = append(unreadable, unreadableReason(path, err))
+			g.skipped = append(g.skipped, path)
 			continue
 		}
 		g.repos++

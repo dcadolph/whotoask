@@ -23,6 +23,15 @@ var ErrShrunkSource = errors.New("source returned much less than before")
 // an expired token would otherwise do silently.
 var ErrNoRecords = errors.New("nothing was read from any source")
 
+// ErrCleared indicates the index a run began from was gone when the run came to
+// save, as when a person wiped it meanwhile. Nothing is saved, so a wipe stays
+// a wipe.
+var ErrCleared = errors.New("the index was cleared during this read, so nothing was saved")
+
+// ErrBusy indicates a run that kept finding the source's records changed by
+// another run before it could save its own.
+var ErrBusy = errors.New("another run is reading the same source: try again once it ends")
+
 // ErrSample indicates a write that would mix real sources into sample data.
 var ErrSample = errors.New("the index holds sample data: wipe it before indexing your own sources")
 

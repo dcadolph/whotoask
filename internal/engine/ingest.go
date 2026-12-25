@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -227,6 +229,31 @@ type FoldParams struct {
 	// Episodes are the conversations a source observed, stored beside the
 	// index so recall can point back at them.
 	Episodes []episode.Episode
+	// Scope is the refresh scope the records were read under. It names what a
+	// full read that returned nothing would take the place of.
+	Scope string
+	// run ties the fold to the run that read the records, nil when none did.
+	run *foldRun
+}
+
+// foldRun is what a fold asks of the index run behind it, all under the index
+// lock except the first check.
+type foldRun struct {
+	// check reports why the records can no longer be saved: the index is gone,
+	// or another run moved the positions this one read from. It runs before the
+	// lock is taken and again under it.
+	check func() error
+	// held reports whether ix holds what the run's positions say was read. An
+	// increment on top of nothing would leave the rest missing.
+	held func(ix *index.Index) bool
+	// unread names what the run could not read that was read under scopes, which
+	// the run takes the place of.
+	unread func(scopes map[string]bool) ([]string, error)
+	// opening runs right before the index is written, and saved right after, so
+	// the positions move with the index and never apart from it.
+	opening, saved func() error
+	// quiet reports a read that may find nothing and keep what the index holds.
+	quiet bool
 }
 
 // Index reads one source and folds it into the index: it decides whether the
@@ -235,14 +262,54 @@ type FoldParams struct {
 // from. The hosts the run contacted go to the host log whether it succeeds,
 // fails, or is canceled.
 func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
+	had := x.indexExists()
 	ctx, saveHosts := x.TrackHosts(ctx, req.Source)
-	defer saveHosts()
+	defer func() {
+		// A wipe during the run took the host log too, and it stays gone.
+		if !had || x.indexExists() {
+			saveHosts()
+		}
+	}()
 	if req.Archive {
 		if err := x.guardArchive(); err != nil {
 			return err
 		}
 	}
+	spec, ok := SourceByName(req.Source)
+	if !ok {
+		return fmt.Errorf("%w: %q (want %s)", ErrUnknownSource, req.Source, SourceNames())
+	}
 	x.scrubStored(&req)
+	quiet := req.Source == "git" && !req.Full
+	for range maxReads {
+		err := x.indexOnce(ctx, req, spec, had, quiet)
+		switch {
+		case errors.Is(err, errMoved):
+			fmt.Fprintf(x.log(), "%s: another run saved what it read first, so this one reads again from there\n", req.Source)
+		case errors.Is(err, errNotHeld):
+			fmt.Fprintf(x.log(), "%s: the index no longer holds what was read before, so this reads all of it\n", req.Source)
+			req.Full = true
+		default:
+			return err
+		}
+	}
+	return ErrBusy
+}
+
+// maxReads is how often one run reads its source when other runs keep saving
+// the same source first.
+const maxReads = 4
+
+// errMoved indicates another run moved the positions this run read from, so its
+// records may already be in the index.
+var errMoved = errors.New("the saved positions moved")
+
+// errNotHeld indicates positions left from records the index no longer holds.
+var errNotHeld = errors.New("the index does not hold what the positions say")
+
+// indexOnce reads the source once and saves what it read. had says whether an
+// index was there when the run began, and quiet whether finding nothing is fine.
+func (x *Indexer) indexOnce(ctx context.Context, req IndexRequest, spec SourceSpec, had, quiet bool) error {
 	scope := IndexScope(req.Source, ScopeInputs{
 		JiraJQL: req.JiraJQL, JiraProjects: req.JiraProjects,
 		ConfluenceCQL: req.ConfluenceCQL, ConfluenceSpaces: req.ConfluenceSpaces,
@@ -253,46 +320,21 @@ func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 	// that would stack a copy every run, so such a source is never treated
 	// as incremental: it replaces on every merge, as a full read does.
 	canInc := incrementalCapable(req.Source) && !UsesExplicitQuery(req.Source, req.JiraJQL, req.ConfluenceCQL)
-	resume, incremental, err := x.resume(&req, canInc, scope)
+	from, err := x.startOf(&req, canInc, scope)
 	if err != nil {
 		return err
 	}
-	// Git keeps a position per repository rather than one time for the
-	// whole source, so its incremental state is decided separately.
-	// Getting this wrong is not a slow read but a wrong index: an
-	// increment that is not folded REPLACES everything git contributed
-	// with just the newest commits, and the shrink guard is the only
-	// thing that catches it.
-	var gitStops map[string]string
-	if req.Source == "git" {
-		gitStops = x.gitMarks(req.Merge && !req.Full, req.RepoPaths)
-		incremental = len(gitStops) > 0
+	got, from, held, err := x.read(ctx, spec, &req, from, had)
+	if err != nil {
+		return err
 	}
-	spec, ok := SourceByName(req.Source)
-	if !ok {
-		return fmt.Errorf("%w: %q (want %s)", ErrUnknownSource, req.Source, SourceNames())
-	}
-	o := req.sourceOptions(x, resume, gitStops)
-	o.Creds = x.resolveCreds(spec)
-	recs, eps, src, err := FetchSource(ctx, spec, o)
-	// Git resumes from a commit rather than a time, so it carries its own
-	// marks: where this run stopped, saved below.
-	var gitAfter map[string]string
+	recs, src := got.recs, got.src
 	var out Outcome
 	if g, isGit := src.(*connector.GitHistory); isGit {
-		gitAfter = g.Marks()
 		out.Repos = g.Repos()
-	}
-	if err != nil {
-		return err
 	}
 	out.Read, out.Skipped = unitCounts(src)
 	out.InNoChannel = inNoChannel(src)
-	// A connector may hand back what it read before a cancel with no error. Folding
-	// that would store a partial read as complete.
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	// Every record carries the scope of the run that read it, the same key the
 	// refresh record uses, so the index holds exactly the runs a refresh
 	// replays. Without it a second file or repository replaced the first.
@@ -300,19 +342,31 @@ func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 	for i := range recs {
 		recs[i].Scope = rscope
 	}
+	run := &foldRun{
+		check:  func() error { return x.checkStart(&req, scope, from, had) },
+		held:   func(ix *index.Index) bool { return holdsStart(ix, req.Source, rscope, from) },
+		unread: func(scopes map[string]bool) ([]string, error) { return x.unreadUnder(req.Source, scopes, src) },
+		opening: func() error {
+			// A replace drops what every other source held, so their positions go
+			// first: were the run cut short in between, each is read in full.
+			if !req.Merge {
+				return x.forgetPositions()
+			}
+			return x.setPending(from.saved)
+		},
+		saved: func() error { return x.saveProgress(&req, scope, canInc, from, held, src) },
+		// A repository with no commits in the window is quiet, not gone, unless
+		// another one beside it could not be read.
+		quiet: quiet && len(skipped(src)) == 0,
+	}
 	ix, err := x.fold(ctx, recs, FoldParams{
-		Source: req.Source, Supersede: x.supersede(spec, req.RepoPaths),
-		Merge: req.Merge, Incremental: incremental, AllowShrink: req.AllowShrink, HalfLifeDays: req.HalfLifeDays,
+		Source: req.Source, Scope: rscope, Supersede: x.supersede(spec, req.RepoPaths),
+		Merge: req.Merge, Incremental: from.incremental, AllowShrink: req.AllowShrink, HalfLifeDays: req.HalfLifeDays,
 		AliasesFile: req.AliasesFile, Embed: req.Embed, EmbedModel: req.EmbedModel, OllamaURL: req.OllamaURL,
-		ChangesFile: req.ChangesFile, Episodes: eps,
+		ChangesFile: req.ChangesFile, Episodes: got.eps, run: run,
 	})
 	if err != nil {
 		return err
-	}
-	if !req.Merge {
-		if err := x.forgetPositions(); err != nil {
-			return err
-		}
 	}
 	out.People, out.Channels = countRecords(ix, heldRecords(ix, req.Source, recs))
 	// A source whose sign-in names its holder is asked once per run, after the
@@ -320,8 +374,10 @@ func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 	if self, ok := src.(connector.SelfSource); ok && ctx.Err() == nil {
 		x.tieSelf(ctx, req.Source, self, ix)
 	}
-	if err := x.saveProgress(&req, scope, canInc, incremental, gitAfter, src); err != nil {
-		return err
+	if x.Record != nil {
+		if err := x.Record(req.Source, rscope); err != nil {
+			fmt.Fprintf(x.log(), "warning: could not save refresh config: %v\n", err)
+		}
 	}
 	if x.Outcome != nil {
 		x.Outcome(out)
@@ -329,34 +385,203 @@ func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 	return nil
 }
 
-// saveProgress runs after a successful index. It records the flags this
-// source was indexed with, so `whotoask refresh` and a scheduled refresh can
-// replay them, then saves the position the next incremental run resumes from.
-// The refresh record is keyed by scope, so indexing repo A and then repo B in
-// separate runs keeps both; keyed by source alone, the second run silently
-// replaced the first and the weekly refresh let A go stale forever. Saving it
-// is best-effort: a failure warns but does not fail the index.
-func (x *Indexer) saveProgress(
-	req *IndexRequest, scope string, canInc, incremental bool, gitAfter map[string]string, src connector.Source,
-) error {
-	if x.Record != nil {
-		rscope := RefreshScope(req.Source, scope, req.File, req.RepoPaths)
-		if err := x.Record(req.Source, rscope); err != nil {
-			fmt.Fprintf(x.log(), "warning: could not save refresh config: %v\n", err)
+// fetched is what one read of a source returned.
+type fetched struct {
+	// recs are the records.
+	recs []connector.Record
+	// eps are the conversations.
+	eps []episode.Episode
+	// src is the source, which knows where the read stopped.
+	src connector.Source
+}
+
+// fetch reads the source once, starting where from says.
+func (x *Indexer) fetch(ctx context.Context, spec SourceSpec, req *IndexRequest, from start) (fetched, error) {
+	o := req.sourceOptions(x, from.positions, from.marks)
+	o.Creds = x.resolveCreds(spec)
+	recs, eps, src, err := FetchSource(ctx, spec, o)
+	if err != nil {
+		return fetched{}, err
+	}
+	// A connector may hand back what it read before a cancel with no error. Folding
+	// that would store a partial read as complete.
+	return fetched{recs: recs, eps: eps, src: src}, ctx.Err()
+}
+
+// read reads the source and settles whether what came back is an increment or
+// takes the place of the older records. It returns what it read, the start that
+// read really had, and what a full read missed that the index holds, when it
+// was held back for that.
+//
+// A git repository whose history no longer contains the saved position, after a
+// rebase, a squash merge, or a switch of branch, is read whole. Folded as an
+// increment it would count the shared commits again, and one author's record
+// covers every repository of the run, so all of them are read whole and take the
+// place of the older records together.
+//
+// A full read that could not read something the index holds would drop it. That
+// read is thrown away and the source read again from its saved positions
+// instead, so what the others gained is added and nothing is lost. The full read
+// stays due. See missedUnits for when it goes ahead anyway.
+func (x *Indexer) read(
+	ctx context.Context, spec SourceSpec, req *IndexRequest, from start, had bool,
+) (fetched, start, []string, error) {
+	fail := func(err error) (fetched, start, []string, error) { return fetched{}, start{}, nil, err }
+	got, err := x.fetch(ctx, spec, req, from)
+	if err != nil {
+		return fail(err)
+	}
+	if whole := readWhole(got.src); from.incremental && len(whole) > 0 {
+		alone := len(whole) == len(from.marks)
+		from = start{saved: from.saved}
+		if !alone {
+			fmt.Fprintf(x.log(), "%s: reading every repository of this run in full to go with it\n", req.Source)
+			if got, err = x.fetch(ctx, spec, req, from); err != nil {
+				return fail(err)
+			}
 		}
 	}
-	// Git's position is a commit, not a time, so it saves its own.
-	if len(gitAfter) > 0 {
-		if err := x.saveGitMarks(gitAfter); err != nil {
-			fmt.Fprintf(x.log(), "warning: could not save the git position: %v\n", err)
-		}
+	if from.incremental || !had || req.AllowShrink {
+		return got, from, nil, nil
 	}
-	// Save the positions only after a successful index, so a failed run never
-	// moves them.
-	if canInc && req.Source != "git" {
-		return x.savePositions(req.Source, scope, incremental, req.recordsEpisodes(), src)
+	missed := x.missedUnits(req.Source, from.saved, got.src)
+	if len(missed) == 0 {
+		return got, from, nil, nil
+	}
+	again, ok := resumeAnyway(req.Source, from)
+	if !req.Merge || !ok {
+		return fail(x.refuseFull(req.Source, from, missed))
+	}
+	fmt.Fprintf(x.log(), "%s: a full read that leaves out %s would drop what the index holds from there, "+
+		"so this reads only what is new. The full read is tried again later\n", req.Source, strings.Join(missed, ", "))
+	if got, err = x.fetch(ctx, spec, req, again); err != nil {
+		return fail(err)
+	}
+	if len(readWhole(got.src)) > 0 {
+		return fail(x.refuseFull(req.Source, from, missed))
+	}
+	return got, again, missed, nil
+}
+
+// refuseFull refuses a full read that missed names and cannot be made up for by
+// an increment, and records when each was first missed.
+func (x *Indexer) refuseFull(source string, from start, names []string) error {
+	if err := x.holdFull(source, from.saved, names); err != nil {
+		return err
+	}
+	return refuseUnread(source, names)
+}
+
+// skipped returns what src could not read, none for a source that does not say.
+func skipped(src connector.Source) []string {
+	if s, ok := src.(interface{ Skipped() []string }); ok {
+		return s.Skipped()
 	}
 	return nil
+}
+
+// readWhole returns what a source read whole although it was given a position to
+// resume from, because that position no longer holds.
+func readWhole(src connector.Source) []string {
+	if w, ok := src.(interface{ ReadWhole() []string }); ok {
+		return w.ReadWhole()
+	}
+	return nil
+}
+
+// checkStart reports whether what a run read can still be saved. It returns
+// ErrCleared when the index it began from is gone, and errMoved when it is an
+// increment and another run saved the same source since, so its records may
+// already be counted.
+func (x *Indexer) checkStart(req *IndexRequest, scope string, from start, had bool) error {
+	if had && !x.indexExists() {
+		return ErrCleared
+	}
+	if !from.incremental {
+		return nil
+	}
+	saved, err := x.savedFor(req, scope)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(saved, from.saved) {
+		return errMoved
+	}
+	return nil
+}
+
+// holdsStart reports whether ix holds records of what the positions in from say
+// was read: under the run's own scope, or for git under any set of repositories
+// that includes each one it resumes.
+func holdsStart(ix *index.Index, source, scope string, from start) bool {
+	if source != "git" {
+		return ix.Replaces(source, map[string]bool{scope: true}) > 0
+	}
+	var lists []string
+	for _, sc := range ix.Scopes("git") {
+		if sc == "" {
+			return true
+		}
+		lists = append(lists, ","+strings.TrimPrefix(sc, gitScopePrefix)+",")
+	}
+	// A scope can name the folder a repository is in.
+	for path := range from.marks {
+		if !slices.ContainsFunc(lists, func(list string) bool {
+			return strings.Contains(list, ","+path+",") || strings.Contains(list, ","+filepath.Dir(path)+",")
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// unreadUnder names what src could not read that an earlier run read under one
+// of scopes, by the saved positions of those scopes.
+func (x *Indexer) unreadUnder(source string, scopes map[string]bool, src connector.Source) ([]string, error) {
+	res, ok := src.(connector.Resumable)
+	if !ok || len(res.Skipped()) == 0 {
+		return nil, nil
+	}
+	st, err := x.loadState()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, name := range res.Skipped() {
+		for scope := range scopes {
+			wm, _ := st.Get(source, scope)
+			if _, ok := wm.Units[strings.ToLower(name)]; ok && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out, nil
+}
+
+// saveProgress saves the position the next incremental run resumes from, right
+// after the index it belongs to and under the same lock. Anything that can fail
+// comes later, so a run that fails there never has its work counted again. missed
+// names what a full read could not read when it was held back for that.
+func (x *Indexer) saveProgress(
+	req *IndexRequest, scope string, canInc bool, from start, missed []string, src connector.Source,
+) error {
+	// Git's position is a commit, not a time, so it saves its own.
+	if g, isGit := src.(*connector.GitHistory); isGit {
+		// Marks that could not be saved are still pending, so the next run reads
+		// in full and counts nothing twice.
+		if err := x.saveGitMarks(g.Marks(), from.saved, from.incremental, g.Skipped()); err != nil {
+			fmt.Fprintf(x.log(), "warning: could not save the git position: %v\n", err)
+			return nil
+		}
+	} else if canInc {
+		if err := x.savePositions(req.Source, scope, from.incremental, req.recordsEpisodes(), src); err != nil {
+			return err
+		}
+	}
+	if len(missed) == 0 {
+		return nil
+	}
+	return x.holdFull(req.Source, from.saved, missed)
 }
 
 // recordsEpisodes reports whether the run records conversations. An archive
@@ -439,21 +664,30 @@ func (x *Indexer) Fold(ctx context.Context, recs []connector.Record, p FoldParam
 
 // fold is Fold returning the index it saved.
 func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParams) (*index.Index, error) {
-	// The whole load-merge-save is one read-modify-write across three files:
-	// the index, its sources sidecar, and the episodes beside them. Two runs
-	// interleaving here, a Sunday 3am scheduled refresh over a manual --merge,
-	// would each save over the other's records while both report success, so
-	// the same cross-process lock the state file already takes guards it.
+	run := p.run
+	if run == nil {
+		run = &foldRun{}
+	}
+	// Taking the lock makes the data directory, which a wipe may have removed.
+	if err := call(run.check); err != nil {
+		return nil, err
+	}
+	// The whole load-merge-save is one read-modify-write across four files:
+	// the index, its sources sidecar, the positions, and the episodes beside
+	// them. Two runs interleaving here, a Sunday 3am scheduled refresh over a
+	// manual --merge, would each save over the other's records while both report
+	// success, so the same cross-process lock the state file already takes
+	// guards it.
 	unlock, err := util.LockFile(x.Dir.Index() + util.LockSuffix)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	// Load any existing index once. A missing file is a first run; any other
-	// error, including an encrypted index with no key, aborts so re-indexing
-	// never overwrites an index it could not read.
-	existing, err := x.loadIndex()
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := call(run.check); err != nil {
+		return nil, err
+	}
+	existing, err := x.existingIndex()
+	if err != nil {
 		return nil, err
 	}
 
@@ -474,6 +708,9 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 	// listing them, leaves with this fold, and the change log must not record
 	// them leaving by name.
 	prev = withoutExcluded(prev, listed)
+	// What came back is counted before the exclusion list takes anyone out: a
+	// person who asked to be left out is no sign of a truncated read.
+	read := countBySource(recs)
 	recs, left := index.ExcludeRecords(recs, listed)
 	if left.Records > 0 {
 		fmt.Fprintf(x.log(), "left out %d records of people on the exclusion list\n", left.Records)
@@ -483,7 +720,10 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 	if err != nil {
 		return nil, err
 	}
-	if err := foldRecords(ix, existing, recs, p); err != nil {
+	if p.Incremental && run.held != nil && !run.held(ix) {
+		return nil, errNotHeld
+	}
+	if err := x.foldRecords(ix, existing, recs, read, p, run); err != nil {
 		return nil, err
 	}
 	x.joinIdentities(ix)
@@ -493,25 +733,33 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 			return nil, err
 		}
 	}
-
-	changes := index.Diff(prev, ix.Graph)
-	// Read the change log before anything is written, so a log the codec
-	// cannot open fails the fold instead of leaving a saved index behind an
-	// error.
+	// Read the change log and the conversations before the index is written, so
+	// one the codec cannot open, or that is damaged, fails the fold instead of
+	// leaving a saved index behind an error.
 	history, err := x.loadChanges()
 	if err != nil {
+		return nil, err
+	}
+	changes := index.Diff(prev, ix.Graph)
+	// Conversations are kept by their own identifiers, so saving them ahead of
+	// the index costs nothing when the index then cannot be saved.
+	if err := x.saveEpisodes(ctx, ix, p, listed, purged); err != nil {
+		return nil, err
+	}
+	if err := call(run.opening); err != nil {
 		return nil, err
 	}
 	if err := x.saveIndex(ix); err != nil {
 		return nil, err
 	}
-	if err := x.saveEpisodes(ctx, ix, p, listed, purged); err != nil {
+	if err := call(run.saved); err != nil {
 		return nil, err
 	}
 	// A first build diffs against nothing, so everyone would read as joined.
 	// That is no change anyone looks for, so only a fold over an index logs.
 	if prev != nil && !changes.Empty() {
-		if err := x.saveChanges(append(history, ChangeEntry{At: x.now().UTC(), Changes: changes})); err != nil {
+		history = append(history, ChangeEntry{At: x.now().UTC(), Changes: changes})
+		if err := x.saveChanges(history); err != nil {
 			return nil, err
 		}
 	}
@@ -522,6 +770,37 @@ func (x *Indexer) fold(ctx context.Context, recs []connector.Record, p FoldParam
 		}
 	}
 	return ix, nil
+}
+
+// call runs f when there is one.
+func call(f func() error) error {
+	if f == nil {
+		return nil
+	}
+	return f()
+}
+
+// existingIndex loads the index a fold starts from, nil when there is none. A
+// missing file is a first run; any other error, including an encrypted index
+// with no key, aborts so re-indexing never overwrites an index it could not read.
+func (x *Indexer) existingIndex() (*index.Index, error) {
+	ix, err := x.loadIndex()
+	switch {
+	case err == nil:
+		return ix, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	}
+	return nil, err
+}
+
+// countBySource counts records by the source they name.
+func countBySource(recs []connector.Record) map[string]int {
+	n := make(map[string]int)
+	for _, rec := range recs {
+		n[rec.Source]++
+	}
+	return n
 }
 
 // foldBase returns the index a fold writes into: the existing one with every
@@ -549,48 +828,19 @@ func (x *Indexer) foldBase(existing *index.Index, p FoldParams) (*index.Index, e
 }
 
 // foldRecords adds recs to ix as an incremental merge, a merge, or a full
-// replace, refusing a replace that would shrink or empty a good index.
-func foldRecords(ix, existing *index.Index, recs []connector.Record, p FoldParams) error {
-	// A full read merged into an index replaces its own scope and whichever
-	// other scopes of its source the rule says it takes the place of. An
-	// incremental read only adds a delta under its own scope.
-	var dropped map[string]bool
-	if p.Merge && !p.Incremental && existing != nil {
-		var err error
-		if dropped, err = supersededScopes(ix, recs, p); err != nil {
-			return err
-		}
-	}
-	// An incremental read returns only what changed, so it is legitimately far
-	// smaller than the last full read; the shrink guard, which protects a full
-	// replace from a truncated read, does not apply to it.
-	if !p.Incremental && existing != nil {
-		had := existing.SourceSize
-		if p.Merge {
-			had = func(name string) int {
-				scopes := recordScopes(recs, name)
-				if name == p.Source {
-					maps.Copy(scopes, dropped)
-				}
-				return ix.Replaces(name, scopes)
-			}
-		}
-		if err := guardShrink(recs, had, p.AllowShrink); err != nil {
-			return err
-		}
-	}
+// replace, refusing a replace that would shrink or empty a good index. read is
+// how many records of each source came back, exclusions included.
+func (x *Indexer) foldRecords(
+	ix, existing *index.Index, recs []connector.Record, read map[string]int, p FoldParams, run *foldRun,
+) error {
 	switch {
 	case p.Incremental && existing != nil:
 		ix.MergeIncremental(recs)
-	case p.Merge:
-		if len(dropped) > 0 {
-			ix.DropScopes(p.Source, func(scope string) bool { return dropped[scope] })
-		}
-		ix.Add(recs)
-	default:
+		return nil
+	case !p.Merge:
 		// A replacing run that read nothing would write an empty index over a
 		// good one and report success. The usual cause is a token that expired
-		// or lost a scope, which each connector reports as a skip rather than
+		// or lost a scope, which a connector can report as a skip rather than
 		// as a failure, so the existing index is kept instead.
 		if len(recs) == 0 {
 			return fmt.Errorf(
@@ -598,9 +848,127 @@ func foldRecords(ix, existing *index.Index, recs []connector.Record, p FoldParam
 					"the usual cause is a token that expired or lost a scope. "+
 					"Use --merge to add to an index without replacing it", ErrNoRecords)
 		}
+		if existing != nil {
+			if err := guardShrink(read, existing.SourceSize, p.AllowShrink); err != nil {
+				return err
+			}
+		}
 		ix.Build(recs)
+		return nil
+	case existing == nil:
+		ix.Add(recs)
+		return nil
+	}
+	// A full read merged into an index replaces its own scope and whichever
+	// other scopes of its source the rule says it takes the place of.
+	own := ownScopes(recs, p)
+	dropped, err := supersededScopes(ix, own, p)
+	if err != nil {
+		return err
+	}
+	if len(read) == 0 && run.quiet && len(dropped) == 0 {
+		if held := heldUnder(ix, p, own); held > 0 {
+			fmt.Fprintf(x.log(), "%s: nothing in the window to read, so the index keeps what it had\n", p.Source)
+			ix.MergeIncremental(nil)
+			return nil
+		}
+	}
+	if !p.AllowShrink {
+		if err := guardReplace(ix, read, own, dropped, p, run); err != nil {
+			return err
+		}
+	}
+	if len(dropped) > 0 {
+		ix.DropScopes(p.Source, func(scope string) bool { return dropped[scope] })
+	}
+	if len(recs) == 0 {
+		// Records replace the ones of the scope they carry, so a read that kept
+		// none has to drop its own scope itself.
+		for _, name := range sharedNames(ix, p) {
+			ix.DropScopes(name, func(scope string) bool { return own[scope] || scope == "" && name == p.Source })
+		}
+	}
+	ix.Add(recs)
+	return nil
+}
+
+// ownScopes returns the scopes a full read replaces by being read again: the
+// ones its records carry, and the one the run was asked for.
+func ownScopes(recs []connector.Record, p FoldParams) map[string]bool {
+	scopes := make(map[string]bool)
+	for _, rec := range recs {
+		if rec.Source == p.Source {
+			scopes[rec.Scope] = true
+		}
+	}
+	if p.Scope != "" || len(scopes) == 0 {
+		scopes[p.Scope] = true
+	}
+	return scopes
+}
+
+// sharedNames returns the names ix holds records of p's own scope under. A file
+// can name its records after another source, so a scope that says which file
+// they came from counts under any name.
+func sharedNames(ix *index.Index, p FoldParams) []string {
+	if p.Scope == "" {
+		return []string{p.Source}
+	}
+	names := []string{p.Source}
+	for _, name := range ix.SourceNames() {
+		if name != p.Source && slices.Contains(ix.Scopes(name), p.Scope) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// guardReplace refuses a full merged read that would cost the index something.
+// A read is measured against what its own scope held, so a person who picks a
+// smaller file or a narrower scope gets it, while the same scope coming back
+// much smaller is refused. A read of nothing is measured against everything it
+// takes the place of: whatever was picked, nothing is no answer. And a scope is
+// not dropped for one that could not read a part of it.
+func guardReplace(
+	ix *index.Index, read map[string]int, own, dropped map[string]bool, p FoldParams, run *foldRun,
+) error {
+	if len(read) == 0 {
+		scopes := maps.Clone(own)
+		maps.Copy(scopes, dropped)
+		if held := heldUnder(ix, p, scopes); held > 0 {
+			return refuseShrunk(p.Source, 0, held)
+		}
+		return nil
+	}
+	had := func(name string) int { return ix.Replaces(name, own) }
+	if err := guardShrink(read, had, false); err != nil {
+		return err
+	}
+	if len(dropped) == 0 || run.unread == nil {
+		return nil
+	}
+	names, err := run.unread(dropped)
+	if err != nil {
+		return err
+	}
+	if len(names) > 0 {
+		return refuseUnread(p.Source, names)
 	}
 	return nil
+}
+
+// heldUnder counts the records ix holds under scopes that a read of p would take
+// the place of, and those saved before records carried a scope.
+func heldUnder(ix *index.Index, p FoldParams, scopes map[string]bool) int {
+	held := 0
+	for _, name := range sharedNames(ix, p) {
+		for _, rec := range ix.SourceRecords(name) {
+			if scopes[rec.Scope] || rec.Scope == "" && name == p.Source {
+				held++
+			}
+		}
+	}
+	return held
 }
 
 // purgeExcluded purges every person a join tied to an identifier on the
@@ -795,10 +1163,9 @@ func (x *Indexer) saveEpisodes(
 		vec, err := embedder.Embed(ctx, body)
 		if err != nil {
 			// A failed embedding must not discard the conversations already
-			// fetched: the index is on disk by now, so throwing these away
-			// would leave the two out of step and waste the whole read. The
-			// conversations are kept without vectors, so keyword recall works
-			// and a later re-index can add the vectors.
+			// fetched, which would waste the whole read. The conversations are
+			// kept without vectors, so keyword recall works and a later
+			// re-index can add the vectors.
 			fmt.Fprintf(x.log(),
 				"embedding stopped (%v); keeping conversations without semantic vectors, "+
 					"re-index with a working model to add them\n", err)
@@ -1026,55 +1393,36 @@ func GuardShrink(existing *index.Index, recs []connector.Record, allow bool) err
 	if existing == nil {
 		return nil
 	}
-	return guardShrink(recs, existing.SourceSize, allow)
+	return guardShrink(countBySource(recs), existing.SourceSize, allow)
 }
 
-// guardShrink is GuardShrink with the count of records a source's read takes
-// the place of supplied by had, so a read of one scope is measured against that
-// scope and not against everything the source holds.
-func guardShrink(recs []connector.Record, had func(source string) int, allow bool) error {
+// guardShrink is GuardShrink over the count of records read by source, with the
+// count a source's read takes the place of supplied by had, so a read of one
+// scope is measured against that scope and not against everything the source
+// holds.
+func guardShrink(read map[string]int, had func(source string) int, allow bool) error {
 	if allow {
 		return nil
 	}
-	incoming := make(map[string]int)
-	for _, rec := range recs {
-		incoming[rec.Source]++
-	}
-	for name, got := range incoming {
+	for name, got := range read {
 		if name == "" {
 			continue
 		}
 		if before := had(name); before > 0 && got*2 < before {
-			return fmt.Errorf(
-				"%w: %s returned %d records where it last returned %d, so the existing index "+
-					"was left alone. Check the messages above for a rate limit or a token that "+
-					"lost a scope. Pass --allow-shrink if the source really did get smaller",
-				ErrShrunkSource, name, got, before)
+			return refuseShrunk(name, got, before)
 		}
 	}
 	return nil
 }
 
-// recordScopes returns the scopes the records of the named source carry.
-func recordScopes(recs []connector.Record, source string) map[string]bool {
-	scopes := make(map[string]bool)
-	for _, rec := range recs {
-		if rec.Source == source {
-			scopes[rec.Scope] = true
-		}
-	}
-	return scopes
-}
-
 // supersededScopes returns the other scopes of the source being read that this
 // full read takes the place of, asking the fold's rule about each scope the
-// source holds. A scope the records carry themselves, and records with no
-// scope, are left to the index, which replaces those in any case.
-func supersededScopes(ix *index.Index, recs []connector.Record, p FoldParams) (map[string]bool, error) {
+// source holds. The read's own scope, and records with no scope, are left to
+// the index, which replaces those in any case.
+func supersededScopes(ix *index.Index, own map[string]bool, p FoldParams) (map[string]bool, error) {
 	if p.Supersede == nil || p.Source == "" {
 		return nil, nil
 	}
-	own := recordScopes(recs, p.Source)
 	dropped := make(map[string]bool)
 	for _, held := range ix.Scopes(p.Source) {
 		if held == "" || own[held] {

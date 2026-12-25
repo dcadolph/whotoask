@@ -73,7 +73,7 @@ func TestGitMarksReadOnceAfterShapeChange(t *testing.T) {
 			for _, p := range paths {
 				saved[p] = "saved"
 			}
-			if err := x.saveGitMarks(saved); err != nil {
+			if err := x.saveGitMarks(saved, nil, false, nil); err != nil {
 				t.Fatal(err)
 			}
 			second := x.gitMarks(test.Merge, paths)

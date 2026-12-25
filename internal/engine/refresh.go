@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/spf13/pflag"
@@ -229,7 +230,8 @@ type RefreshResult struct {
 }
 
 // Refresh replays every recorded scope of the named sources, all of them when
-// sources is nil, merging each into the index in source then scope order. Each
+// sources is nil, merging each into the index in source then scope order, save
+// that git runs its widest set of repositories first. Each
 // scope loads the index fresh and takes the index lock on its own, so one
 // failing scope leaves the others' results in place. A scope whose source has a
 // poll floor and whose last run succeeded less than the floor before now is held:
@@ -238,7 +240,9 @@ type RefreshResult struct {
 // written back. now stamps each result and each try. Failing to write a try
 // warns and does not fail the refresh, since the index itself was saved. A
 // canceled context stops the run where it is: it returns the results so far and
-// the context's error, and writes nothing for the scope it was on.
+// the context's error, and writes nothing for the scope it was on. An index wiped
+// while the refresh runs ends it the same way, with ErrCleared, so no scope left
+// to run writes the data back.
 func (x *Indexer) Refresh(ctx context.Context, sources []string, now time.Time) ([]RefreshResult, error) {
 	inv, err := x.loadInvocations()
 	if err != nil {
@@ -258,13 +262,16 @@ func (x *Indexer) Refresh(ctx context.Context, sources []string, now time.Time) 
 	if err != nil {
 		return nil, err
 	}
+	had := x.indexExists()
 	var results []RefreshResult
 	failed := 0
 	for _, src := range names {
-		scopes := slices.Sorted(maps.Keys(inv[src]))
-		for _, scope := range scopes {
+		for _, scope := range replayOrder(src, inv[src]) {
 			if err := ctx.Err(); err != nil {
 				return results, err
+			}
+			if had && !x.indexExists() {
+				return results, ErrCleared
 			}
 			what := src
 			if scope != "" {
@@ -280,6 +287,9 @@ func (x *Indexer) Refresh(ctx context.Context, sources []string, now time.Time) 
 			// A person stopping the run is not this scope failing, so its record stays as it was.
 			if err != nil && ctx.Err() != nil {
 				return results, ctx.Err()
+			}
+			if errors.Is(err, ErrCleared) {
+				return results, err
 			}
 			res := RefreshResult{Source: src, Scope: scope, RanAt: now, OK: err == nil, Err: err}
 			if err != nil {
@@ -302,6 +312,20 @@ func (x *Indexer) Refresh(ctx context.Context, sources []string, now time.Time) 
 		return results, fmt.Errorf("refresh: %d of %d run(s) failed", failed, len(results))
 	}
 	return results, nil
+}
+
+// replayOrder returns the scopes recorded for source in the order a refresh runs
+// them, by name. Git runs the widest set of repositories first: when all of it has
+// to be read whole, it takes the place of the narrower sets inside it, where a
+// narrower one read first would be refused for covering only part of it.
+func replayOrder(source string, runs map[string]Run) []string {
+	scopes := slices.Sorted(maps.Keys(runs))
+	if source == "git" {
+		slices.SortStableFunc(scopes, func(a, b string) int {
+			return strings.Count(b, ",") - strings.Count(a, ",")
+		})
+	}
+	return scopes
 }
 
 // words returns a failed scope's error for the log, with the cause of a failed
@@ -509,6 +533,9 @@ func (s *Store) RecordInvocation(source, scope string, flags []string, now time.
 // always, the success time only when attempt is nil, and the failure when it is
 // not. A scope no longer recorded stays gone.
 func (s *Store) RecordAttempt(source, scope string, now time.Time, attempt error, try Try) error {
+	if gone, err := s.unrecorded(source, scope); gone || err != nil {
+		return err
+	}
 	return s.updateInvocations(func(inv Invocations) {
 		run, ok := inv[source][scope]
 		if !ok {
@@ -520,6 +547,17 @@ func (s *Store) RecordAttempt(source, scope string, now time.Time, attempt error
 		}
 		inv[source][scope] = Run{Flags: run.Flags, RanAt: now.UTC(), AttemptedAt: now.UTC(), Found: run.Found}
 	})
+}
+
+// unrecorded reports whether source's scope is no longer recorded, so a caller
+// that would only change it writes no file, such as after a wipe.
+func (s *Store) unrecorded(source, scope string) (bool, error) {
+	inv, err := s.LoadInvocations()
+	if err != nil {
+		return false, err
+	}
+	_, ok := inv[source][scope]
+	return !ok, nil
 }
 
 // RecordIndexFailure saves on every scope recorded for source that an index run a
@@ -545,6 +583,9 @@ func (s *Store) RecordIndexFailure(source string, now time.Time, attempt error, 
 // RecordFound saves found as what the last successful run of source's scope
 // read. A scope no longer recorded stays gone.
 func (s *Store) RecordFound(source, scope string, found Outcome) error {
+	if gone, err := s.unrecorded(source, scope); gone || err != nil {
+		return err
+	}
 	return s.updateInvocations(func(inv Invocations) {
 		run, ok := inv[source][scope]
 		if !ok {
