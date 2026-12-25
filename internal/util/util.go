@@ -100,6 +100,48 @@ func Truncate(s string, max int) string {
 // and a rename, so a crash never leaves a partial or truncated file behind.
 // perm applies to the final file even when path already exists looser.
 func WriteFileAtomic(path string, data []byte, perm fs.FileMode) error {
+	return WriteFilesAtomic(perm, File{Path: path, Data: data})
+}
+
+// File is one file WriteFilesAtomic writes.
+type File struct {
+	// Path is where the file goes.
+	Path string
+	// Data is what it holds.
+	Data []byte
+}
+
+// WriteFilesAtomic writes files that only mean something together, each as
+// WriteFileAtomic writes one. Every temporary file is written and synced before the
+// first rename, so a full disk or a refused write leaves all of the old files as
+// they were. The files share one directory.
+func WriteFilesAtomic(perm fs.FileMode, files ...File) error {
+	temps := make([]string, 0, len(files))
+	// A rename moves its temporary file away, so this removes only what is left.
+	defer func() {
+		for _, name := range temps {
+			_ = os.Remove(name)
+		}
+	}()
+	for _, f := range files {
+		name, err := writeTemp(f, perm)
+		if err != nil {
+			return err
+		}
+		temps = append(temps, name)
+	}
+	for i, f := range files {
+		if err := os.Rename(temps[i], f.Path); err != nil {
+			return fmt.Errorf("atomic write: rename: %w", err)
+		}
+	}
+	return syncDir(filepath.Dir(files[0].Path))
+}
+
+// writeTemp writes f to a synced temporary file beside its path and returns the
+// temporary file's name. A failed write leaves none behind.
+func writeTemp(f File, perm fs.FileMode) (string, error) {
+	path := f.Path
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
 		// The raw error names the randomly-suffixed temp file, which never
@@ -110,18 +152,13 @@ func WriteFileAtomic(path string, data []byte, perm fs.FileMode) error {
 		if errors.As(err, &pe) {
 			cause = pe.Err
 		}
-		return fmt.Errorf("cannot write to directory %s: %w", filepath.Dir(path), cause)
+		return "", fmt.Errorf("cannot write to directory %s: %w", filepath.Dir(path), cause)
 	}
-	name := tmp.Name()
-	if err := fillTemp(tmp, data, perm); err != nil {
-		_ = os.Remove(name)
-		return err
+	if err := fillTemp(tmp, f.Data, perm); err != nil {
+		_ = os.Remove(tmp.Name())
+		return "", err
 	}
-	if err := os.Rename(name, path); err != nil {
-		_ = os.Remove(name)
-		return fmt.Errorf("atomic write: rename: %w", err)
-	}
-	return syncDir(filepath.Dir(path))
+	return tmp.Name(), nil
 }
 
 // syncDir fsyncs a directory so a rename into it survives a crash. A directory

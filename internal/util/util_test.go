@@ -119,6 +119,55 @@ func TestTruncate(t *testing.T) {
 	}
 }
 
+// TestWriteFilesAtomicKeepsAllOnFailure verifies a pair is written together, and
+// that when one of the two cannot be written neither file changes and no temporary
+// file is left.
+func TestWriteFilesAtomicKeepsAllOnFailure(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Second  string
+		Want    string
+		WantErr bool
+	}{{ // Test 0: Both are replaced.
+		Second: "b.json", Want: "new",
+	}, { // Test 1: The second has nowhere to go, so the first stays.
+		Second: filepath.Join("absent", "b.json"), Want: "old", WantErr: true,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			first := filepath.Join(dir, "a.json")
+			for _, name := range []string{"a.json", "b.json"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := WriteFilesAtomic(0o600, File{Path: first, Data: []byte("new")},
+				File{Path: filepath.Join(dir, test.Second), Data: []byte("new")})
+			if (err != nil) != test.WantErr {
+				t.Fatalf("err = %v, want error %t", err, test.WantErr)
+			}
+			for _, name := range []string{"a.json", "b.json"} {
+				got, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != test.Want {
+					t.Errorf("%s = %q, want %q", name, got, test.Want)
+				}
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 2 {
+				t.Errorf("directory holds %v, want the two files alone", entries)
+			}
+		})
+	}
+}
+
 // TestWriteFileAtomicUnwritableDir verifies the error names the directory and
 // the cause, not the phantom temp file that never existed.
 func TestWriteFileAtomicUnwritableDir(t *testing.T) {
