@@ -28,8 +28,8 @@ public final class Core: @unchecked Sendable {
     private let reads = DispatchQueue(label: "com.dcadolph.whotoask.core.reads", attributes: .concurrent)
     // writes runs Index and Refresh one at a time.
     private let writes = DispatchQueue(label: "com.dcadolph.whotoask.core.writes")
-    // saves runs the writes to pins, saved asks, pages, and history one at a time, apart from
-    // writes, so a pin never waits behind a refresh.
+    // saves runs the writes to pins, saved asks, pages, history, and out-of-date marks one at a
+    // time, apart from writes, so none of them waits behind a refresh.
     private let saves = DispatchQueue(label: "com.dcadolph.whotoask.core.saves")
 
     // init wraps a handle already opened.
@@ -127,12 +127,12 @@ public final class Core: @unchecked Sendable {
     // answer. A subject already marked keeps its first time. The mark is kept on this Mac and no
     // answer but the subject's own reads it.
     public func markSubject(_ name: String, now: Date = Date()) async throws -> SubjectAnswer {
-        try await run(on: writes) { self.handle.markSubject(name, nowUnix: Self.unix(now), error: $0) }
+        try await run(on: saves) { self.handle.markSubject(name, nowUnix: Self.unix(now), error: $0) }
     }
 
     // unmarkSubject takes the out-of-date mark off the subject called name and returns its answer.
     public func unmarkSubject(_ name: String) async throws -> SubjectAnswer {
-        try await run(on: writes) { self.handle.unmarkSubject(name, error: $0) }
+        try await run(on: saves) { self.handle.unmarkSubject(name, error: $0) }
     }
 
     // channels lists every channel with its topic, subjects, and link, sorted by name.

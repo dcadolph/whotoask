@@ -142,4 +142,29 @@ struct IndexRunTests {
         #expect(SettingsModel.unread(none, onItsOwn: false)
             == ["Nothing to refresh: index a source at least once first."])
     }
+
+    // Test 5: Marking a subject out of date, and taking the mark off, lands while a refresh is still
+    // waiting on a slow site.
+    @Test func markDoesNotWait() async throws {
+        let bench = try await OfflineTests.Bench()
+        defer { bench.clean() }
+        let core = try #require(bench.model.core)
+        let subject = try #require(try await core.subjects().subjects.first).name
+        let before = bench.site.asked
+        bench.site.held = true
+        let run = Task { await bench.model.refresh() }
+        for _ in 0..<1000 where bench.site.asked == before { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(bench.site.asked > before)
+        var marks: [Bool] = []
+        let mark = Task {
+            marks.append(try await core.markSubject(subject).marked != nil)
+            marks.append(try await core.unmarkSubject(subject).marked != nil)
+        }
+        for _ in 0..<500 where marks.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(marks == [true, false])
+        #expect(bench.model.busy != nil, "the refresh ended before the mark was checked")
+        bench.site.held = false
+        try await mark.value
+        await run.value
+    }
 }
