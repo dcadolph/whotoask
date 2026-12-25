@@ -72,9 +72,12 @@ func (e *Exclusions) Add(ids []string, names ...string) error {
 	if len(hashes) == 0 {
 		return nil
 	}
+	// Only what was passed in matches. A group taken in brings its name along, and
+	// matching on that would join a namesake who is listed on their own.
+	given := slices.Clone(hashes)
 	kept := make([][]string, 0, len(e.people)+1)
 	for _, group := range e.people {
-		if slices.ContainsFunc(group, func(h string) bool { return slices.Contains(hashes, h) }) {
+		if slices.ContainsFunc(group, func(h string) bool { return slices.Contains(given, h) }) {
 			hashes = append(hashes, group...)
 			continue
 		}
