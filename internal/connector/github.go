@@ -522,7 +522,8 @@ func (g *GitHub) usable(full, what string, n int, err error) error {
 	return err
 }
 
-// repoList resolves the explicit repos plus any from the org, capped.
+// repoList resolves the explicit repos plus any from the org, capped. A
+// repository named both ways is read once.
 func (g *GitHub) repoList(ctx context.Context) ([]string, error) {
 	repos := append([]string(nil), g.opts.Repos...)
 	if g.opts.Org != "" {
@@ -541,7 +542,7 @@ func (g *GitHub) repoList(ctx context.Context) ([]string, error) {
 	if len(repos) == 0 {
 		return nil, ErrNoRepos
 	}
-	return repos, nil
+	return util.Distinct(repos, func(full string) string { return repoUnit(strings.TrimSpace(full)) }), nil
 }
 
 // resolveAccounts looks up each login's profile when email resolution is on.

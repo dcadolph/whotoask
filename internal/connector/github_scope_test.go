@@ -76,3 +76,24 @@ func TestGitHubLeavesOutAutomation(t *testing.T) {
 			eps[0].Participants, eps[0].Asked)
 	}
 }
+
+// TestGitHubRepoNamedTwiceCountsOnce verifies a repository named on its own and
+// found again through its organization is read once.
+func TestGitHubRepoNamedTwiceCountsOnce(t *testing.T) {
+	t.Parallel()
+	client := githubAnswers(t, map[string]string{
+		"/orgs/acme/repos": `[{"name":"api","full_name":"acme/api"}]`,
+		"/repos/acme/api/issues": `[{"number":1,"title":"x","user":{"login":"ada"},"labels":[{"name":"ledger"}],` +
+			`"updated_at":"2026-12-01T00:00:00Z"}]`,
+		"/repos/Acme/API/issues": `[{"number":1,"title":"x","user":{"login":"ada"},"labels":[{"name":"ledger"}],` +
+			`"updated_at":"2026-12-01T00:00:00Z"}]`,
+	})
+	g := NewGitHubWithClient(client, GitHubOptions{Org: "acme", Repos: []string{"Acme/API"}})
+	recs, err := g.Fetch(context.Background())
+	if err != nil || len(recs) == 0 {
+		t.Fatalf("Fetch = %v, %v, want ada", recs, err)
+	}
+	if got := countTokens(recs[0], "ledger"); got != 1 {
+		t.Errorf("ledger counted %d times, want 1 for the one issue", got)
+	}
+}
