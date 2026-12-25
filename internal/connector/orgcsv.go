@@ -86,6 +86,7 @@ func (o *OrgCSV) parse(ctx context.Context, r io.Reader) ([]Record, error) {
 	}
 
 	var records []Record
+	passed := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -98,6 +99,7 @@ func (o *OrgCSV) parse(ctx context.Context, r io.Reader) ([]Record, error) {
 			var pe *csv.ParseError
 			if errors.As(err, &pe) {
 				fmt.Fprintf(logw, "org csv: skipping malformed row: %v\n", err)
+				passed++
 				continue
 			}
 			return nil, fmt.Errorf("org csv: read row: %w", err)
@@ -117,9 +119,15 @@ func (o *OrgCSV) parse(ctx context.Context, r io.Reader) ([]Record, error) {
 			rec.Topics = splitTopics(t, sep)
 		}
 		if rec.Name == "" && rec.Email == "" {
+			if strings.TrimSpace(strings.Join(row, "")) != "" {
+				passed++
+			}
 			continue
 		}
 		records = append(records, rec)
+	}
+	if len(records) == 0 && passed > 0 {
+		return nil, fmt.Errorf("org csv: %w: %d rows were skipped", ErrNoRows, passed)
 	}
 	return records, nil
 }

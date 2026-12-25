@@ -73,6 +73,8 @@ type SlackExport struct {
 	opts SlackExportOptions
 	// episodes holds the conversations seen by the last Fetch.
 	episodes []episode.Episode
+	// skipped names the channels the last Fetch could not read.
+	skipped []string
 }
 
 // NewSlackExport returns a connector reading the export at path, either the
@@ -84,6 +86,9 @@ func NewSlackExport(path string, opts SlackExportOptions) *SlackExport {
 // Episodes returns the conversations seen by the most recent Fetch. It is
 // empty unless SlackExportOptions.Episodes was set.
 func (s *SlackExport) Episodes() []episode.Episode { return s.episodes }
+
+// Skipped names the channels the most recent Fetch could not read.
+func (s *SlackExport) Skipped() []string { return slices.Clone(s.skipped) }
 
 // Fetch reads the export and returns person and channel records, mirroring
 // the live connector's output shape so the two paths index identically.
@@ -131,6 +136,8 @@ func (s *SlackExport) Fetch(ctx context.Context) ([]Record, error) {
 	if s.opts.Episodes {
 		s.episodes = nil
 	}
+	s.skipped = nil
+	var lastFailure error
 	oldest := slackSeconds(slackOldestSince(s.opts.SinceDays, s.opts.Since))
 	for _, ch := range channels {
 		if err := ctx.Err(); err != nil {
@@ -138,6 +145,8 @@ func (s *SlackExport) Fetch(ctx context.Context) ([]Record, error) {
 		}
 		msgs, replies, err := s.channelMessages(fsys, ch.Name, oldest)
 		if err != nil {
+			s.skipped = append(s.skipped, ch.Name)
+			lastFailure = err
 			fmt.Fprintf(s.opts.Log, "slack export: skipping #%s: %v\n", ch.Name, err)
 			continue
 		}
@@ -159,6 +168,9 @@ func (s *SlackExport) Fetch(ctx context.Context) ([]Record, error) {
 			s.episodes = append(s.episodes, eps...)
 		}
 		fmt.Fprintf(s.opts.Log, "slack export: indexed #%s (%d messages)\n", ch.Name, len(msgs))
+	}
+	if lastFailure != nil && len(s.skipped) == len(channels) {
+		return nil, fmt.Errorf("slack export: no channel could be read: %w", lastFailure)
 	}
 	return records, nil
 }
@@ -289,10 +301,14 @@ func (s *SlackExport) channelMessages(
 
 	replies = make(map[string][]slack.Message)
 	replyUsers := make(map[string][]string)
+	unread := 0
 	for _, f := range files {
 		day, err := readExportJSON[[]slack.Message](fsys, path.Join(name, f))
 		if err != nil {
 			fmt.Fprintf(s.opts.Log, "slack export: unreadable day file %s/%s: %v\n", name, f, err)
+			if unread++; unread == len(files) {
+				return nil, nil, fmt.Errorf("none of its day files could be read: %w", err)
+			}
 			continue
 		}
 		for _, m := range day {

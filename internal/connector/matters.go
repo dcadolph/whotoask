@@ -119,7 +119,7 @@ func (m *Matters) parse(ctx context.Context, r io.Reader) ([]Record, error) {
 		}
 		return strings.TrimSpace(row[i])
 	}
-	line := 1
+	line, passed := 1, 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -137,6 +137,7 @@ func (m *Matters) parse(ctx context.Context, r io.Reader) ([]Record, error) {
 			var pe *csv.ParseError
 			if errors.As(err, &pe) {
 				fmt.Fprintf(logw, "matters: line %d skipped: %v\n", line, err)
+				passed++
 				continue
 			}
 			return nil, fmt.Errorf("matters: read row: %w", err)
@@ -149,6 +150,9 @@ func (m *Matters) parse(ctx context.Context, r io.Reader) ([]Record, error) {
 		}
 		if key == "" {
 			fmt.Fprintf(logw, "matters: line %d skipped: no timekeeper\n", line)
+			if strings.TrimSpace(strings.Join(row, "")) != "" {
+				passed++
+			}
 			continue
 		}
 		p := people[key]
@@ -174,6 +178,10 @@ func (m *Matters) parse(ctx context.Context, r io.Reader) ([]Record, error) {
 		if when, ok := matterDate(get(row, cols.date)); ok && when.After(cutoff) {
 			p.recent = append(p.recent, curated...)
 		}
+	}
+
+	if len(order) == 0 && passed > 0 {
+		return nil, fmt.Errorf("matters: %w: %d rows were skipped", ErrNoRows, passed)
 	}
 
 	records := make([]Record, 0, len(order))

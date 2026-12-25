@@ -39,6 +39,15 @@ type Client struct {
 // Option configures a Client.
 type Option func(*Client)
 
+// WithHTTPClient sets the HTTP doer.
+func WithHTTPClient(d httputil.Doer) Option {
+	return func(c *Client) {
+		if d != nil {
+			c.http = d
+		}
+	}
+}
+
 // WithBaseURL overrides the API base URL.
 func WithBaseURL(u string) Option {
 	return func(c *Client) {
@@ -413,7 +422,8 @@ func (c *Client) getURL(ctx context.Context, endpoint, path string, out any) (st
 	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
 		// Gone is how GitHub answers for a feature a repository has turned
 		// off, such as its issue tracker.
-		return "", fmt.Errorf("github %s: %w", path, ErrNotFound)
+		return "", fmt.Errorf("github %s: %w: %w", path, ErrNotFound,
+			&httputil.StatusError{Code: resp.StatusCode, URL: httputil.Asked(endpoint)})
 	case (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) &&
 		resp.Header.Get("X-RateLimit-Remaining") == "0":
 		return "", fmt.Errorf("github %s: %w (resets at %s)", path, ErrRateLimited, resetTime(resp))

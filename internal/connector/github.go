@@ -103,7 +103,7 @@ type GitHub struct {
 	pullPeople map[PullRef][]string
 	// positions holds where the last Fetch stopped in each repository it read.
 	positions map[string]Position
-	// skipped names the repositories the last Fetch could not read.
+	// skipped names the repositories the last Fetch did not read.
 	skipped []string
 }
 
@@ -111,7 +111,8 @@ type GitHub struct {
 // read to the end, keyed by the lowercase "owner/name".
 func (g *GitHub) Positions() map[string]Position { return clonePositions(g.positions) }
 
-// Skipped names the repositories the most recent Fetch could not read.
+// Skipped names the repositories the most recent Fetch did not read, a value
+// that is not owner/name included.
 func (g *GitHub) Skipped() []string { return slices.Clone(g.skipped) }
 
 // repoUnit returns the key a repository's position is saved under.
@@ -267,11 +268,17 @@ func (g *GitHub) Fetch(ctx context.Context) ([]Record, error) {
 	ties := newTogether()
 	sem := make(chan struct{}, repoWorkers)
 	results := make([]repoResult, len(repos))
+	failures := make([]error, len(repos))
+	failed := 0
 	for i, full := range repos {
 		owner, name, ok := splitRepo(full)
 		if !ok {
 			fmt.Fprintf(g.opts.Log,
 				"github: %q is not owner/name, so it was not indexed; fix the --github-repo value\n", full)
+			mu.Lock()
+			g.skipped = append(g.skipped, full)
+			failures[i] = fmt.Errorf("%w: %q", ErrRepoName, full)
+			mu.Unlock()
 			continue
 		}
 		select {
@@ -289,7 +296,9 @@ func (g *GitHub) Fetch(ctx context.Context) ([]Record, error) {
 			local := newTogether()
 			tally := newRepoTally()
 			recs, eps, pos, err := g.indexRepo(ctx, full, owner, name, tally, local)
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			// Only this run's own end is quiet. A request that timed out also
+			// reports a deadline, and that repository was not read.
+			if err != nil && ctx.Err() != nil {
 				return
 			}
 			mu.Lock()
@@ -299,6 +308,8 @@ func (g *GitHub) Fetch(ctx context.Context) ([]Record, error) {
 				// not move, so the next run reads it from where it really
 				// stopped.
 				g.skipped = append(g.skipped, full)
+				failures[i] = err
+				failed++
 				fmt.Fprintf(g.opts.Log, "github: skipping %s: %v\n", full, err)
 				return
 			}
@@ -309,20 +320,25 @@ func (g *GitHub) Fetch(ctx context.Context) ([]Record, error) {
 		}(i, full, owner, name)
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	slices.Sort(g.skipped)
 	g.pullPeople = total.pulls
-	if len(g.skipped) > 0 {
+	if len(g.positions) == 0 {
+		// Every repository failed. Reporting no records and no error would say
+		// the read worked, and a merge would drop everything GitHub held.
+		return nil, fmt.Errorf("github: no repository could be read: %w", tellingFailure(failures))
+	}
+	if failed > 0 {
 		fmt.Fprintf(g.opts.Log,
 			"github: %d repositories could not be read this time; the next refresh picks each one up "+
-				"where it stopped\n", len(g.skipped))
+				"where it stopped\n", failed)
 	}
 	var codeOwnerRecords []Record
 	for _, r := range results {
 		codeOwnerRecords = append(codeOwnerRecords, r.recs...)
 		g.episodes = append(g.episodes, r.eps...)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
 	}
 
 	accounts := g.resolveAccounts(ctx, total.counts)

@@ -162,17 +162,14 @@ func (t *Teams) Fetch(ctx context.Context) ([]Record, error) {
 		return nil, fmt.Errorf("teams tenant: %w", err)
 	}
 	t.skipped = nil
-	channels, lastFailure, err := t.channels(ctx, tenant)
+	channels, unlisted, err := t.channels(ctx, tenant)
 	if err != nil {
 		return nil, err
 	}
 	start := t.now()
-	reads, failure, err := t.readChannels(ctx, channels, tenant, start)
+	reads, unread, err := t.readChannels(ctx, channels, tenant, start)
 	if err != nil {
 		return nil, err
-	}
-	if failure != nil {
-		lastFailure = failure
 	}
 	t.positions = make(map[string]Position)
 	t.episodes = nil
@@ -204,8 +201,8 @@ func (t *Teams) Fetch(ctx context.Context) ([]Record, error) {
 		fmt.Fprintf(t.opts.Log, "teams: left out %d messages from apps and %d from guests or other tenants\n",
 			drops.apps, drops.outsiders)
 	}
-	if read == 0 && len(t.skipped) > 0 {
-		return nil, fmt.Errorf("teams: no channel could be read: %w", lastFailure)
+	if failure := tellingFailure(append(unread, unlisted...)); read == 0 && failure != nil {
+		return nil, fmt.Errorf("teams: no channel could be read: %w", failure)
 	}
 	if len(t.skipped) > 0 {
 		fmt.Fprintf(t.opts.Log,
@@ -245,17 +242,17 @@ type teamsResult struct {
 }
 
 // readChannels reads channels, a few at a time, and returns one result for each
-// in the same order, with the last failure that was not a matter of access.
+// in the same order, with the failures met.
 // Microsoft limits how fast one channel is read, and the client keeps that pace
 // within each, so reading several at once fills the waits. Too many failures
 // with no channel read between them stop the run and leave the rest unread.
 func (t *Teams) readChannels(ctx context.Context, channels []teamsChannel, tenant string, start time.Time,
-) ([]teamsResult, error, error) {
+) ([]teamsResult, []error, error) {
 	window := start.AddDate(0, 0, -t.opts.SinceDays)
 	results := make([]teamsResult, len(channels))
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
-	var lastFailure error
+	var failures []error
 	consecFailed := 0
 	stopped := false
 	var mu sync.Mutex
@@ -280,13 +277,14 @@ func (t *Teams) readChannels(ctx context.Context, channels []teamsChannel, tenan
 				results[i] = res
 				fmt.Fprintf(t.opts.Log, "teams: indexed %s (%d messages)\n", ch.name, n)
 			case runCtx.Err() != nil:
-			case teamsUnreadable(err):
+			case noAccess(err):
 				consecFailed = 0
+				failures = append(failures, err)
 				results[i].outcome = teamsNoAccess
 				fmt.Fprintf(t.opts.Log, "teams: skipping %s: %v\n", ch.name, err)
 			default:
 				consecFailed++
-				lastFailure = err
+				failures = append(failures, err)
 				fmt.Fprintf(t.opts.Log, "teams: could not read %s, skipping it: %v\n", ch.name, err)
 				if consecFailed >= teamsMaxConsecFailed {
 					stopped = true
@@ -303,7 +301,7 @@ func (t *Teams) readChannels(ctx context.Context, channels []teamsChannel, tenan
 		fmt.Fprintf(t.opts.Log, "teams: %d channels in a row could not be read, so the read stopped early\n",
 			consecFailed)
 	}
-	return results, lastFailure, nil
+	return results, failures, nil
 }
 
 // readOne reads one channel and turns its messages into records and episodes.
@@ -333,9 +331,9 @@ func (t *Teams) readOne(ctx context.Context, ch teamsChannel, tenant string, win
 // from another tenant are skipped, a name two teams share carries the first
 // four characters of each team's id, and private and shared channels are read
 // only when asked for. A team whose channels could not be listed counts as
-// skipped unless the person has no access to it, and the last such failure is
+// skipped unless the person has no access to it, and every failure to list one is
 // returned beside the channels.
-func (t *Teams) channels(ctx context.Context, tenant string) (out []teamsChannel, lastFailure, err error) {
+func (t *Teams) channels(ctx context.Context, tenant string) (out []teamsChannel, failures []error, err error) {
 	teams, err := t.client.JoinedTeams(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("teams joined teams: %w", err)
@@ -360,9 +358,9 @@ func (t *Teams) channels(ctx context.Context, tenant string) (out []teamsChannel
 			if ctx.Err() != nil {
 				return nil, nil, fmt.Errorf("teams channels for %s: %w", teamName, err)
 			}
-			if !teamsUnreadable(err) {
+			failures = append(failures, err)
+			if !noAccess(err) {
 				t.skipped = append(t.skipped, teamName)
-				lastFailure = err
 			}
 			fmt.Fprintf(t.opts.Log, "teams: could not list the channels of %s: %v\n", teamName, err)
 			continue
@@ -384,7 +382,7 @@ func (t *Teams) channels(ctx context.Context, tenant string) (out []teamsChannel
 		fmt.Fprintf(t.opts.Log, "teams: stopping at %d channels (cap)\n", t.opts.MaxChannels)
 		out = out[:t.opts.MaxChannels]
 	}
-	return out, lastFailure, nil
+	return out, failures, nil
 }
 
 // wanted reports whether a channel is read: a standard channel always, a
@@ -573,14 +571,6 @@ func teamsAuthor(m graph.Message, tenant string, drops *teamsDrops) (*graph.From
 		return nil, false
 	}
 	return u, true
-}
-
-// teamsUnreadable reports a channel or team the signed-in person cannot read, which is
-// skipped without counting toward the run's stop.
-func teamsUnreadable(err error) bool {
-	var status *httputil.StatusError
-	return errors.As(err, &status) &&
-		(status.Code == http.StatusForbidden || status.Code == http.StatusNotFound)
 }
 
 // teamsChannelRecord builds a channel record, each author's text, and each
