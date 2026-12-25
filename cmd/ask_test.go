@@ -266,3 +266,24 @@ func TestAskTeamsOnlyCodeowners(t *testing.T) {
 		})
 	}
 }
+
+// TestAskSaysWhyTheModelFailed checks that an answer given without the model it was
+// asked for still comes, with the cause beside it.
+func TestAskSaysWhyTheModelFailed(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	csv := writeOrgCSV(t, dir)
+	if _, _, err := runCmd(t, "index", "--data-dir", dir, "--source", "org-csv", "--file", csv); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	out, stderr, err := runCmd(t, "ask", "--data-dir", dir, "--mode", "llm", "--ollama-url", "http://127.0.0.1:1", "retries")
+	if err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	if !strings.Contains(string(out), "jane@x.com") {
+		t.Errorf("the answer went missing with the model: %s", out)
+	}
+	if !strings.Contains(string(stderr), "llm: model error: cannot reach a local model") {
+		t.Errorf("stderr = %q, want the cause", stderr)
+	}
+}

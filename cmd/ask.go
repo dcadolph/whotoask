@@ -63,6 +63,12 @@ Examples:
 			if err != nil {
 				return err
 			}
+			if ans.ModelErr != nil {
+				// The answer stands without the model, so only this says why it is not in the
+				// model's order. A server's own words can be in it.
+				fmt.Fprintf(cmd.ErrOrStderr(), "model failed, answered without it: %s\n",
+					render.EscapeControls(ans.ModelErr.Error()))
+			}
 			warnEmptyAsk(cmd, ix, query, ans)
 			view := ans.View(query)
 			if err := opts.render(cmd.OutOrStdout(), view, func(w io.Writer, s style) {
