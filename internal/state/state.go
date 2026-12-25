@@ -26,6 +26,9 @@ type State struct {
 	Version int `json:"version"`
 	// Watermarks maps a source-and-scope key to its watermark.
 	Watermarks map[string]Watermark `json:"watermarks"`
+	// Scrubbed is the version of the scrubber the index and the conversations
+	// beside this file were last looked over with, zero when they never were.
+	Scrubbed int `json:"scrubbed,omitempty"`
 }
 
 // Watermark records how far a source-and-scope was indexed, so the next run can

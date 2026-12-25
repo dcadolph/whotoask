@@ -67,6 +67,7 @@ func pastedSecrets() []struct{ Name, In, Secret string } {
 		{"Azure storage key", "AccountName=x;AccountKey=" + r("aB3d", 21) + "Q==", "aB3daB3d"},
 		{"shared link signature", "https://x.blob.core.windows.net/a?sv=1&sig=" + r("aB3d", 11) + "%3D", "aB3daB3d"},
 		{"AWS secret key with no label", "and the other half is kX9vT2mQ7rLw4ZpB8nYc/3HsJ6dGfUe5AaNiO1+x", "kX9vT2mQ7r"},
+		{"key with no label", "use qJ4lrXUtnF3MI7K8MD9ENG2x for it", "qJ4lrXUtnF3MI"},
 		{"value longer than any label looks for", "password=" + r("aB3d", 200), "aB3daB3d"},
 	}
 }
@@ -141,6 +142,8 @@ func TestScrubKeepsWords(t *testing.T) {
 		"image@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
 		"pod checkout-api-7d9f8b6c5d-x2k4q restarted",
 		"TestRefreshReadsEveryCommitThatWasMergedSince42 fails",
+		"SHA256WithRSA2048AndMGF1 and TestX509CertWithRSA2048AndSHA256Signature",
+		"testFloat32x16ConvertLoToInt64x2 is slow",
 		"https://db.corp.com:8080/x?owner=ada@corp.com",
 		"docker run -u 1000:1000 curl",
 	} {
@@ -172,18 +175,19 @@ func TestScrubIsLinear(t *testing.T) {
 func TestIsSecretTerm(t *testing.T) {
 	t.Parallel()
 	for term, want := range map[string]bool{
-		"akiaiosfodnn7example": true,
-		"akiaiosfodnn7exampl":  true,
-		"xb3dxb3dxb3dxb3dxb3d": true,
-		"wj4lrxutnf3mik7mdeng": true,
-		"kubernetes":           false,
-		"asiapacificoperation": false,
-		"internationalization": false,
-		"20261201":             false,
-		"1234567890123456":     false,
-		"v1alpha1":             false,
-		"utf8mb4unicodeci":     false,
-		"7d9f8b6c5d":           false,
+		"akiaiosfodnn7example":   true,
+		"akiaiosfodnn7exampl":    true,
+		"xb3dxb3dxb3dxb3dxb3d":   true,
+		"wj4lrxutnf3mik7mdeng":   true,
+		"kubernetes":             false,
+		"asiapacificoperation":   false,
+		"internationalization":   false,
+		"20261201":               false,
+		"1234567890123456":       false,
+		"sha256withrsa2048pkcs1": false,
+		"v1alpha1":               false,
+		"utf8mb4unicodeci":       false,
+		"7d9f8b6c5d":             false,
 		"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08": false,
 		"7e6d740c3378efe650d930715173e0d423a6c63a":                         false,
 		"migration20261201ledgertable":                                     false,

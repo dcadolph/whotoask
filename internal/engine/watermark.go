@@ -54,7 +54,8 @@ const fullEvery = 7 * 24 * time.Hour
 // when the last read recorded none, so it reads the whole window once and finds
 // the older ones too. When incremental it returns where the last read stopped in
 // each unit, so the run fetches only what changed since and folds it in rather
-// than re-reading the whole source.
+// than re-reading the whole source. A position saved under an older textShape is
+// not resumed from.
 func (x *Indexer) resume(
 	req *IndexRequest, canInc bool, scope string,
 ) (map[string]connector.Position, bool, error) {
@@ -66,7 +67,7 @@ func (x *Indexer) resume(
 		return nil, false, err
 	}
 	wm, ok := st.Get(req.Source, scope)
-	if !ok || wm.Units == nil || x.now().Sub(wm.FullAt) > fullEvery {
+	if !ok || wm.Units == nil || wm.Shape < textShape || x.now().Sub(wm.FullAt) > fullEvery {
 		return nil, false, nil
 	}
 	if req.recordsEpisodes() && !wm.Episodes {
@@ -135,7 +136,7 @@ func (x *Indexer) savePositions(source, scope string, incremental, episodes bool
 	wm := state.Watermark{
 		Source: source, Scope: scope, RanAt: now, FullAt: now,
 		Complete: len(res.Skipped()) == 0, Units: make(map[string]state.Unit),
-		Episodes: episodes,
+		Episodes: episodes, Shape: textShape,
 	}
 	if prev, ok := st.Get(source, scope); ok && incremental {
 		wm.FullAt = prev.FullAt

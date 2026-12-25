@@ -138,46 +138,123 @@ func isNoise(s string) bool {
 	return seen[1] && seen[2] && pairs >= 12 && turns*2 >= pairs
 }
 
-// Bounds of a stored term that IsSecretTerm takes for a credential.
+// Bounds of a run of characters that can be told for a credential with no
+// label in front of it.
 const (
-	// minNoiseTerm is the shortest term that can be told from an ordinary one.
+	// minNoiseRun is the shortest run judged with its capitals and signs.
+	minNoiseRun = 32
+	// minNoiseTerm is the shortest word that can be told from an ordinary one.
 	minNoiseTerm = 16
-	// minNoiseDigits is how many separate runs of digits it needs.
-	minNoiseDigits = 3
+	// minLoneDigits is how many digits it needs that stand between letters.
+	minLoneDigits = 3
+	// lettersPerDigit is the most characters it may hold for each run of
+	// digits. Random letters and digits hold a run about every seven.
+	lettersPerDigit = 8
 )
 
-// IsSecretTerm reports whether a stored search term is a credential on its
-// own. A term has lost its capitals, its signs, and sometimes its ending, so
-// only two shapes can still be told: an AWS access key id, and a run of at
-// least sixteen letters and digits with three or more separate runs of digits
-// in it. A run of hexadecimal digits stays, since a commit hash, a checksum,
-// and a UUID look the same as a hexadecimal key. Shorter runs stay too, which
-// covers versions, ticket ids, and the names Kubernetes gives out.
+// scrubNoise replaces the runs of letters and digits in s that come in no order
+// a word or a name has, such as an AWS secret key pasted without its label, and
+// counts them. A run is judged whole when it is long, with the signs base64 has
+// in it, and otherwise word by word.
+func scrubNoise(s string) (string, int) {
+	var out strings.Builder
+	found, last := 0, 0
+	redact := func(start, end int) {
+		out.WriteString(s[last:start])
+		out.WriteString(redactedMark)
+		last = end
+		found++
+	}
+	for i := 0; i < len(s); {
+		if !isRunByte(s[i]) {
+			i++
+			continue
+		}
+		start := i
+		for i < len(s) && isRunByte(s[i]) {
+			i++
+		}
+		run := s[start:i]
+		if len(run) < minNoiseTerm {
+			continue
+		}
+		if len(run) >= minNoiseRun && loneDigits(run) >= 2 && isNoise(run) {
+			for i < len(s) && s[i] == '=' {
+				i++
+			}
+			redact(start, i)
+			continue
+		}
+		for from := start; from < i; {
+			to := from
+			for to < i && isWordByte(s[to]) {
+				to++
+			}
+			if to-from >= minNoiseTerm && IsSecretTerm(s[from:to]) {
+				redact(from, to)
+			}
+			from = to + 1
+		}
+	}
+	if found == 0 {
+		return s, 0
+	}
+	out.WriteString(s[last:])
+	return out.String(), found
+}
+
+// isWordByte reports whether c is an ASCII letter or digit.
+func isWordByte(c byte) bool { return isLower(c) || isUpper(c) || isDigit(c) }
+
+// isRunByte reports whether c is a letter, a digit, or a sign base64 uses.
+func isRunByte(c byte) bool { return isWordByte(c) || c == '+' || c == '/' || c == '_' || c == '-' }
+
+// IsSecretTerm reports whether a word is a credential on its own. A stored
+// search term has lost its capitals, its signs, and sometimes its ending, so
+// only two shapes can still be told: an AWS access key id, and sixteen or more
+// letters and digits, with at least three digits standing alone between
+// letters and a run of digits for every eight characters. That is how random
+// characters fall and how names do not: SHA256WithRSA2048 puts its digits
+// together. A word of hexadecimal digits alone stays, since a commit hash, a
+// checksum, and a UUID look the same as a hexadecimal key. Shorter words stay
+// too, which covers versions, ticket ids, and the names Kubernetes gives out.
 func IsSecretTerm(term string) bool {
-	term = strings.ToLower(term)
 	if len(term) < minNoiseTerm {
 		return false
 	}
 	digits, runs, hex := 0, 0, true
 	for i := range len(term) {
 		c := term[i]
-		switch {
-		case isDigit(c):
-			digits++
-			if i == 0 || !isDigit(term[i-1]) {
-				runs++
+		if !isDigit(c) {
+			if !isLower(c) && !isUpper(c) {
+				return false
 			}
-		case !isLower(c):
-			return false
-		case c > 'f':
-			hex = false
+			hex = hex && (c|0x20) <= 'f'
+			continue
+		}
+		digits++
+		if i == 0 || !isDigit(term[i-1]) {
+			runs++
 		}
 	}
-	if len(term) <= 20 && len(term) >= 18 && digits > 0 &&
-		(strings.HasPrefix(term, "akia") || strings.HasPrefix(term, "asia")) {
-		return true
+	if len(term) >= 18 && len(term) <= 20 && digits > 0 {
+		if head := strings.ToLower(term[:4]); head == "akia" || head == "asia" {
+			return true
+		}
 	}
-	return !hex && digits < len(term) && runs >= minNoiseDigits
+	return !hex && loneDigits(term) >= minLoneDigits && runs*lettersPerDigit >= len(term)
+}
+
+// loneDigits counts the digits in s that stand alone between two characters
+// that are none.
+func loneDigits(s string) int {
+	n := 0
+	for i := 1; i+1 < len(s); i++ {
+		if isDigit(s[i]) && !isDigit(s[i-1]) && !isDigit(s[i+1]) {
+			n++
+		}
+	}
+	return n
 }
 
 // HoldsSecret reports whether any word of s is a credential on its own, as

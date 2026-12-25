@@ -19,6 +19,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/resolve"
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 	"github.com/dcadolph/whotoask/internal/vault"
 )
@@ -241,6 +242,7 @@ func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 			return err
 		}
 	}
+	x.scrubStored(&req)
 	scope := IndexScope(req.Source, ScopeInputs{
 		JiraJQL: req.JiraJQL, JiraProjects: req.JiraProjects,
 		ConfluenceCQL: req.ConfluenceCQL, ConfluenceSpaces: req.ConfluenceSpaces,
@@ -783,7 +785,9 @@ func (x *Indexer) saveEpisodes(
 		// solution's meaning, not just the problem statement in the body. Keyword
 		// postings already index the archive; the vector must too or an
 		// archive is searchable by meaning only for the title and opener.
-		body := strings.TrimSpace(ep.Body + " " + ep.Text() + " " + ep.ArchiveText())
+		// It is scrubbed first, as the store scrubs what it keeps: a vector must
+		// not be made of a credential, nor one sent to the model that makes it.
+		body, _ := text.Scrub(strings.TrimSpace(ep.Body + " " + ep.Text() + " " + ep.ArchiveText()))
 		store.Add(ep)
 		if embedder == nil || body == "" || embedFailed || names(ep, gone) {
 			continue

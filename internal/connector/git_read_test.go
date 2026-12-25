@@ -68,9 +68,9 @@ func TestCommitScanVisit(t *testing.T) {
 		WantNewest: h1, WantAuthored: 1,
 	}, { // Test 2: A canceled walk returns the context's error.
 		Ctx:        canceled,
-		Commit:     testCommit(h1, "Ann", "ann@corp.com", "add parser", 1),
+		Commit:     testCommit(h2, "Ann", "ann@corp.com", "add parser", 1),
 		Want:       context.Canceled,
-		WantNewest: h1,
+		WantNewest: h2,
 	}, { // Test 3: A pull request merge is kept with its number and no author.
 		Commit:     testCommit(h1, "Ann", "ann@corp.com", "Merge pull request #42 from a/b", 2),
 		WantNewest: h1, WantPullMerges: 1,

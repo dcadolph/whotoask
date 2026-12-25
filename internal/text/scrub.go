@@ -30,7 +30,8 @@ type secretPattern struct {
 // ticket text. Each pattern must be specific enough that prose never matches:
 // a missed secret is redacted at the next pattern down, but a false positive
 // eats someone's sentence. Credentials known only by the label in front of
-// them are found by scrubLabeled, which runs after these.
+// them are found by scrubLabeled, and those known only by their look by
+// scrubNoise, which run after these.
 var secretPatterns = []secretPattern{
 	// Private key blocks, PEM and PGP armor and everything inside.
 	{needs: []string{"PRIVATE KEY"}, re: regexp.MustCompile(
@@ -146,15 +147,6 @@ var secretPatterns = []secretPattern{
 		re:    regexp.MustCompile(`([?&](?:sig|X-Amz-Signature|X-Goog-Signature)=)([A-Za-z0-9%+/=_-]{20,})`),
 		keep:  func(sub []string) (string, bool) { return sub[1] + redactedMark, true },
 	},
-	// Long runs of letters and digits in no order any word or name has, such as
-	// an AWS secret key pasted without its label.
-	{
-		re: regexp.MustCompile(`([A-Za-z0-9+/_-]{32,})={0,2}`),
-		keep: func(sub []string) (string, bool) {
-			_, _, turns := mix(sub[1])
-			return redactedMark, turns >= 3 && isNoise(sub[1])
-		},
-	},
 }
 
 // keepUserinfo replaces a URL's password, unless what reads as one is a port
@@ -212,8 +204,9 @@ func scrubOnce(s string) (string, int) {
 		s, n = pat.scrub(s)
 		found += n
 	}
-	s, n := scrubLabeled(s)
-	return s, found + n
+	s, labeled := scrubLabeled(s)
+	s, noise := scrubNoise(s)
+	return s, found + labeled + noise
 }
 
 // scrub rewrites every match of the pattern in s and counts them.
