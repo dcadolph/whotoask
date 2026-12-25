@@ -62,6 +62,9 @@ type Handle struct {
 	loaded *loaded
 	// writeMu serializes Index and Refresh on the handle.
 	writeMu sync.Mutex
+	// markMu serializes marking and unmarking a subject. It is apart from writeMu, which a
+	// refresh holds for as long as its sources take to read.
+	markMu sync.Mutex
 	// sealed reports whether the index was opened with a key.
 	sealed bool
 	// store reads and writes the files in the data directory under the key.
@@ -750,7 +753,8 @@ func (h *Handle) UnmarkSubject(name string) (out string, err error) {
 }
 
 // changeMark resolves name to its subject, refuses one whose name names a person, and runs change
-// under the index lock.
+// under the index lock. That lock is all it takes: a run holds it only while it saves, so a mark
+// set during a refresh lands at once and does not wait for every source to be read.
 func (h *Handle) changeMark(name string, change func(resolve.TopicRisk) error) error {
 	l, err := h.built()
 	if err != nil {
@@ -764,8 +768,8 @@ func (h *Handle) changeMark(name string, change func(resolve.TopicRisk) error) e
 	if namesPerson(ix, t.Topic) {
 		return fmt.Errorf("core: %s names a person, and a mark is kept on subjects only", t.Topic)
 	}
-	h.writeMu.Lock()
-	defer h.writeMu.Unlock()
+	h.markMu.Lock()
+	defer h.markMu.Unlock()
 	unlock, err := util.LockFile(h.store.Dir().Index() + util.LockSuffix)
 	if err != nil {
 		return fmt.Errorf("core: mark: %w", err)

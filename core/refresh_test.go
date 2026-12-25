@@ -233,3 +233,55 @@ func TestSavedAt(t *testing.T) {
 		}
 	}
 }
+
+// TestMarkDuringRefresh verifies marking a subject out of date, and taking the mark off,
+// does not wait for a refresh that is still reading.
+func TestMarkDuringRefresh(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	csv := filepath.Join(dir, "people.csv")
+	writePeople(t, csv, "ann", 3)
+	h, err := Open(filepath.Join(dir, "data"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Index("org-csv", "--file\n"+csv, 1000, false); err != nil {
+		t.Fatal(err)
+	}
+	gate := newLineGate()
+	h.SetProgress(gate)
+	refreshed := make(chan error, 1)
+	go func() {
+		_, err := h.Refresh("", 2000, true, false)
+		refreshed <- err
+	}()
+	<-gate.in
+	marked := make(chan error, 1)
+	go func() {
+		_, markErr := h.MarkSubject("topic1", 2001)
+		_, clearErr := h.UnmarkSubject("topic1")
+		_, againErr := h.MarkSubject("topic2", 2002)
+		marked <- errors.Join(markErr, clearErr, againErr)
+	}()
+	select {
+	case err := <-marked:
+		if err != nil {
+			t.Errorf("marks during a refresh: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the mark waits for the refresh")
+	}
+	close(gate.out)
+	if err := <-refreshed; err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"topic1": false, "topic2": true} {
+		raw, err := h.Subject(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(raw, `"marked":`); got != want {
+			t.Errorf("%s marked = %v after the refresh, want %v", name, got, want)
+		}
+	}
+}
