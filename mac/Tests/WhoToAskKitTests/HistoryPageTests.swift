@@ -227,5 +227,43 @@ extension ViewTests {
             #expect(history.keep)
             #expect(SidebarItem.first(defaults.string(forKey: SidebarItem.storeKey)) == .home)
         }
+
+        // Test 6: A question cleared from History stays cleared when the app asks it again, as the
+        // owl does each time it opens. Typing it again by hand keeps it again, once.
+        @Test func clearedStaysCleared() async throws {
+            let (core, defaults, dir) = try open()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let model = SearchModel(core: core, delay: .milliseconds(1), defaults: defaults, opener: Opened().open)
+            var kept: [String] = []
+            model.onCommit = { kept.append($0) }
+            model.query = "terraform"
+            await model.ask("terraform")
+            #expect(!model.people.isEmpty)
+            model.commit()
+            #expect(kept == ["terraform"])
+
+            kept = []
+            await model.opened()
+            #expect(model.answered == "terraform" && !model.people.isEmpty)
+            model.commit()
+            #expect(kept.isEmpty)
+            await model.reask()
+            model.commit()
+            #expect(kept.isEmpty)
+
+            model.typed("terrafor")
+            model.typed("terraform")
+            model.commit()
+            model.commit()
+            #expect(kept == ["terraform"])
+
+            // A question never kept is still kept after the app asks it again.
+            kept = []
+            model.query = "kafka"
+            await model.ask("kafka")
+            await model.reask()
+            model.commit()
+            #expect(kept == ["kafka"])
+        }
     }
 }

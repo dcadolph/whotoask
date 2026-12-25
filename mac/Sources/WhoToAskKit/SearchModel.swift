@@ -218,8 +218,10 @@ public final class SearchModel: ObservableObject {
 
     // typed asks about text once typing pauses, replacing any question still waiting. A question
     // already answered, or already on its way, is not asked again, so the mark stays where it is.
-    // Typing back to the answered question leaves out the answer on its way to the one between.
+    // Typing back to the answered question leaves out the answer on its way to the one between, and
+    // counts as asking it again, so acting on it keeps it again.
     public func typed(_ text: String) {
+        if text == answered { committed = false }
         restMark = nil
         pending?.cancel()
         pending = nil
@@ -274,24 +276,29 @@ public final class SearchModel: ObservableObject {
     }
 
     // ask answers text now and shows the result list.
-    public func ask(_ text: String) async {
+    public func ask(_ text: String) async { await ask(text, again: false) }
+
+    // ask answers text now. again says the app asks it and not a person, so an answer already handed
+    // to onCommit is not handed over a second time.
+    private func ask(_ text: String, again: Bool) async {
         generation += 1
         let mine = generation
-        let task = Task { await self.answer(text, mine) }
+        let task = Task { await self.answer(text, mine, again: again) }
         flight = Flight(text: text, generation: mine, task: task)
         await task.value
         if flight?.generation == mine { flight = nil }
     }
 
     // answer reads the answer to text and shows it, if step mine is still current.
-    private func answer(_ text: String, _ mine: Int) async {
+    private func answer(_ text: String, _ mine: Int, again: Bool) async {
         guard mine == generation else { return }
+        let kept = again && text == answered
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         detail = nil
         risk = nil
         guard let core else { return }
         guard !trimmed.isEmpty else {
-            show(people: [], channels: [], teams: [], message: nil, for: text)
+            show(people: [], channels: [], teams: [], message: nil, for: text, kept: kept)
             return
         }
         asks += 1
@@ -314,11 +321,11 @@ public final class SearchModel: ObservableObject {
             }
             let none = empty && nearest.isEmpty ? "No one matches \"\(trimmed)\" yet." : nil
             show(people: people, channels: channels, teams: teams, closest: nearest, message: none,
-                 for: text)
+                 for: text, kept: kept)
         } catch {
             guard mine == generation else { return }
             let why = Self.describe(error)
-            show(people: [], channels: [], teams: [], message: why, for: text)
+            show(people: [], channels: [], teams: [], message: why, for: text, kept: kept)
             failure = Self.failure(why)
         }
     }
@@ -339,13 +346,14 @@ public final class SearchModel: ObservableObject {
     }
 
     // reask answers the field again from the index as it now stands, such as after an index run
-    // or a sample load. It does nothing while a person shows or the field is empty, and a question
-    // still waiting for typing to pause is asked now in its place.
+    // or a sample load. No person asked, so a question handed to onCommit is not handed over again.
+    // It does nothing while a person shows or the field is empty, and a question still waiting for
+    // typing to pause is asked now in its place.
     public func reask() async {
         guard detail == nil, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         pending?.cancel()
         pending = nil
-        await ask(query)
+        await ask(query, again: true)
     }
 
     // submit acts on the person shown, if the field still holds the question that led there, by
@@ -732,9 +740,10 @@ public final class SearchModel: ObservableObject {
         }
     }
 
-    // show replaces the result list with the answer to text and clears any older failure.
+    // show replaces the result list with the answer to text and clears any older failure. kept says
+    // the app asked the question shown again, so whether it was handed to onCommit stands.
     private func show(people: [AskPerson], channels: [AskChannel], teams: [AskTeam],
-                      closest: [SearchResult] = [], message: String?, for text: String) {
+                      closest: [SearchResult] = [], message: String?, for text: String, kept: Bool) {
         failure = nil
         self.people = people
         self.channels = channels
@@ -744,7 +753,7 @@ public final class SearchModel: ObservableObject {
         selected = people.isEmpty ? nil : 0
         channelMark = people.isEmpty && !channels.isEmpty ? 0 : nil
         answered = text
-        committed = false
+        if !kept { committed = false }
     }
 
     // noIndex says where to go when nothing is indexed yet.
