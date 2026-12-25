@@ -53,6 +53,11 @@ func TestConnectForgetSaysWhatIsGone(t *testing.T) {
 	}, { // Test 3: One is removed and the keychain refuses the token.
 		Keychain: deleteOnlyKeychain{jiraURLEnv: nil, jiraTokenEnv: errLocked},
 		Want:     "Removed 1 stored credential(s)", WantErr: jiraTokenEnv,
+	}, { // Test 4: The machine has no keychain, so nothing can be in one.
+		Keychain: deleteOnlyKeychain{
+			jiraURLEnv: secret.ErrNoKeychain, jiraEmailEnv: secret.ErrNoKeychain, jiraTokenEnv: secret.ErrNoKeychain,
+		},
+		Want: "No stored credentials for Jira",
 	}}
 	for testNum, test := range tests {
 		var out bytes.Buffer

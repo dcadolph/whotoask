@@ -960,7 +960,8 @@ func runForget(cmd *cobra.Command, store *secret.Store, spec sourceSpec) error {
 		switch err := store.Delete(cf.env); {
 		case err == nil:
 			removed++
-		case !secret.Absent(err):
+		case errors.Is(err, secret.ErrNotFound), errors.Is(err, secret.ErrNoKeychain):
+		default:
 			stuck = append(stuck, fmt.Errorf("%s: %w", cf.env, err))
 		}
 		if os.Getenv(cf.env) != "" {
