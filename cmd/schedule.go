@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/dcadolph/whotoask/internal/keyring"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -81,7 +82,9 @@ func newScheduleCmd(opts *options) *cobra.Command {
 		Short: "Install, remove, or check a weekly launchd refresh (macOS)",
 		Long: `Install a launchd agent that runs "whotoask refresh" every Sunday at 3am, so the
 graph stays current without remembering to. macOS only; on other systems run
-"whotoask refresh" from cron.
+"whotoask refresh" from cron. launchd does not read your shell profile, so the
+refresh sees only credentials saved to your keychain, and it cannot open an
+encrypted index. Installing warns when either applies.
 
   whotoask schedule --install
   whotoask schedule --status
@@ -157,7 +160,34 @@ func scheduleInstall(cmd *cobra.Command, opts *options, plistPath string) error 
 		return fmt.Errorf("schedule: launchctl load: %w: %s", err, out)
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "installed weekly refresh (Sunday 3am): %s\n", plistPath)
+	for _, warning := range scheduleWarnings(opts) {
+		fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+warning)
+	}
 	return nil
+}
+
+// scheduleWarnings says what the agent will be missing. launchd starts it without the
+// variables a shell profile sets, so a key or a credential kept only there is one it
+// never sees, and its failure would show in nothing but a log file.
+func scheduleWarnings(opts *options) []string {
+	var out []string
+	sealed, _ := isEncryptedOnDisk(opts.indexPath())
+	if sealed || keyring.Source() != "" {
+		out = append(out, "the weekly refresh cannot open an encrypted index. launchd does not read your shell "+
+			"profile, so "+keyring.EnvKey+" and "+keyring.EnvPassphrase+" never reach it. Run whotoask refresh "+
+			"from your own shell instead, and remove this agent with whotoask schedule --remove.")
+	}
+	var missing []string
+	for _, name := range credentialNames() {
+		if os.Getenv(name) != "" && !opts.secrets().InKeychain(name) {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		out = append(out, "the weekly refresh will not see "+andJoin(missing)+", set only in your shell. "+
+			"Run whotoask connect for that source and save them to your keychain.")
+	}
+	return out
 }
 
 // scheduleRemove unloads and deletes the agent.
