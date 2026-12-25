@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -260,6 +261,9 @@ func TestTerminateEndsMCP(t *testing.T) {
 // process twice, still removes the directory the demo wrote.
 func TestHangupDiscardsTheDemo(t *testing.T) {
 	t.Parallel()
+	if signal.Ignored(syscall.SIGHUP) {
+		t.Skip("run under nohup, which has every program it starts ignore a closed terminal")
+	}
 	cmd := whotoask(t, "demo", "--open=false", "--addr", "127.0.0.1:0")
 	tmp := cmd.Dir
 	demoDirs := func() []string {
