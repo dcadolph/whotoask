@@ -524,11 +524,12 @@ func (x *Indexer) loadInvocations() (Invocations, error) {
 // The read-modify-write runs under a cross-process lock so two concurrent index
 // runs keep each other's entries.
 func (s *Store) RecordInvocation(source, scope string, flags []string, now time.Time) error {
-	return s.updateInvocations(func(inv Invocations) {
+	return s.updateInvocations(func(inv Invocations) bool {
 		if inv[source] == nil {
 			inv[source] = map[string]Run{}
 		}
 		inv[source][scope] = Run{Flags: flags, RanAt: now.UTC(), AttemptedAt: now.UTC()}
+		return true
 	})
 }
 
@@ -539,16 +540,17 @@ func (s *Store) RecordAttempt(source, scope string, now time.Time, attempt error
 	if gone, err := s.unrecorded(source, scope); gone || err != nil {
 		return err
 	}
-	return s.updateInvocations(func(inv Invocations) {
+	return s.updateInvocations(func(inv Invocations) bool {
 		run, ok := inv[source][scope]
 		if !ok {
-			return
+			return false
 		}
 		if attempt != nil {
 			inv[source][scope] = run.failed(now, attempt, try)
-			return
+			return true
 		}
 		inv[source][scope] = Run{Flags: run.Flags, RanAt: now.UTC(), AttemptedAt: now.UTC(), Found: run.Found}
+		return true
 	})
 }
 
@@ -576,10 +578,11 @@ func (s *Store) RecordIndexFailure(source string, now time.Time, attempt error, 
 	if err != nil || len(inv[source]) == 0 {
 		return err
 	}
-	return s.updateInvocations(func(inv Invocations) {
+	return s.updateInvocations(func(inv Invocations) bool {
 		for scope, run := range inv[source] {
 			inv[source][scope] = run.failed(now, attempt, Try{Offline: offline})
 		}
+		return len(inv[source]) > 0
 	})
 }
 
@@ -589,13 +592,14 @@ func (s *Store) RecordFound(source, scope string, found Outcome) error {
 	if gone, err := s.unrecorded(source, scope); gone || err != nil {
 		return err
 	}
-	return s.updateInvocations(func(inv Invocations) {
+	return s.updateInvocations(func(inv Invocations) bool {
 		run, ok := inv[source][scope]
 		if !ok {
-			return
+			return false
 		}
 		run.Found = &found
 		inv[source][scope] = run
+		return true
 	})
 }
 
@@ -616,11 +620,16 @@ func (s *Store) DropScopes(source, keep string) error {
 	if !stale {
 		return nil
 	}
-	return s.updateInvocations(func(inv Invocations) {
+	return s.updateInvocations(func(inv Invocations) bool {
+		held := len(inv[source])
 		maps.DeleteFunc(inv[source], func(scope string, _ Run) bool { return dropped(scope) })
+		if held == len(inv[source]) {
+			return false
+		}
 		if len(inv[source]) == 0 {
 			delete(inv, source)
 		}
+		return true
 	})
 }
 
@@ -650,8 +659,11 @@ func (inv Invocations) LastRead() time.Time {
 	return last
 }
 
-// updateInvocations applies change to the refresh config under its lock.
-func (s *Store) updateInvocations(change func(Invocations)) error {
+// updateInvocations applies change to the refresh config under its lock and saves
+// it when change reports that it did something. A wipe holds the same lock while it
+// deletes the file, so a change that waited for one finds nothing to change and
+// brings nothing back.
+func (s *Store) updateInvocations(change func(Invocations) bool) error {
 	unlock, err := util.LockFile(s.dir.Refresh() + util.LockSuffix)
 	if err != nil {
 		return err
@@ -661,6 +673,9 @@ func (s *Store) updateInvocations(change func(Invocations)) error {
 	if err != nil {
 		return err
 	}
-	change(inv)
+	if !change(inv) {
+		s.dir.dropLock(s.dir.Refresh())
+		return nil
+	}
 	return s.SaveInvocations(inv)
 }

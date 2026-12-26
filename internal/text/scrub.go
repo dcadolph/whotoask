@@ -84,6 +84,9 @@ var secretPatterns = []secretPattern{
 	{needs: []string{"hf_"}, re: regexp.MustCompile(`\bhf_[A-Za-z0-9]{30,}`)},
 	{needs: []string{"SG."}, re: regexp.MustCompile(`\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}`)},
 	{needs: []string{"whsec_"}, re: regexp.MustCompile(`\bwhsec_[A-Za-z0-9+/=]{16,}`)},
+	// DigitalOcean and Shopify access tokens.
+	{needs: []string{"_v1_"}, re: regexp.MustCompile(`\bdo[opr]_v1_[a-f0-9]{32,}`)},
+	{needs: []string{"shp"}, re: regexp.MustCompile(`\bshp(?:at|ca|pa|ss|tka)_[A-Fa-f0-9]{24,}`)},
 	// JWTs: three dot-separated base64url parts, first decoding to '{"'.
 	{needs: []string{"eyJ"}, re: regexp.MustCompile(
 		`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)},
@@ -135,10 +138,22 @@ var secretPatterns = []secretPattern{
 	// A password given in a sentence, when it reads like one: "the password is
 	// Winter2026!", but not "the password is wrong".
 	{
-		needs: []string{" is "},
-		re:    regexp.MustCompile("(?i)\\b((?:password|passphrase|passcode|pwd) is [\"'`]?)([^\\s\"'`]{6,})"),
+		needs: []string{" is ", " was "},
+		re:    regexp.MustCompile("(?i)\\b((?:password|passphrase|passcode|pwd) (?:is|was) [\"'`]?)([^\\s\"'`]{6,})"),
 		keep: func(sub []string) (string, bool) {
 			return sub[1] + redactedMark, !marked(sub[2]) && looksSecret(sub[2], guessSecret)
+		},
+	},
+	// The value of an XML element named for a password or a key, as in a Maven
+	// settings file. Any other secret or token has to look like one.
+	{
+		needs: []string{"</"},
+		re: regexp.MustCompile(`(?i)(<(?:[a-z][a-z0-9_.-]*[:_.-])?[a-z0-9]*` +
+			`(password|passwd|passphrase|api[_-]?key|secret|token)(?:\s[^<>]*)?>\s*(?:<!\[CDATA\[)?)([^\s<>](?:[^<>]{0,254}[^\s<>\]])?)((?:\]\]>)?\s*</)`),
+		keep: func(sub []string) (string, bool) {
+			known := strings.HasPrefix(strings.ToLower(sub[2]), "pass") && !passwordTalk[strings.ToLower(sub[3])]
+			return sub[1] + redactedMark + sub[4], !marked(sub[3]) && len(sub[3]) >= 4 &&
+				!strings.HasPrefix(sub[3], "${") && (known || looksSecret(sub[3], guessSecret))
 		},
 	},
 	// Signatures that let anyone holding the link open it.

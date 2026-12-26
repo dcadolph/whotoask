@@ -145,3 +145,23 @@ func TestLockFileSurvivesItsFileBeingDeleted(t *testing.T) {
 	second()
 	(<-waited)()
 }
+
+// TestTryLockFileNeverWaits verifies a lock somebody holds is reported as held at
+// once, and is taken when nobody does.
+func TestTryLockFileNeverWaits(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "state.lock")
+	release, ok, err := TryLockFile(path)
+	if err != nil || !ok {
+		t.Fatalf("TryLockFile = %v, %v, want the lock", ok, err)
+	}
+	if _, ok, err := TryLockFile(path); err != nil || ok {
+		t.Errorf("TryLockFile while it is held = %v, %v, want false", ok, err)
+	}
+	release()
+	release, err = LockFile(path)
+	if err != nil {
+		t.Fatalf("LockFile once it is free: %v", err)
+	}
+	release()
+}

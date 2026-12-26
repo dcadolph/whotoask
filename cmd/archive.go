@@ -94,7 +94,7 @@ exactly what you name.`,
 				return err
 			}
 			defer unlock()
-			store, err := opts.loadEpisodes(cmd)
+			store, err := opts.openEpisodes(cmd)
 			if err != nil {
 				return err
 			}

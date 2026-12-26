@@ -79,6 +79,9 @@ type Watermark struct {
 	// HeldAt is when a full read last left the older records in place because
 	// it could not read something they hold, zero when the last one did not.
 	HeldAt time.Time `json:"held_at,omitzero"`
+	// HeldSince is when the first of the held back full reads in a row was, zero
+	// when the last full read went through.
+	HeldSince time.Time `json:"held_since,omitzero"`
 	// Missed maps each unit full reads could not read, by the name the source
 	// gives it, to when the first of them in a row could not.
 	Missed map[string]time.Time `json:"missed,omitempty"`

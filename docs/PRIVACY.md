@@ -105,7 +105,8 @@ guarantees in one place.
   ordinary word with nothing to mark it cannot be told from one. The first run
   after an update also takes out what an earlier version stored, and reads each
   source in full once, since a password already split from its label looks like any
-  other word.
+  other word. Until that run, the app and every command that answers a question
+  leave out what it would take out.
 - `whotoask schedule --install` writes a launchd agent and a log at
   `~/Library/Logs/whotoask-refresh.log`. The log names people who joined or left.
   `forget` and `wipe` do not reach it, so delete it by hand.

@@ -159,8 +159,13 @@ func (s *Store) LoadHosts() (*HostLog, error) {
 // source. The read-modify-write runs under the log's own lock, so a command line run and the
 // app writing at once keep each other's runs. A run with no host writes nothing. At is stored
 // in UTC to the second.
-func (s *Store) RecordHosts(run HostRun) error {
-	if len(run.Hosts) == 0 {
+func (s *Store) RecordHosts(run HostRun) error { return s.recordHosts(run, nil) }
+
+// recordHosts is RecordHosts, and writes nothing when still reports false once the
+// lock is held. A wipe holds the same lock, so a run that outlived one cannot bring
+// the log back.
+func (s *Store) recordHosts(run HostRun, still func() bool) error {
+	if len(run.Hosts) == 0 || still != nil && !still() {
 		return nil
 	}
 	run.At = run.At.UTC().Truncate(time.Second)
@@ -169,6 +174,10 @@ func (s *Store) RecordHosts(run HostRun) error {
 		return err
 	}
 	defer unlock()
+	if still != nil && !still() {
+		s.dir.dropLock(s.dir.Hosts())
+		return nil
+	}
 	l, err := s.LoadHosts()
 	if err != nil {
 		return err
@@ -243,6 +252,12 @@ func (s *hostSet) contacts() []HostContact {
 // time TrackHosts was called. The save writes nothing when no host was contacted, and on
 // failure it warns on the log and does not fail the run.
 func (x *Indexer) TrackHosts(ctx context.Context, source string) (context.Context, func()) {
+	return x.trackHosts(ctx, source, nil)
+}
+
+// trackHosts is TrackHosts for a run whose hosts are only worth keeping while still
+// reports true.
+func (x *Indexer) trackHosts(ctx context.Context, source string, still func() bool) (context.Context, func()) {
 	at := x.now()
 	set := &hostSet{}
 	save := func() {
@@ -252,7 +267,7 @@ func (x *Indexer) TrackHosts(ctx context.Context, source string) (context.Contex
 		}
 		st, err := x.store()
 		if err == nil {
-			err = st.RecordHosts(HostRun{Source: source, At: at, Hosts: hosts})
+			err = st.recordHosts(HostRun{Source: source, At: at, Hosts: hosts}, still)
 		}
 		if err != nil {
 			fmt.Fprintf(x.log(), "warning: could not save the hosts %s contacted: %v\n", source, err)

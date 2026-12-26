@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -97,7 +98,10 @@ func gitIndexer(t *testing.T) *Indexer {
 // indexRepos indexes paths together through x and records the run for a refresh.
 func indexRepos(t *testing.T, x *Indexer, args IndexArgs, paths ...string) {
 	t.Helper()
-	flags := make([]string, 0, 2*len(paths))
+	flags := make([]string, 0, 2*len(paths)+2)
+	if args.MaxCommits > 0 {
+		flags = append(flags, "--max-commits", strconv.Itoa(args.MaxCommits))
+	}
 	for _, p := range paths {
 		flags = append(flags, "--repo-path", p)
 	}

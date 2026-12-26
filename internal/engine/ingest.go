@@ -21,6 +21,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/resolve"
+	"github.com/dcadolph/whotoask/internal/state"
 	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 	"github.com/dcadolph/whotoask/internal/vault"
@@ -262,6 +263,10 @@ type foldRun struct {
 	opening, saved func() error
 	// quiet reports a read that may find nothing and keep what the index holds.
 	quiet bool
+	// complete reports a full read whose size says nothing about whether it worked:
+	// it reached everything it was asked for on this machine, so coming back smaller
+	// is no sign of a token or a rate limit.
+	complete bool
 }
 
 // Index reads one source and folds it into the index: it decides whether the
@@ -271,13 +276,9 @@ type foldRun struct {
 // fails, or is canceled.
 func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 	had := x.indexExists()
-	ctx, saveHosts := x.TrackHosts(ctx, req.Source)
-	defer func() {
-		// A wipe during the run took the host log too, and it stays gone.
-		if !had || x.indexExists() {
-			saveHosts()
-		}
-	}()
+	// A wipe during the run took the host log too, and it stays gone.
+	ctx, saveHosts := x.trackHosts(ctx, req.Source, func() bool { return !had || x.indexExists() })
+	defer saveHosts()
 	if req.Archive {
 		if err := x.guardArchive(); err != nil {
 			return err
@@ -287,7 +288,7 @@ func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 	if !ok {
 		return fmt.Errorf("%w: %q (want %s)", ErrUnknownSource, req.Source, SourceNames())
 	}
-	x.scrubStored(&req)
+	stored := x.scrubStored(true)
 	quiet := req.Source == "git" && !req.Full
 	for range maxReads {
 		err := x.indexOnce(ctx, req, spec, had, quiet)
@@ -298,6 +299,12 @@ func (x *Indexer) Index(ctx context.Context, req IndexRequest) error {
 			fmt.Fprintf(x.log(), "%s: the index no longer holds what was read before, so this reads all of it\n", req.Source)
 			req.Full = true
 		default:
+			if err == nil && !stored {
+				// This version wrote all there is, so there is nothing to look over.
+				if err := x.markScrubbed(); err != nil {
+					x.scrubFailed(err)
+				}
+			}
 			return err
 		}
 	}
@@ -362,10 +369,22 @@ func (x *Indexer) indexOnce(ctx context.Context, req IndexRequest, spec SourceSp
 			}
 			return x.setPending(from.saved)
 		},
-		saved: func() error { return x.saveProgress(&req, scope, canInc, from, held, src) },
+		saved: func() error {
+			if err := x.saveProgress(&req, scope, canInc, from, held, src); err != nil {
+				return err
+			}
+			// Under the same lock too, or a wipe in between would leave a record
+			// naming what was read.
+			x.record(req.Source, rscope)
+			return nil
+		},
 		// A repository with no commits in the window is quiet, not gone, unless
 		// another one beside it could not be read.
 		quiet: quiet && len(skipped(src)) == 0,
+		// A repository read whole has its newest commits in it, while the index holds
+		// every commit the refreshes before added, so half as many is no surprise. The
+		// person asked for a refresh, not for this read, and has no flag to pass.
+		complete: quiet && req.GitUntilDays == 0 && !from.incremental && readAll(src, from.saved),
 	}
 	ix, err := x.fold(ctx, recs, FoldParams{
 		Source: req.Source, Scope: rscope, Supersede: x.supersede(spec, req.RepoPaths),
@@ -382,15 +401,20 @@ func (x *Indexer) indexOnce(ctx context.Context, req IndexRequest, spec SourceSp
 	if self, ok := src.(connector.SelfSource); ok && ctx.Err() == nil {
 		x.tieSelf(ctx, req.Source, self, ix)
 	}
-	if x.Record != nil {
-		if err := x.Record(req.Source, rscope); err != nil {
-			fmt.Fprintf(x.log(), "warning: could not save refresh config: %v\n", err)
-		}
-	}
 	if x.Outcome != nil {
 		x.Outcome(out)
 	}
 	return nil
+}
+
+// record saves how source was read under its refresh scope.
+func (x *Indexer) record(source, scope string) {
+	if x.Record == nil {
+		return
+	}
+	if err := x.Record(source, scope); err != nil {
+		fmt.Fprintf(x.log(), "warning: could not save refresh config: %v\n", err)
+	}
 }
 
 // fetched is what one read of a source returned.
@@ -495,6 +519,22 @@ func readWhole(src connector.Source) []string {
 		return w.ReadWhole()
 	}
 	return nil
+}
+
+// readAll reports whether src read every commit there was to read in every
+// repository, false for a source that is not git. saved holds the positions of the
+// read before, by state key.
+func readAll(src connector.Source, saved map[string]state.Watermark) bool {
+	g, ok := src.(*connector.GitHistory)
+	if !ok || !g.Complete() {
+		return false
+	}
+	for _, wm := range saved {
+		if connector.CutShort(strings.TrimPrefix(wm.Scope, gitScopePrefix), wm.Mark) {
+			return false
+		}
+	}
+	return true
 }
 
 // checkStart reports whether what a run read can still be saved. It returns
@@ -907,7 +947,7 @@ func (x *Indexer) foldRecords(
 		}
 	}
 	if !p.AllowShrink {
-		if err := guardReplace(ix, read, own, dropped, p, run); err != nil {
+		if err := guardReplace(x.log(), ix, read, own, dropped, p, run); err != nil {
 			return err
 		}
 	}
@@ -963,7 +1003,7 @@ func sharedNames(ix *index.Index, p FoldParams) []string {
 // takes the place of: whatever was picked, nothing is no answer. And a scope is
 // not dropped for one that could not read a part of it.
 func guardReplace(
-	ix *index.Index, read map[string]int, own, dropped map[string]bool, p FoldParams, run *foldRun,
+	log io.Writer, ix *index.Index, read map[string]int, own, dropped map[string]bool, p FoldParams, run *foldRun,
 ) error {
 	if len(read) == 0 {
 		scopes := maps.Clone(own)
@@ -975,7 +1015,11 @@ func guardReplace(
 	}
 	had := func(name string) int { return ix.Replaces(name, own) }
 	if err := guardShrink(read, had, false); err != nil {
-		return err
+		if !run.complete {
+			return err
+		}
+		fmt.Fprintf(log, "%s: read %d records in full where the index held %d. The older ones were added by earlier "+
+			"refreshes and are past what a full read takes\n", p.Source, read[p.Source], had(p.Source))
 	}
 	if len(dropped) == 0 || run.unread == nil {
 		return nil

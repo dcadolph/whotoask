@@ -174,7 +174,9 @@ func unitPositions(wm state.Watermark) map[string]connector.Position {
 // put it in the index, by the name the source gives it. Taking the place of the
 // older records would drop what those units gave. It leaves out a unit that no
 // full read has reached for longer than fullEvery: a repository that was deleted
-// would otherwise keep the source from ever being read in full again.
+// would otherwise keep the source from ever being read in full again. Once full
+// reads have been held back for that long in a row it returns nothing, whichever
+// units they missed, since a large source can miss a different one every time.
 //
 // A source says what it skipped by name and keeps its positions by unit, and the
 // two need not match, so a skip counts once any unit held before has no position
@@ -184,6 +186,11 @@ func (x *Indexer) missedUnits(source string, saved map[string]state.Watermark, s
 	skips, ok := src.(interface{ Skipped() []string })
 	if !ok || len(skips.Skipped()) == 0 {
 		return nil
+	}
+	for _, wm := range saved {
+		if !wm.HeldSince.IsZero() && x.now().Sub(wm.HeldSince) > fullEvery {
+			return nil
+		}
 	}
 	fresh := func(wm state.Watermark, name string) bool {
 		since, ok := wm.Missed[name]
@@ -243,12 +250,13 @@ func resumeAnyway(source string, from start) (start, bool) {
 // names, on each saved watermark that is still there.
 func (x *Indexer) holdFull(source string, saved map[string]state.Watermark, names []string) error {
 	return x.updateState(func(st *state.State) bool {
-		now := x.now()
+		now, changed := x.now(), false
 		for key := range saved {
 			wm, ok := st.Watermarks[key]
 			if !ok {
 				continue
 			}
+			changed = true
 			mine := names
 			if source == "git" {
 				mine = nil
@@ -257,9 +265,12 @@ func (x *Indexer) holdFull(source string, saved map[string]state.Watermark, name
 				}
 			}
 			wm.HeldAt, wm.Missed = now, missedSince(wm.Missed, mine, now)
+			if wm.HeldSince.IsZero() {
+				wm.HeldSince = now
+			}
 			st.Watermarks[key] = wm
 		}
-		return true
+		return changed
 	})
 }
 
@@ -356,7 +367,8 @@ func (x *Indexer) savePositions(source, scope string, incremental, episodes bool
 			Missed: missedSince(prev.Missed, res.Skipped(), now),
 		}
 		if held && incremental {
-			wm.FullAt, wm.HeldAt, wm.Missed, wm.Shape = prev.FullAt, prev.HeldAt, prev.Missed, prev.Shape
+			wm.FullAt, wm.Shape = prev.FullAt, prev.Shape
+			wm.HeldAt, wm.HeldSince, wm.Missed = prev.HeldAt, prev.HeldSince, prev.Missed
 			// New messages alone say nothing of the older conversations, so a
 			// read that found those is still wanted.
 			wm.Episodes = episodes && prev.Episodes
@@ -432,6 +444,7 @@ func (x *Indexer) saveGitMarks(
 			}
 			if prev, ok := st.Get("git", wm.Scope); ok && incremental {
 				wm.Shape = prev.Shape
+				wm.HeldAt, wm.HeldSince, wm.Missed = prev.HeldAt, prev.HeldSince, prev.Missed
 			}
 			st.Set(wm)
 		}

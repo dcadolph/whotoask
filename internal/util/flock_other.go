@@ -10,3 +10,8 @@ const LockSuffix = ".lock"
 func LockFile(string) (func(), error) {
 	return func() {}, nil
 }
+
+// TryLockFile is LockFile, which never waits here.
+func TryLockFile(string) (unlock func(), ok bool, err error) {
+	return func() {}, true, nil
+}
