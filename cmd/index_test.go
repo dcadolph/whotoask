@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/dcadolph/whotoask/internal/engine"
+	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/secret"
 )
 
@@ -132,5 +134,27 @@ func TestSaveCredKeepsEnvironmentSignIn(t *testing.T) {
 				t.Errorf("keychain mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// TestDamagedIndexNamesTheWayOut checks that a question, a merging run, and a refresh
+// over an index file that does not parse all say to build it again and how.
+func TestDamagedIndexNamesTheWayOut(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	csv := writeOrgCSV(t, dir)
+	at := []string{"--data-dir", dir}
+	run := []string{"index", "--source", "org-csv", "--file", csv}
+	if _, _, err := runCmd(t, append(at, run...)...); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.json"), []byte(`{"tr`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"ask", "retries"}, append(run, "--merge"), {"refresh"}} {
+		_, _, err := runCmd(t, append(at, args...)...)
+		if !errors.Is(err, index.ErrDamaged) || !strings.Contains(err.Error(), "Leave --merge off") {
+			t.Errorf("whotoask %s: err = %v, want the way to rebuild", args[0], err)
+		}
 	}
 }

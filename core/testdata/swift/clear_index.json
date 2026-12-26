@@ -1,0 +1,10 @@
+{
+  "excluded": 0,
+  "list_lost": false,
+  "removed": [
+    "/tmp/TestSwiftFixtures786366156/010/sampled/index.json",
+    "/tmp/TestSwiftFixtures786366156/010/sampled/episodes.json",
+    "/tmp/TestSwiftFixtures786366156/010/sampled/changes.json",
+    "/tmp/TestSwiftFixtures786366156/010/sampled/sample.json"
+  ]
+}

@@ -81,7 +81,11 @@ trailing --llm or --keyword in a message overrides the mode for that answer.
 Transports and their credentials:
   socket  no public URL needed     WHOTOASK_SLACK_TOKEN + WHOTOASK_SLACK_APP_TOKEN
   events  serves HTTP for Slack    WHOTOASK_SLACK_TOKEN + WHOTOASK_SLACK_SIGNING_SECRET`,
+		Args: noArgs(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := checkMode(mode, provider); err != nil {
+				return err
+			}
 			botToken := secret.Resolve(slackTokenEnv)
 			if botToken == "" {
 				return fmt.Errorf("%w: set %s", ErrBadArgs, slackTokenEnv)

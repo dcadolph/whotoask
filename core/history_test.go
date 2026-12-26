@@ -98,3 +98,53 @@ func TestHandleHistory(t *testing.T) {
 		t.Errorf("ClearHistory with no file: %v", err)
 	}
 }
+
+// TestHandleKeepsNoShortName verifies a question holding the whole of a two-letter
+// name is kept neither in history nor as a saved ask, and that a purge takes such a
+// question off when it was kept before the person was on record.
+func TestHandleKeepsNoShortName(t *testing.T) {
+	t.Parallel()
+	const q = "why did Bo Li leave the billing team"
+	dir := filepath.Join(t.TempDir(), "data")
+	h, err := Open(dir, "")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	index := func(rows string) {
+		t.Helper()
+		csv := filepath.Join(t.TempDir(), "org.csv")
+		if err := os.WriteFile(csv, []byte("name,email,topics\n"+rows), 0o600); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		if _, err := h.Index("org-csv", "--file="+csv, time.Now().Unix(), false); err != nil {
+			t.Fatalf("Index: %v", err)
+		}
+	}
+	index("Ann Poe,ann@x.com,billing\n")
+	if raw, err := h.RecordAsk(q, 1000); err != nil || raw != `{"kept":true}` {
+		t.Fatalf("RecordAsk before Bo Li is on record = %s, %v; want kept", raw, err)
+	}
+	if _, err := h.SaveAsk(q); err != nil {
+		t.Fatalf("SaveAsk before Bo Li is on record: %v", err)
+	}
+
+	index("Ann Poe,ann@x.com,billing\nBo Li,b.l@x.com,billing\n")
+	if raw, err := h.RecordAsk(q, 2000); err != nil || raw != `{"kept":false}` {
+		t.Errorf("RecordAsk = %s, %v; want not kept", raw, err)
+	}
+	if _, err := h.SaveAsk(q); !errors.Is(err, engine.ErrNamesPerson) {
+		t.Errorf("SaveAsk error = %v, want %v", err, engine.ErrNamesPerson)
+	}
+	if _, err := h.ForgetPerson("b.l@x.com"); err != nil {
+		t.Fatalf("ForgetPerson: %v", err)
+	}
+	for _, path := range []string{engine.Dir(dir).History(), engine.Dir(dir).Saved()} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		if strings.Contains(string(raw), "Bo Li") {
+			t.Errorf("%s still names the person after the purge: %s", filepath.Base(path), raw)
+		}
+	}
+}

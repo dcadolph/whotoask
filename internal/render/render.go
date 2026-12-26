@@ -197,7 +197,7 @@ func RenderNear(w io.Writer, name string, near []index.Adjacent, s Style) {
 }
 
 // RenderStatus prints the index summary as a clean labeled block, with a
-// friendly build time and the index path shortened to the home directory.
+// friendly build time in local time and the index path shortened to the home directory.
 func RenderStatus(w io.Writer, v map[string]any, s Style) {
 	geti := func(k string) int { n, _ := v[k].(int); return n }
 	gets := func(k string) string { str, _ := v[k].(string); return str }
@@ -226,7 +226,7 @@ func RenderStatus(w io.Writer, v map[string]any, s Style) {
 	if bt != "" {
 		when := bt
 		if t, err := time.Parse(time.RFC3339, bt); err == nil {
-			when = t.Format("Jan 2, 3:04 PM")
+			when = t.Local().Format("Jan 2, 3:04 PM")
 		}
 		if age := gets("age"); age != "" {
 			when += "  (" + humanAge(age) + ")"
@@ -348,7 +348,7 @@ func RenderRecall(w io.Writer, ans recall.Answer, s Style) {
 		label, code := sourceColor(ep.Source)
 		date := ""
 		if !ep.When.IsZero() {
-			date = ep.When.Format("Jan 2, 2006")
+			date = ep.When.Local().Format("Jan 2, 2006")
 		}
 		fmt.Fprintf(w, "  %s   %s\n", s.Color256(code, "● "+strings.ToUpper(label)), s.Dim(date))
 		place := EscapeControls(ep.Place)
@@ -422,7 +422,9 @@ func recallMatchedWords(query string, matched []string) []string {
 	return util.Distinct(words, func(w string) string { return w })
 }
 
-// recallWith names who else was in a conversation.
+// recallWith names who else was in a conversation. Somebody the index knows only
+// by an identifier is named by it, so a conversation with them never reads as
+// one had alone.
 func recallWith(people []recall.Person) string {
 	names := make([]string, 0, len(people))
 	for _, p := range people {
@@ -431,6 +433,8 @@ func recallWith(people []recall.Person) string {
 			names = append(names, p.Name)
 		case p.Email != "":
 			names = append(names, p.Email)
+		case p.ID != "":
+			names = append(names, p.ID)
 		}
 	}
 	switch {
@@ -501,7 +505,12 @@ func RenderDirectory(w io.Writer, dir resolve.Directory, section string, s Style
 		width := teamWidth(dir.Teams)
 		for _, t := range dir.Teams {
 			name := EscapeControls(t.Name)
-			fmt.Fprintf(w, "  %s  %s\n", pad(s.Bold(name), name, width), s.Dim(peopleCount(t.People)))
+			size := peopleCount(t.People)
+			if t.Group {
+				// Its members are not on record, so a count would be a false zero.
+				size = "CODEOWNERS group"
+			}
+			fmt.Fprintf(w, "  %s  %s\n", pad(s.Bold(name), name, width), s.Dim(size))
 		}
 	}
 	if show("topics") && len(dir.Topics) > 0 {

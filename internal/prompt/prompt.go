@@ -33,6 +33,8 @@ type IO struct {
 	r *bufio.Reader
 	// tty is the terminal backing the input, or nil when input is not a terminal.
 	tty *os.File
+	// in is the interruptible input being read, or nil when input is anything else.
+	in *Input
 	// out receives prompts and rendered wizard output.
 	out io.Writer
 	// errOut receives warnings and failures.
@@ -42,21 +44,26 @@ type IO struct {
 }
 
 // New returns an IO reading from in and writing to out and errOut. Input is a
-// terminal, enabling no-echo secret reads, only when in is an *os.File backed by
-// one. Color is enabled only when out is a terminal and NO_COLOR is unset.
+// terminal, enabling no-echo secret reads, only when in is an *os.File or an
+// *Input backed by one. An *Input also ends any prompt when its context does.
+// Color is enabled only when out is a terminal and NO_COLOR is unset.
 func New(in io.Reader, out, errOut io.Writer) *IO {
 	p := &IO{r: bufio.NewReader(in), out: out, errOut: errOut}
-	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+	f, _ := in.(*os.File)
+	if i, ok := in.(*Input); ok {
+		p.in, f = i, i.f
+	}
+	if f != nil && term.IsTerminal(int(f.Fd())) {
 		p.tty = f
 	}
-	p.color = colorEnabled(out)
+	p.color = ColorEnabled(out)
 	return p
 }
 
-// colorEnabled reports whether ANSI styling should be written to w. It honors
+// ColorEnabled reports whether ANSI styling should be written to w. It honors
 // the NO_COLOR convention and a dumb terminal, and requires w to be a terminal,
 // so redirected or piped output stays plain.
-func colorEnabled(w io.Writer) bool {
+func ColorEnabled(w io.Writer) bool {
 	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
 		return false
 	}
@@ -83,12 +90,38 @@ func (p *IO) Secret(label string) (string, error) {
 	if p.tty == nil {
 		return p.readLine()
 	}
-	b, err := term.ReadPassword(int(p.tty.Fd()))
+	b, err := p.readHidden()
 	fmt.Fprintln(p.out)
 	if err != nil {
 		return "", fmt.Errorf("read secret: %w", err)
 	}
 	return strings.TrimSpace(string(b)), nil
+}
+
+// readHidden reads a line from the terminal without echo. When an interruptible
+// input's context ends first, it turns echo back on, since the abandoned read
+// never gets to, and returns the context's error.
+func (p *IO) readHidden() ([]byte, error) {
+	fd := int(p.tty.Fd())
+	if p.in == nil {
+		return term.ReadPassword(fd)
+	}
+	state, err := term.GetState(fd)
+	if err != nil {
+		return nil, err
+	}
+	type result struct {
+		b   []byte
+		err error
+	}
+	r, err := await(p.in, func() result {
+		b, err := term.ReadPassword(fd)
+		return result{b: b, err: err}
+	})
+	if err != nil {
+		return nil, errors.Join(err, term.Restore(fd, state))
+	}
+	return r.b, r.err
 }
 
 // Confirm prompts a yes/no question with label, returning def on an empty answer.

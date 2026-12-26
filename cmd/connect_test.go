@@ -473,6 +473,10 @@ func TestTeamsStepsListEveryScope(t *testing.T) {
 // own flags, which is what a refresh replays.
 func TestFirstIndexFlags(t *testing.T) {
 	t.Parallel()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		Want      error
 		ID        string
@@ -507,6 +511,17 @@ func TestFirstIndexFlags(t *testing.T) {
 		ID: "git", In: "\n", Want: ErrBadArgs,
 	}, { // Test 12: A source connect does not know.
 		ID: "nope", Want: ErrUnknownSource,
+	}, { // Test 13: A billing export.
+		ID: "matters", In: "time.csv\n", WantFlags: []string{"--file=time.csv"},
+	}, { // Test 14: The org chart from Microsoft Graph needs no scope.
+		ID: "graph",
+	}, { // Test 15: A file whose name holds a space, typed as it is.
+		ID: "org-csv", In: "/src/our people.csv\n", WantFlags: []string{"--file=/src/our people.csv"},
+	}, { // Test 16: The same file as a shell would take it.
+		ID: "org-csv", In: "'/src/our people.csv'\n", WantFlags: []string{"--file=/src/our people.csv"},
+	}, { // Test 17: Repositories in the home directory and with a space.
+		ID: "git", In: "~/src/billing \"/src/my repo\"\n",
+		WantFlags: []string{"--repo-path", filepath.Join(home, "src/billing"), "--repo-path", "/src/my repo"},
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
@@ -526,6 +541,78 @@ func TestFirstIndexFlags(t *testing.T) {
 				t.Errorf("flags mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// TestConnectIndexesEverySource checks that every source connect offers can go on to
+// its first index, given an answer to each prompt, and that the command it names for
+// later passes the source's own check of its flags.
+func TestConnectIndexesEverySource(t *testing.T) {
+	t.Parallel()
+	for _, spec := range connectSpecs() {
+		var args engine.IndexArgs
+		fs := pflag.NewFlagSet("connect", pflag.ContinueOnError)
+		engine.RegisterIndexFlags(fs, &args)
+		ui := prompt.New(strings.NewReader("a/b\na/b\n"), io.Discard, io.Discard)
+		opts := &options{pol: policy.Default().WithoutPrivateChannels()}
+		if err := firstIndexFlags(opts, ui, spec.id, fs); err != nil {
+			t.Errorf("%s: first index: %v", spec.id, err)
+		}
+		needsScope := slices.Contains([]string{"org-csv", "matters", "codeowners", "git", "github"}, spec.id)
+		if later := laterIndex(spec); needsScope != (len(strings.Fields(later)) > 4) {
+			t.Errorf("%s: later command %q, want its required flags: %v", spec.id, later, needsScope)
+		}
+	}
+}
+
+// TestCollectBlankOptional checks that a value marked optional may be left blank, as
+// the Graph base URL's prompt says, and that the source then counts as configured.
+func TestCollectBlankOptional(t *testing.T) {
+	t.Setenv(graphTokenEnv, "")
+	t.Setenv(graphURLEnv, "")
+	store := secret.NewWith(&testKeychain{data: map[string]string{}})
+	ui := prompt.New(strings.NewReader("token\n\n"), io.Discard, io.Discard)
+	creds, err := collect(ui, store, graphSpec())
+	if err != nil {
+		t.Fatalf("a blank Graph base URL was refused: %v", err)
+	}
+	if diff := cmp.Diff(map[string]string{graphTokenEnv: "token"}, creds); diff != "" {
+		t.Errorf("credentials mismatch (-want +got):\n%s", diff)
+	}
+	t.Setenv(graphTokenEnv, "token")
+	if !credsSet(graphSpec()) {
+		t.Error("Graph counts as not configured with only its token set")
+	}
+}
+
+// TestSplitPaths checks that paths typed at a prompt are read as a shell would read
+// them, and that a quote which is part of a name stays part of it.
+func TestSplitPaths(t *testing.T) {
+	t.Setenv("HOME", "/home/ann")
+	tests := []struct {
+		Line string
+		Want []string
+	}{{ // Test 0: Nothing typed.
+		Line: "  ",
+	}, { // Test 1: Two plain paths.
+		Line: "/a  /b", Want: []string{"/a", "/b"},
+	}, { // Test 2: The home directory, alone and as a prefix.
+		Line: "~ ~/src/billing", Want: []string{"/home/ann", "/home/ann/src/billing"},
+	}, { // Test 3: Somebody else's home and a ~ inside a name.
+		Line: "~bob/src /a~b", Want: []string{"~bob/src", "/a~b"},
+	}, { // Test 4: Quotes of both kinds.
+		Line: `"/src/my repo" '~/our repo' /c`, Want: []string{"/src/my repo", "/home/ann/our repo", "/c"},
+	}, { // Test 5: A path dragged into a terminal.
+		Line: `/src/my\ repo\'s\ \(old\) /c`, Want: []string{"/src/my repo's (old)", "/c"},
+	}, { // Test 6: An apostrophe in a name.
+		Line: "/src/ann's /src/bob's", Want: []string{"/src/ann's", "/src/bob's"},
+	}, { // Test 7: A quote that never closes.
+		Line: "'tis /b", Want: []string{"'tis", "/b"},
+	}}
+	for testNum, test := range tests {
+		if diff := cmp.Diff(test.Want, splitPaths(test.Line)); diff != "" {
+			t.Errorf("test %d: splitPaths(%q) mismatch (-want +got):\n%s", testNum, test.Line, diff)
+		}
 	}
 }
 

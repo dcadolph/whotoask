@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,4 +121,33 @@ func writePolicy(t *testing.T, dir, name, body string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// TestLockedPolicyKeepsItsPins checks that a locked system policy keeps the archive,
+// private channels, and the feedback bundle off, whatever a looser file named in the
+// environment and a flag ask for.
+func TestLockedPolicyKeepsItsPins(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	o := &options{
+		policyName: "open",
+		systemPolicyFile: write("system.json", `{"mode":"strict","locked":true,"private_channels":"deny",`+
+			`"archive":"deny","feedback_bundle":"deny"}`),
+		envPolicyFile: write("loose.json", `{"mode":"open"}`),
+	}
+	if err := o.resolvePolicy(true, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if p := o.pol; p.Mode() != policy.Strict || p.AllowArchive() || p.AllowPrivateChannels() || p.AllowFeedbackBundle() {
+		t.Errorf("a locked policy was loosened: mode %s, archive %v, private channels %v, bundle %v",
+			p.Mode(), p.AllowArchive(), p.AllowPrivateChannels(), p.AllowFeedbackBundle())
+	}
 }

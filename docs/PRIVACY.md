@@ -9,12 +9,12 @@ guarantees in one place.
 
 - The index lives at `~/.whotoask/index.json`, on your machine, created readable only
   by you (mode `0600`). It is never uploaded. Stated plainly, it holds: each person's
-  name, email, title, team, and linked identities, a Slack direct message link
+  name, email, title, team, org, manager, and linked identities, a Slack direct message link
   for anyone read from the Slack API and a Microsoft Teams chat link for anyone
   read from Teams, which holds your tenant id and their sign-in name, their topic
   weights, an alias
-  table joining one person's identifiers across sources, channel names with member
-  lists, and an inverted search index of stemmed word terms keyed to people and
+  table joining one person's identifiers across sources, channel names and topics with
+  member lists, the numbers `--embed` adds when you ask for it, and an inverted search index of stemmed word terms keyed to people and
   channels. A stemmed term index is not message text, but it still says who used
   which words where, and you should treat the file with the same care as the
   conversations it was built from. Message bodies themselves are not kept.
@@ -29,9 +29,10 @@ guarantees in one place.
   written only when you index with `--episodes`. The Mac app always does for Slack,
   from the first Index Now on. A conversation record holds who
   took part, where and when, a link back to it, and words from it so that you can
-  search for it. It doesn't hold the full messages. Who spoke
+  search for it, with the title of the issue, pull request, or incident as written.
+  It doesn't hold the full messages. Who spoke
   with whom is information the index alone does not hold, so this is a real
-  addition: index without `--episodes` and none of it is written. `WhoToAsk archive
+  addition: index without `--episodes` and none of it is written. `whotoask archive
   prune` deletes what is already there.
 - What changed between index runs lives at `~/.whotoask/changes.json`, same
   permissions: the names of people, teams, and channels that joined or left in
@@ -67,7 +68,8 @@ guarantees in one place.
   cannot be saved or put on a page.
 - The questions you ask in the app live at `~/.whotoask/history.json`, each with
   when, unless History is off. Same permissions, sealed with the same key as the
-  index. A question that names a person is never kept. Past questions never show in
+  index. A question that holds a person's name is not kept. A first name of one or
+  two letters on its own is not recognized. Past questions never show in
   the owl, and Clear History deletes them all.
 - No answer, ranking, count, command, or export reads either file. Clear Index and
   `whotoask wipe` delete both, and `whotoask forget` removes every pin, saved ask,
@@ -83,8 +85,8 @@ guarantees in one place.
   in your browser. What the browser contacts is not in this log. A run that reads only
   local files contacts nothing and writes nothing. It does not cover a model provider
   `ask` may reach under the redacted or open policy, the Slack bot, `serve`'s check for
-  a local model, or `assess`, which writes nothing to the data directory. In the app
-  every request goes through an index, a refresh, or the Microsoft Teams sign-in, so
+  a local model, or `assess`, which writes nothing to the data directory but the
+  signing key it makes the first time. In the app every request goes through an index, a refresh, or the Microsoft Teams sign-in, so
   the log is complete there. `whotoask status` and the app's Sources and data page
   show it.
 - Credentials are read from the OS keychain, when `whotoask connect` saved them
@@ -96,10 +98,18 @@ guarantees in one place.
   `index` reading a local file such as an org chart CSV or a Slack export. A
   test in the suite proves both by refusing every request the process tries to
   make.
-- Credentials pasted into messages and tickets are scrubbed at ingest. Keys,
-  tokens, passwords, and private key blocks are replaced with `[redacted]`
-  before anything reaches the index, the search terms, or retained
-  conversation notes.
+- Credentials pasted into messages, tickets, pages, and commits are scrubbed at
+  ingest. Keys, tokens, passwords, and private key blocks in the forms people paste
+  them are replaced with `[redacted]` before anything reaches the index, the search
+  terms, or retained conversation notes, titles included. A password written as an
+  ordinary word with nothing to mark it cannot be told from one. The first run
+  after an update also takes out what an earlier version stored, and reads each
+  source in full once, since a password already split from its label looks like any
+  other word. Until that run, the app and every command that answers a question
+  leave out what it would take out.
+- `whotoask schedule --install` writes a launchd agent and a log at
+  `~/Library/Logs/whotoask-refresh.log`. The log names people who joined or left.
+  `forget` and `wipe` do not reach it, so delete it by hand.
 
 ## The archive
 
@@ -122,8 +132,9 @@ key. It is off unless you ask for it:
   the words and keeps the links, and `whotoask archive prune --older-than-days N`
   forgets old conversations entirely. `whotoask archive status` shows what is
   kept and how far back.
-- To forbid it for everyone on a machine, put `"archive": "deny"` in the
-  organization policy file. Flags cannot override it.
+- To forbid it for everyone on a machine, put `"archive": "deny"` and
+  `"locked": true` in `/etc/whotoask/policy.json`. Flags cannot override it, and
+  without the lock a user can point `WHOTOASK_POLICY_FILE` at another file.
 
 ## Purging a person
 
@@ -134,7 +145,8 @@ retained conversation notes, any conversation where they were the only
 participant, their name and email in the change history, every feedback vote
 cast on them, and the tie to them in `self.json` if they were your own record. A
 conversation with other participants keeps its pointer and loses its searchable
-words. The app's Remove me from this index button runs the same purge on your own
+words. A manager column that gives their full name is cleared, now and on later
+reads. The app's Remove Me from This Index button runs the same purge on your own
 record.
 
 Every identifier the person was known by also goes on an exclusion list,
@@ -143,15 +155,17 @@ them leaves them out. Every index drops their records before anything is built
 from them and strips them from channel member lists and org relations. It also
 purges anyone a later identity join ties to one of their identifiers, so a new
 address joined to an old one does not bring them back. The list stores an
-HMAC-SHA256 of each identifier under a random salt made for this install, never
-the identifier itself. It is sealed with the same key as the index, and `wipe`
-deletes it. `whotoask forget --allow <identifier>` takes one person back off the
-list, and the next index brings them back if a source still holds them.
+HMAC-SHA256 of each identifier and of their full name under a random salt made for
+this install, never either one as written. It is sealed with the same key as the
+index. The app's Clear Index keeps it, and `wipe` and the app's Reset delete it.
+`whotoask forget --allow <identifier>` takes one person back off the list, and the next index brings them back if a source still holds them.
 `whotoask forget --excluded` prints how many people are listed, never who.
 
-Two caveats it prints and that bear repeating. First, a vote cast on somebody
-else keeps the question and comment typed with it, which can name the person,
-so delete `feedback.json` to drop every recorded question. Second, the salt sits
+Three caveats bear repeating. First, a vote cast on somebody else keeps the
+question and comment typed with it, which can name the person, so delete
+`feedback.json` to drop every recorded question. Second, what other people wrote
+stays and can still name the person, such as a channel's topic, a conversation's
+title, or a word a coworker used. Third, the salt sits
 in the same file as the hashes. Anyone holding the file, and the key when it is
 sealed, can hash a guessed address and see whether that person was forgotten.
 The list cannot be read off as names, but it can confirm a suspicion.
@@ -162,8 +176,8 @@ The list cannot be read off as names, but it can confirm a suspicion.
 every credential it saved in the OS keychain, after you type `wipe` to confirm.
 It leaves files it did not write, and it names any credential still set in your
 environment and any scheduled refresh, since those are out of its reach.
-Removing the app does not remove this folder. Run `whotoask wipe` or Clear Index
-first, or delete the folder by hand.
+Removing the app does not remove this folder. Run `whotoask wipe` or the app's
+Reset first, or delete the folder by hand.
 
 ## Encrypt the index at rest
 
@@ -217,7 +231,7 @@ cannot loosen.
 | Mode       | What leaves the machine                                                        |
 | ---------- | ------------------------------------------------------------------------------ |
 | `strict`   | Nothing. Only the keyword engine and a local model are allowed.                |
-| `redacted` | The question and anonymized numbered candidates: title, team, and matched terms. Never names, emails, channel names, or message text. WhoToAsk re-maps the numbers to real people locally. |
+| `redacted` | The question as you typed it and anonymized numbered candidates: title, team, and the words of your question they matched. Never emails, channel names, or message text, and people in the index named in a title or team name are replaced with `[name]`. WhoToAsk re-maps the numbers to real people locally. |
 | `open`     | Full candidate detail, for teams that accept it and choose their own model.    |
 
 Local models through Ollama need no opt-in, since they run on hardware you control.

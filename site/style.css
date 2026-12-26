@@ -116,7 +116,9 @@ p b { color: var(--fg); font-weight: 600; }
 .card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 28px;
   box-shadow: var(--shadow); }
 .card p { font-size: 17px; }
-.card pre { margin-top: 16px; }
+/* A card is narrower than an install command, so the command wraps in place of hiding its end. */
+.card pre { margin-top: 16px; white-space: pre-wrap; }
+.card pre code { overflow-wrap: anywhere; }
 .num { display: inline-grid; place-items: center; width: 34px; height: 34px; margin-bottom: 14px; border-radius: 50%;
   background: var(--tawny); color: var(--band); font: 800 15px var(--sans); }
 .rule { margin-top: 32px; padding: 28px 32px; border-left: 4px solid var(--tawny); border-radius: 0 18px 18px 0;
@@ -141,6 +143,7 @@ details pre { margin: 14px 0; }
 .doc { width: min(720px, 100% - 2 * var(--gut)); margin: 0 auto; padding: clamp(40px, 7vw, 88px) 0 80px; }
 .doc h1 { font-size: clamp(40px, 6vw, 60px); margin: 12px 0 8px; }
 .doc h2 { font-size: 28px; margin: 44px 0 12px; }
+.doc .fine { color: var(--muted); }
 .doc p, .doc li { font-size: 17px; }
 .doc ul { padding-left: 22px; color: var(--muted); }
 .doc li { margin-bottom: 10px; }

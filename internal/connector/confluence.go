@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dcadolph/whotoask/internal/confluence"
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -57,15 +58,18 @@ type Confluence struct {
 	opts ConfluenceOptions
 	// position is where the last Fetch stopped.
 	position Position
+	// skipped names the spaces the last Fetch did not find.
+	skipped []string
 }
 
 // Positions returns where the most recent Fetch stopped, under the one unit a
 // Confluence read has.
 func (c *Confluence) Positions() map[string]Position { return singlePosition(c.position) }
 
-// Skipped returns nothing: a Confluence read is one query, which either answers
-// or fails the whole run.
-func (c *Confluence) Skipped() []string { return nil }
+// Skipped names the spaces the most recent Fetch was asked for and did not find.
+// Everything else a Confluence read asks is one query, which either answers or
+// fails the whole run.
+func (c *Confluence) Skipped() []string { return slices.Clone(c.skipped) }
 
 // confluenceProgressEvery reports progress each time this many more pages
 // arrive.
@@ -104,9 +108,17 @@ func (c *Confluence) Ping(ctx context.Context) error {
 // Fetch searches pages and returns one record per person, weighted by topic.
 func (c *Confluence) Fetch(ctx context.Context) ([]Record, error) {
 	c.position = Position{}
+	c.skipped = nil
 	prev := c.opts.Resume[wholeSource]
 	seen := newBoundary(prev, time.Now(), queryOverlap)
-	q := confluence.Query{Spaces: c.opts.Spaces, CQL: c.opts.CQL, Max: c.opts.MaxPages, Since: prev.Cursor}
+	q := confluence.Query{
+		Spaces: c.opts.Spaces, CQL: c.opts.CQL, Max: seen.room(c.opts.MaxPages), Since: prev.Cursor,
+		Unknown: func(keys []string) {
+			c.skipped = keys
+			fmt.Fprintf(c.opts.Log, "confluence: this account can see no space with the key %s, so it was not read\n",
+				strings.Join(keys, ", "))
+		},
+	}
 	pages, err := c.client.Pages(ctx, q)
 	switch {
 	case errors.Is(err, confluence.ErrTruncated):
@@ -179,7 +191,8 @@ func (c *Confluence) Fetch(ctx context.Context) ([]Record, error) {
 		who := ""
 		if editor != nil {
 			who = confluenceUserKey(*editor)
-		} else if creator != nil {
+		}
+		if who == "" && creator != nil {
 			who = confluenceUserKey(*creator)
 		}
 		ties.note(stated, who, page.Space.Key)
@@ -242,13 +255,17 @@ func pageTopics(p confluence.Page) []string {
 	out = append(out, phraseTokens(p.Title)...)
 	out = append(out, titleTokens(p.Space.Name)...)
 	if body := p.BodyText(); body != "" {
-		out = append(out, titleTokens(util.Truncate(body, maxPageBodyText))...)
+		out = append(out, titleTokens(text.Cut(body, maxPageBodyText))...)
 	}
 	return out
 }
 
-// confluenceUserKey returns a stable key for a user, preferring email.
+// confluenceUserKey returns a stable key for a user, preferring email. It is
+// empty for an app, which is nobody to ask.
 func confluenceUserKey(u confluence.User) string {
+	if u.IsApp() {
+		return ""
+	}
 	return util.PersonKey("confluence", u.Email, u.Identity())
 }
 

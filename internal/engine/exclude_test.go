@@ -456,3 +456,60 @@ func TestPurgeLeavesOthersUnchanged(t *testing.T) {
 		t.Errorf("diff between the builds is not empty:\n%s", diff)
 	}
 }
+
+// TestExclusionsKeepNamesakesApart verifies two people listed under one full name
+// stay two people on the list, and that taking one off leaves the other's name on it.
+func TestExclusionsKeepNamesakesApart(t *testing.T) {
+	t.Parallel()
+	e := &Exclusions{}
+	for _, id := range []string{"jane.a@x.com", "jane.b@x.com"} {
+		if err := e.Add([]string{id}, "Jane Roe"); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+	}
+	if got := e.Len(); got != 2 {
+		t.Fatalf("Len = %d, want 2", got)
+	}
+	if e.Allow("Jane Roe") {
+		t.Error("a name took somebody off the list, want an identifier")
+	}
+	if !e.Allow("jane.a@x.com") {
+		t.Fatal("Allow by an identifier found nobody")
+	}
+	match := e.Matcher()
+	if match("jane.a@x.com") || !match("jane.b@x.com") || !match(index.NameKey("JANE  ROE")) {
+		t.Error("want only the second Jane Roe and the name left on the list")
+	}
+}
+
+// TestForgettingANamesakeAgainKeepsThemApart verifies forgetting somebody a second
+// time does not join them with another person of the same name on the list, so
+// letting one back lets only that one back. The list is in the order of its salted
+// hashes, so it tries several salts.
+func TestForgettingANamesakeAgainKeepsThemApart(t *testing.T) {
+	t.Parallel()
+	for range 32 {
+		e := &Exclusions{}
+		for _, id := range []string{"jane.a@x.com", "jane.b@x.com", "jane.a@x.com"} {
+			if err := e.Add([]string{id}, "Jane Roe"); err != nil {
+				t.Fatalf("Add: %v", err)
+			}
+		}
+		if got := e.Len(); got != 2 {
+			t.Fatalf("Len = %d, want 2", got)
+		}
+		if !e.Allow("jane.a@x.com") {
+			t.Fatal("Allow found nobody")
+		}
+		if match := e.Matcher(); match("jane.a@x.com") || !match("jane.b@x.com") {
+			t.Fatal("letting one Jane Roe back let the other back too")
+		}
+		// Two identifiers named together are still one person.
+		if err := e.Add([]string{"jane.b@x.com", "jroe"}, "Jane Roe"); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		if got := e.Len(); got != 1 {
+			t.Fatalf("Len = %d after a second identifier, want 1", got)
+		}
+	}
+}

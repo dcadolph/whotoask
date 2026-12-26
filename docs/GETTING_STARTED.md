@@ -22,7 +22,7 @@ explicitly change the policy.
 
 ## Requirements
 
-- Go 1.26 or newer to build from source.
+- Go 1.27.5 or newer to build from source.
 - Optional: a Slack bot token if you want to index Slack.
 - Optional: an app registration in your Microsoft 365 organization if you want to
   index Microsoft Teams. [CONNECT.md](CONNECT.md) has the steps.
@@ -34,9 +34,9 @@ With Homebrew on macOS:
 
     brew install --cask dcadolph/tap/whotoask
 
-With Go 1.26 or newer:
+With Go 1.27.5 or newer:
 
-    go install github.com/dcadolph/whotoask@latest
+    go install github.com/dcadolph/whotoask@main
 
 Or download an archive for your platform from the
 [releases page](https://github.com/dcadolph/whotoask/releases) and put the
@@ -227,14 +227,14 @@ strength label, percent, or bar. The order and the reasons are what you read.
 When an answer is right, say so. When it is wrong, say that too. Votes move
 the order of later answers to that question and its close variants:
 
-    whotoask feedback record "billing retries" --person alice@example.com --helpful
+    whotoask feedback record "billing retries" --person "Alice Nguyen" --helpful
     whotoask feedback record "billing retries" --channel payments --not-helpful \
       --comment "bot answers there now"
 
 Review or undo what has been taught, and tune how hard votes move the order:
 
     whotoask feedback list --pretty
-    whotoask feedback clear --person alice@example.com
+    whotoask feedback clear --person "Alice Nguyen"
     whotoask ask --feedback high "billing retries"
 
 The web UI has the same buttons on every result. Votes live in
@@ -307,12 +307,16 @@ shared word. It uses a local embedding model through Ollama.
 
 2. Build the index with embeddings:
 
-       whotoask index --source org-csv --file examples/people.csv --embed
+       whotoask index --source org-csv --file examples/people.csv --embed \
+         --data-dir ~/whotoask-sample
 
 3. Search by meaning, or let the LLM use semantic retrieval:
 
-       whotoask ask --mode semantic "who handles failed payments"
-       whotoask ask --mode llm "who handles failed payments"
+       whotoask ask --data-dir ~/whotoask-sample --mode semantic "who handles failed payments"
+       whotoask ask --data-dir ~/whotoask-sample --mode llm "who handles failed payments"
+
+The sample gets a folder of its own so it does not replace an index you already have. For
+your own index, leave `--data-dir` out and add `--embed` to the run you already use.
 
 Embeddings are stored in the index. The semantic mode orders by them directly,
 and the llm mode uses them to retrieve candidates before the model sets the
@@ -504,8 +508,9 @@ skipped. `--git-since-days` bounds the window (default 365) and
 ## Where your data lives
 
 The index is written to `~/.whotoask/index.json` by default, readable only by
-your user. Override the location with `--data-dir`. This file holds the
-indexed text, so treat it like the source data. It is never uploaded.
+your user. Override the location with `--data-dir`. This file holds
+people, their search terms, and the titles behind each answer, but not the messages
+themselves, so treat it like the source data. It is never uploaded.
 
 ## Organization policy
 
@@ -630,18 +635,19 @@ offline, with no account and nothing sent anywhere:
 It names any file that was altered or is missing, and reports a file the seal
 does not cover as unlisted. Any of the three fails the check, which exits
 non-zero. To prove the seal came from your install, publish the output of
-`WhoToAsk attest key`, and have the reader pass that key to `WhoToAsk verify
---key`.
+`whotoask attest key`, and have the reader pass that key to
+`whotoask verify --key`.
 
 ## Troubleshooting
 
 | Message                                             | Cause                              | Fix                                          |
 | --------------------------------------------------- | ---------------------------------- | -------------------------------------------- |
-| no index: run `whotoask index` first                  | No index built yet                 | Run a `whotoask index` command                 |
+| no index. Nothing is indexed yet.                   | No index built yet                 | Run a `whotoask index` command               |
+| index file is damaged: ...                          | A write was cut short, or the file was copied in part | Run one of your `whotoask index` commands without `--merge`, then `whotoask refresh` |
 | invalid arguments: set WHOTOASK_SLACK_TOKEN           | Slack token not exported           | `export WHOTOASK_SLACK_TOKEN=xoxb-...`         |
 | private-channel ingest is disabled by policy        | Policy denies private channels     | Drop `--include-private` or adjust the policy |
 | policy: egress denied: model host ... needs --policy open | A non-local model under strict or redacted | Use a local URL, or `--policy open` to send profiles |
-| llm: model error: cannot reach a local model ...    | Ollama is not running              | Start it with `ollama serve` and pull a model |
+| model failed, answered without it: ... cannot reach a local model ... | Ollama is not running              | Start it with `ollama serve` and pull a model |
 | slack ...: api error: invalid_auth                  | Bad token or missing scope         | Recreate the token with the listed scopes    |
 | --policy ignored; pinned by org policy              | A locked org policy is in effect   | Expected. Ask your administrator             |
 
@@ -676,8 +682,9 @@ non-zero. To prove the seal came from your install, publish the output of
 - `whotoask directory [people|channels|teams|topics]` lists what is indexed.
 - `whotoask status` shows the counts, per-source sizes, build time, whether
   embeddings and encryption are set.
-- `whotoask index ... --embed` adds embeddings for semantic and llm retrieval.
-- `whotoask feedback record QUESTION (--person ID | --channel NAME)
+- `whotoask index ... --embed` adds embeddings for semantic mode. The llm mode
+  uses them too, and works without them.
+- `whotoask feedback record QUESTION (--person PERSON | --channel NAME)
   (--helpful | --not-helpful)` records a vote, and `--comment TEXT` adds a note to a
   channel vote. `whotoask feedback list` and `whotoask feedback clear` review and undo votes.
 - `whotoask serve [--addr HOST:PORT] [--mode keyword|semantic|llm]` runs the web UI.

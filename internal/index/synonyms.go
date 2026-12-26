@@ -14,7 +14,9 @@ import (
 // person, so a term only belongs here when the equivalence holds anywhere a
 // workplace would use it. Multi-word members are detected as adjacent words in
 // the question; only single words can be added to a search, since the index
-// posts single tokens.
+// posts single tokens. Every short form topicAliases files under a subject is
+// here beside that subject, so asking for a subject by the name it is listed
+// under finds the people who wrote the short form.
 var synonymGroups = [][]string{
 	// The everyday questions every company has.
 	{"vacation", "pto", "ooo", "time off", "days off", "out of office"},
@@ -27,9 +29,14 @@ var synonymGroups = [][]string{
 	{"office", "facilities", "parking", "desks"},
 	{"contracts", "nda", "legal", "agreement"},
 	// The engineering vocabulary that splits by tool and abbreviation.
-	{"kubernetes", "k8s", "kube"},
-	{"terraform", "iac"},
-	{"postgres", "postgresql", "database"},
+	{"kubernetes", "k8s", "k8", "kube", "kubectl"},
+	{"terraform", "tf", "iac"},
+	{"postgres", "postgresql", "pg", "psql", "database"},
+	{"javascript", "js"},
+	{"typescript", "ts"},
+	{"machine learning", "ml"},
+	{"github", "gh"},
+	{"pagerduty", "pd"},
 	{"authentication", "auth", "login", "sso", "sign in"},
 	{"deploys", "deployment", "rollout", "shipping"},
 	{"incident", "outage", "oncall", "paging", "on call"},

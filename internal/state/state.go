@@ -26,6 +26,9 @@ type State struct {
 	Version int `json:"version"`
 	// Watermarks maps a source-and-scope key to its watermark.
 	Watermarks map[string]Watermark `json:"watermarks"`
+	// Scrubbed is the version of the scrubber the index and the conversations
+	// beside this file were last looked over with, zero when they never were.
+	Scrubbed int `json:"scrubbed,omitempty"`
 }
 
 // Watermark records how far a source-and-scope was indexed, so the next run can
@@ -69,6 +72,19 @@ type Watermark struct {
 	// conversations. A run that records them does not resume from one that did
 	// not, since it would find conversations in new messages only.
 	Episodes bool `json:"episodes,omitempty"`
+	// Pending reports that a run was writing the index these positions belong
+	// to. The run clears it once both are saved, so one still set says the run
+	// was cut short and the two may not match. The next run then reads in full.
+	Pending bool `json:"pending,omitempty"`
+	// HeldAt is when a full read last left the older records in place because
+	// it could not read something they hold, zero when the last one did not.
+	HeldAt time.Time `json:"held_at,omitzero"`
+	// HeldSince is when the first of the held back full reads in a row was, zero
+	// when the last full read went through.
+	HeldSince time.Time `json:"held_since,omitzero"`
+	// Missed maps each unit full reads could not read, by the name the source
+	// gives it, to when the first of them in a row could not.
+	Missed map[string]time.Time `json:"missed,omitempty"`
 }
 
 // Unit is where reading stopped in one unit of a source.

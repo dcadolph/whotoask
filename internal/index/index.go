@@ -134,6 +134,9 @@ type Index struct {
 	// halfLife is the age at which a dated record's weight halves; zero or
 	// negative disables recency decay.
 	halfLife time.Duration
+	// halfLifeKnown reports whether halfLife was set by a caller or read from the
+	// index, rather than assumed for one saved before it was recorded.
+	halfLifeKnown bool
 	// now returns the current time; tests pin it for deterministic decay.
 	now func() time.Time
 	// fbRules are preprocessed user votes applied during ranking, held
@@ -155,6 +158,9 @@ type Index struct {
 	sourceCounts map[string]int
 	// builtAt is when a loaded index was last written, empty for a fresh one.
 	builtAt time.Time
+	// keepBuiltAt has Save stamp builtAt again instead of the time now, set when
+	// what is saved was only cleaned and no source was read.
+	keepBuiltAt bool
 	// personLens, teamLens, and channelLens cache BM25 document lengths,
 	// refreshed when postings change so a query never rescans every posting.
 	personLens  entityLens
@@ -186,6 +192,7 @@ func New(opts ...Option) *Index {
 		topicVecs:       make(map[model.ID][]float32),
 		resolver:        identity.NewResolver(),
 		halfLife:        DefaultHalfLife,
+		halfLifeKnown:   true,
 		now:             cfg.now,
 	}
 	ix.refreshStats()
@@ -217,7 +224,12 @@ func (ix *Index) refreshStats() {
 
 // SetHalfLife sets the age at which a dated record's weight halves. Zero or
 // negative disables recency decay.
-func (ix *Index) SetHalfLife(d time.Duration) { ix.halfLife = d }
+func (ix *Index) SetHalfLife(d time.Duration) { ix.halfLife, ix.halfLifeKnown = d, true }
+
+// HalfLife returns the age at which a dated record's weight halves, and whether the
+// index says so. An index saved before it was recorded answers DefaultHalfLife and
+// false.
+func (ix *Index) HalfLife() (d time.Duration, known bool) { return ix.halfLife, ix.halfLifeKnown }
 
 // decay returns the recency multiplier for a record dated t: one for undated
 // records, future dates, or disabled decay, halving per half-life of age.

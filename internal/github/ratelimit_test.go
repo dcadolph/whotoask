@@ -30,7 +30,7 @@ func TestPrimaryRateLimitIsReportedNotRetried(t *testing.T) {
 	defer srv.Close()
 
 	c := New("token", WithBaseURL(srv.URL))
-	_, err := c.OrgRepos(context.Background(), "acme")
+	_, err := c.OrgRepos(context.Background(), "acme", 0)
 	if !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("error = %v, want ErrRateLimited", err)
 	}
@@ -60,7 +60,7 @@ func TestSecondaryRateLimitIsRetried(t *testing.T) {
 	defer srv.Close()
 
 	c := New("token", WithBaseURL(srv.URL))
-	if _, err := c.OrgRepos(context.Background(), "acme"); err != nil {
+	if _, err := c.OrgRepos(context.Background(), "acme", 0); err != nil {
 		t.Fatalf("org repos: %v", err)
 	}
 	if calls != 2 {

@@ -254,11 +254,7 @@ func TestSelfFile(t *testing.T) {
 			if diff := cmp.Diff(want, got); diff != "" {
 				t.Errorf("record mismatch (-want +got):\n%s", diff)
 			}
-			files, err := PlanWipe(dir)
-			if err != nil {
-				t.Fatalf("PlanWipe: %v", err)
-			}
-			if err := Wipe(dir, files); err != nil {
+			if _, err := Wipe(dir); err != nil {
 				t.Fatalf("Wipe: %v", err)
 			}
 			if _, err := os.Stat(dir.Self()); !errors.Is(err, os.ErrNotExist) {

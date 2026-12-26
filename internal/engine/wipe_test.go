@@ -1,15 +1,19 @@
 package engine
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
+	"github.com/dcadolph/whotoask/internal/index"
+	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -88,8 +92,13 @@ func TestWipe(t *testing.T) {
 				if diff := cmp.Diff(test.WantPlan, got, cmpopts.EquateEmpty()); diff != "" {
 					t.Errorf("plan mismatch (-want +got):\n%s", diff)
 				}
-				if err := Wipe(Dir(dir), plan); err != nil {
+				removed, err := Wipe(Dir(dir))
+				if err != nil {
 					t.Fatalf("Wipe: %v", err)
+				}
+				byName := cmpopts.SortSlices(func(a, b string) bool { return a < b })
+				if diff := cmp.Diff(plan, removed, cmpopts.EquateEmpty(), byName); diff != "" {
+					t.Errorf("removed mismatch (-planned +removed):\n%s", diff)
 				}
 			}
 			entries, err := os.ReadDir(dir)
@@ -113,5 +122,143 @@ func TestWipe(t *testing.T) {
 				t.Errorf("left mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// TestWipeWaitsForTheIndexLock verifies a wipe started while a fold holds the lock
+// waits for it and takes what it wrote.
+func TestWipeWaitsForTheIndexLock(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeWipeFiles(t, dir, "index.json")
+	lock := Dir(dir).Index() + util.LockSuffix
+	unlock, err := util.LockFile(lock)
+	if err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	wiped := make(chan error)
+	go func() {
+		_, err := Wipe(Dir(dir))
+		wiped <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if diff := cmp.Diff([]string{"index.json", "index.json" + util.LockSuffix}, dirNames(t, dir)); diff != "" {
+		t.Errorf("a wipe did not wait for the lock (-want +got):\n%s", diff)
+	}
+	writeWipeFiles(t, dir, "episodes.json")
+	unlock()
+	if err := <-wiped; err != nil {
+		t.Fatalf("Wipe: %v", err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the directory outlived the wipe: %v", err)
+	}
+}
+
+// TestWipeWaitsForEveryStore verifies a wipe waits for a writer that holds only its
+// own store's lock, and that a writer that waited for the wipe brings nothing back.
+func TestWipeWaitsForEveryStore(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	seeded := func(t *testing.T) (Dir, *Store) {
+		t.Helper()
+		dir := Dir(filepath.Join(t.TempDir(), "data"))
+		store := NewStore(dir, nil)
+		if err := store.SaveIndex(index.New()); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.RecordInvocation("jira", "OPS", []string{"--project", "OPS"}, now); err != nil {
+			t.Fatal(err)
+		}
+		return dir, store
+	}
+
+	t.Run("a writer that is first", func(t *testing.T) {
+		t.Parallel()
+		dir, _ := seeded(t)
+		unlock, err := util.LockFile(dir.Refresh() + util.LockSuffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wiped := make(chan error, 1)
+		go func() {
+			_, err := Wipe(dir)
+			wiped <- err
+		}()
+		select {
+		case <-wiped:
+			t.Error("the wipe did not wait for the writer")
+			wiped <- nil
+		case <-time.After(100 * time.Millisecond):
+		}
+		_ = os.MkdirAll(string(dir), 0o700)
+		writeWipeFiles(t, string(dir), "refresh.json")
+		unlock()
+		if err := <-wiped; err != nil {
+			t.Fatalf("Wipe: %v", err)
+		}
+		if _, err := os.Stat(string(dir)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the directory outlived the wipe: %v", err)
+		}
+	})
+
+	for name, write := range map[string]func(*Store) error{
+		"an attempt":      func(s *Store) error { return s.RecordAttempt("jira", "OPS", now, nil, Try{}) },
+		"a failure":       func(s *Store) error { return s.RecordIndexFailure("jira", now, ErrBadArgs, false) },
+		"what it got":     func(s *Store) error { return s.RecordFound("jira", "OPS", Outcome{}) },
+		"a dropped scope": func(s *Store) error { return s.DropScopes("jira", "NEW") },
+	} {
+		t.Run(name+" that is second", func(t *testing.T) {
+			t.Parallel()
+			dir, store := seeded(t)
+			// The wipe holds the lock while the writer, which has already seen its
+			// record there, waits for it.
+			unlock, err := util.LockFile(dir.Refresh() + util.LockSuffix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrote := make(chan error, 1)
+			go func() { wrote <- write(store) }()
+			time.Sleep(100 * time.Millisecond)
+			if err := os.RemoveAll(string(dir)); err != nil {
+				t.Fatal(err)
+			}
+			unlock()
+			if err := <-wrote; err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			if _, err := os.Stat(string(dir)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the writer brought back %v", dirNames(t, string(dir)))
+			}
+		})
+	}
+}
+
+// TestSelfAnswerStaysWiped verifies who the token of a run belongs to is not saved
+// when a wipe took the index the run built.
+func TestSelfAnswerStaysWiped(t *testing.T) {
+	t.Parallel()
+	dir := Dir(filepath.Join(t.TempDir(), "data"))
+	x := &Indexer{Dir: dir, Log: &bytes.Buffer{}}
+	if err := x.saveSelfAnswer("jira", []model.ID{"ann@x.com"}); err != nil {
+		t.Fatalf("save self: %v", err)
+	}
+	if _, err := os.Stat(dir.Self()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("who the token belongs to was saved with no index: %v", err)
+	}
+}
+
+// TestWipeOfNothing verifies a wipe of a missing directory makes none.
+func TestWipeOfNothing(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "absent")
+	if removed, err := Wipe(Dir(dir)); err != nil || len(removed) != 0 {
+		t.Errorf("Wipe = %v, %v; want nothing removed", removed, err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a wipe of nothing made the directory: %v", err)
 	}
 }

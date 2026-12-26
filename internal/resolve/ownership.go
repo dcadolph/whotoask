@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -44,8 +45,9 @@ const (
 
 // ownerStanding says which of the three an area's owners are in. Weight a
 // source of record assigned does not count as work, or every owner would look
-// active in everything they own the moment a CODEOWNERS file is indexed.
-func ownerStanding(ix *index.Index, owners map[model.ID]bool, topic model.ID) string {
+// active in everything they own the moment a CODEOWNERS file is indexed. names
+// are every name the area goes by, and work under any of them is work here.
+func ownerStanding(ix *index.Index, owners map[model.ID]bool, names []model.ID) string {
 	anyWork, workedHere := false, false
 	for oid := range owners {
 		p := ix.Graph.People[ix.CanonicalID(oid)]
@@ -57,7 +59,7 @@ func ownerStanding(ix *index.Index, owners map[model.ID]bool, topic model.ID) st
 				continue
 			}
 			anyWork = true
-			if tid == topic {
+			if slices.Contains(names, tid) {
 				workedHere = true
 			}
 		}
@@ -216,10 +218,11 @@ const driftMargin = 1.0
 // three commits only shrinks the report.
 const minDriftEvidence = 4.5
 
-// workIn is how much real work somebody has done in one area. Weight a source
-// of record assigned does not count, or an owner would look active in an area
-// the moment their name was written next to it.
-func workIn(ix *index.Index, who model.ID, topic model.ID) float64 {
+// workIn is how much real work somebody has done in one area, summed over every
+// name the area goes by. Weight a source of record assigned does not count, or
+// an owner would look active in an area the moment their name was written next
+// to it.
+func workIn(ix *index.Index, who model.ID, names []model.ID) float64 {
 	p := ix.Graph.People[ix.CanonicalID(who)]
 	if p == nil {
 		return 0
@@ -234,13 +237,15 @@ func workIn(ix *index.Index, who model.ID, topic model.ID) float64 {
 	// A source that reports no paths has no Direct at all, and falling back to
 	// the whole weight keeps ownership working for it rather than reporting
 	// that nobody owns anything.
-	if len(p.Direct) > 0 {
-		return p.Direct[topic]
+	var work float64
+	for _, name := range names {
+		if len(p.Direct) > 0 {
+			work += p.Direct[name]
+		} else if w := p.Topics[name] - p.Stated[name]; w > 0 {
+			work += w
+		}
 	}
-	if w := p.Topics[topic] - p.Stated[topic]; w > 0 {
-		return w
-	}
-	return 0
+	return work
 }
 
 // displaced reports whether challenger has taken an area off its owners of
@@ -258,17 +263,17 @@ func workIn(ix *index.Index, who model.ID, topic model.ID) float64 {
 // An owner who has never worked in the area at all is not handled here. That is
 // paper ownership, which ownerStanding reports separately and which needs no
 // margin: there is nothing to displace.
-func displaced(ix *index.Index, owners map[model.ID]bool, challenger model.ID, topic model.ID) bool {
+func displaced(ix *index.Index, owners map[model.ID]bool, challenger model.ID, names []model.ID) bool {
 	var most float64
 	for oid := range owners {
-		if w := workIn(ix, oid, topic); w > most {
+		if w := workIn(ix, oid, names); w > most {
 			most = w
 		}
 	}
 	if most <= 0 {
 		return true
 	}
-	mine := workIn(ix, challenger, topic)
+	mine := workIn(ix, challenger, names)
 	// Enough to be worth saying. Below this the finding is a coin toss between
 	// two people with a change each, and reporting it as ownership having moved
 	// is a claim the evidence cannot carry.
@@ -332,7 +337,7 @@ func (r OwnershipReport) Share() float64 {
 // whotoask was not pointed at looks like an owner who does nothing, so the share
 // it reports is an upper bound on drift rather than a measurement of it.
 func Ownership(ix *index.Index) OwnershipReport {
-	report := OwnershipReport{}
+	report := OwnershipReport{Drift: []OwnerDrift{}}
 	for _, a := range OwnedAreas(ix) {
 		report.Declared++
 		switch a.Standing {
@@ -450,15 +455,21 @@ func OwnedAreas(ix *index.Index) []OwnedArea {
 		// Where nobody has done work beyond being assigned it there is no lead,
 		// and nobody to have taken the area from its owner.
 		area := OwnedArea{Topic: tr.Topic, Actual: tr.Lead, ActualID: tr.LeadID}
+		// The lead is scored over every name the subject goes by, so the owner
+		// is held to the same work.
+		names := []model.ID{model.ID(tr.Topic)}
+		for _, name := range tr.Includes {
+			names = append(names, model.ID(name))
+		}
 		switch {
 		case tr.LeadID == "" || owners[ix.CanonicalID(model.ID(tr.LeadID))]:
 			area.Standing = StandingHeld
-		case !displaced(ix, owners, model.ID(tr.LeadID), model.ID(tr.Topic)):
+		case !displaced(ix, owners, model.ID(tr.LeadID), names):
 			// Somebody else ranks higher, but not by enough to say the job has
 			// changed hands. The owner of record still holds the area.
 			area.Standing = StandingHeld
 		default:
-			area.Standing = ownerStanding(ix, owners, model.ID(tr.Topic))
+			area.Standing = ownerStanding(ix, owners, names)
 		}
 		type owner struct{ Name, ID string }
 		list := make([]owner, 0, len(owners))

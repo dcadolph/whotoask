@@ -75,6 +75,9 @@ type webConfig struct {
 	// memoryKey signs sealed findings with a key held only in memory instead of
 	// the one under the data directory, so the demo writes nothing there.
 	memoryKey bool
+	// onListen, when set, is told the address and token once the port is held, so a
+	// link is never printed for a server that is not there or a port nobody picked.
+	onListen func(addr, token string)
 }
 
 // newServeCmd builds the serve command, which runs the web UI on localhost and
@@ -96,7 +99,11 @@ key exported (WHOTOASK_ANTHROPIC_KEY, WHOTOASK_OPENAI_KEY, WHOTOASK_GEMINI_KEY) 
 Binding beyond localhost requires WHOTOASK_SERVE_TOKEN; every request must then
 carry the token as a bearer header or a token query parameter, which sets a
 session cookie. Put TLS in front of it for anything beyond a trusted network.`,
+		Args: noArgs(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := checkMode(cfg.mode, cfg.provider); err != nil {
+				return err
+			}
 			ix, err := opts.loadIndex(cmd)
 			if err != nil {
 				return noIndexError(err)
@@ -137,17 +144,22 @@ func addWebFlags(cmd *cobra.Command, cfg *webConfig, defaultAddr string) {
 		"How hard votes move the order: off, low, normal, or high.")
 }
 
+// operatorAlone reports whether a caller can only be the person running whotoask: a
+// loopback bind with no token. A token means the server is shared, whether directly
+// or behind a proxy that forwards to loopback. The demo counts too, since the person
+// it answers for is sample data.
+func operatorAlone(cfg webConfig, token string) bool {
+	return token == "" && (loopbackAddr(cfg.addr) || cfg.public)
+}
+
 // recallFn returns the web recall handler, or nil when recall is unavailable.
 // An answer is for the user's own record, bound here when the server starts, so
 // a request names no one. The web app cannot prove who is asking: a serve token gates the server, not one person's
 // history, and one token cannot tell two people apart. So recall is served
-// only where the caller can only be the person running whotoask: a loopback bind
-// with no token. A token means the server is shared, whether directly or
-// behind a proxy that forwards to loopback, and recall stays off. The demo is
-// the exception: its history is sample data, so it serves recall openly.
+// only where the caller can only be the person running whotoask.
 func recallFn(eng *engine.Engine, cfg webConfig, token string) web.RecallFunc {
 	store := cfg.episodes
-	if store == nil || store.Len() == 0 || token != "" || (!loopbackAddr(cfg.addr) && !cfg.public) {
+	if store == nil || store.Len() == 0 || !operatorAlone(cfg, token) {
 		return nil
 	}
 	res := eng.Recaller(store)
@@ -168,6 +180,11 @@ func recallFn(eng *engine.Engine, cfg webConfig, token string) web.RecallFunc {
 // then gates every request, unless cfg.public marks the index as sample data.
 func serveWeb(cmd *cobra.Command, opts *options, eng *engine.Engine, store *feedback.Store, cfg webConfig) error {
 	token := os.Getenv(serveTokenEnv)
+	if cfg.public {
+		// Sample data has nothing to protect, and a token set for a real server would
+		// only lock the demo's own link out.
+		token = ""
+	}
 	if !loopbackAddr(cfg.addr) && token == "" && !cfg.public {
 		return fmt.Errorf("%w: %s binds beyond localhost; set %s so every request needs a token",
 			ErrBadArgs, cfg.addr, serveTokenEnv)
@@ -179,7 +196,27 @@ func serveWeb(cmd *cobra.Command, opts *options, eng *engine.Engine, store *feed
 	if err != nil {
 		return err
 	}
-	return listenAndServe(cmd, handler, cfg.addr)
+	return listenAndServe(cmd, handler, cfg.addr, func(addr string) {
+		if cfg.onListen != nil {
+			cfg.onListen(addr, token)
+		}
+	})
+}
+
+// checkMode refuses an answer mode or a provider that does not exist, so a server
+// says so when it starts and not when the first question arrives.
+func checkMode(mode, provider string) error {
+	switch mode {
+	case "", "keyword", "semantic", "llm":
+	default:
+		return fmt.Errorf("%w: mode %q (want keyword, semantic, or llm)", ErrBadArgs, mode)
+	}
+	switch provider {
+	case "", "ollama", "anthropic", "openai", "gemini":
+	default:
+		return fmt.Errorf("%w: provider %q (want ollama, anthropic, openai, or gemini)", ErrBadArgs, provider)
+	}
+	return nil
 }
 
 // webAskFn answers one web question, falling back to the server's mode and
@@ -243,15 +280,21 @@ func webHandler(
 	// command-line view, which is worse than not signing it.
 	sealer := attestFn(ix, opts, cfg.memoryKey, cmd.ErrOrStderr())
 
+	// The pages call one record "me", so on a shared server they get none: a visitor
+	// is not the operator.
+	var me model.ID
 	var meName string
-	if p := ix.Graph.People[cfg.me]; p != nil {
+	if operatorAlone(cfg, token) {
+		me = cfg.me
+	}
+	if p := ix.Graph.People[me]; p != nil {
 		meName = p.Name
 	}
 	return web.Handler(web.Config{
 		Ask: ask, Feedback: vote, Person: person, Version: version, AuthToken: token,
 		LocalOnly: localOnlyServe(token, cfg.public, cfg.addr),
 		Directory: &dir, Modes: modes, Recall: recallFn(eng, cfg, token),
-		Me: string(cfg.me), MeName: meName,
+		Me: string(me), MeName: meName,
 		Search:   eng.Search,
 		Exposure: webExposureFn(ix, cfg.places),
 		Brief:    webBriefFn(ix, opts),
@@ -298,9 +341,9 @@ func webBriefFn(ix *index.Index, opts *options) web.BriefFunc {
 	}
 }
 
-// listenAndServe binds addr and serves handler until the command's context
-// ends, then shuts down within shutdownTimeout.
-func listenAndServe(cmd *cobra.Command, handler http.Handler, addr string) error {
+// listenAndServe binds addr, tells onListen the address it got, and serves handler
+// until the command's context ends, then shuts down within shutdownTimeout.
+func listenAndServe(cmd *cobra.Command, handler http.Handler, addr string, onListen func(addr string)) error {
 	// The write timeout leaves room for llm-mode asks, which wait on a local
 	// model; the other bounds keep slow or idle clients from holding
 	// connections open on a shared box.
@@ -327,6 +370,7 @@ func listenAndServe(cmd *cobra.Command, handler http.Handler, addr string) error
 	if _, port, err := net.SplitHostPort(addr); err == nil && port == "0" {
 		addr = ln.Addr().String()
 	}
+	onListen(addr)
 	fmt.Fprintf(cmd.ErrOrStderr(), "whotoask serving on http://%s (Ctrl-C to stop)\n", addr)
 
 	select {
@@ -472,24 +516,28 @@ func modeReadiness(
 	modes := map[string]web.ModeInfo{
 		"keyword": {Ready: true, Hint: "Matches your exact words, with typo tolerance. Always available."},
 	}
-	if ix.HasEmbeddings() {
+	const semantic = "Matches by meaning, so \"failed payments\" can find \"billing retries\". "
+	switch host := remoteHost(cfg.ollamaURL); {
+	case ix.HasEmbeddings() && host == "":
+		modes["semantic"] = web.ModeInfo{Ready: true, Hint: semantic + "Uses this index's local embeddings."}
+	case ix.HasEmbeddings() && pol.Mode() != policy.Open:
+		modes["semantic"] = web.ModeInfo{Ready: false, Hint: semantic + remoteDenied(pol, host)}
+	case ix.HasEmbeddings():
 		modes["semantic"] = web.ModeInfo{
 			Ready: true,
-			Hint: "Matches by meaning, so \"failed payments\" can find \"billing retries\". " +
-				"Uses this index's local embeddings.",
+			Hint:  semantic + "To do that it sends your question to " + host + ", which is not this computer.",
 		}
-	} else {
+	default:
 		modes["semantic"] = web.ModeInfo{
 			Ready: false,
-			Hint: "Matches by meaning, so \"failed payments\" can find \"billing retries\". " +
-				"This index has none yet: rebuild it with whotoask index --embed (uses local Ollama).",
+			Hint:  semantic + "This index has none yet: rebuild it with whotoask index --embed (uses local Ollama).",
 		}
 	}
 
 	providers := map[string]web.ModeInfo{
-		"ollama":    ollamaReadiness(ctx, cfg),
+		"ollama":    ollamaReadiness(ctx, pol, cfg),
 		"anthropic": cloudReadiness(pol, "Claude", engine.AnthropicKeyEnv),
-		"openai":    cloudReadiness(pol, "ChatGPT", engine.OpenAIKeyEnv),
+		"openai":    openAIReadiness(pol, cfg),
 		"gemini":    cloudReadiness(pol, "Gemini", engine.GeminiKeyEnv),
 	}
 	provider := cfg.provider
@@ -542,8 +590,63 @@ func demoModeHints(r web.ModesReport) web.ModesReport {
 	return r
 }
 
-// ollamaReadiness live-probes the local Ollama server.
-func ollamaReadiness(ctx context.Context, cfg webConfig) web.ModeInfo {
+// remoteHost returns the host of a model server at raw when it is not this machine,
+// and nothing when it is or raw names no host.
+func remoteHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || engine.IsLoopbackHost(u.Hostname()) {
+		return ""
+	}
+	return u.Hostname()
+}
+
+// remoteDenied says why a model server on another host is off under pol. It gets
+// profiles as they are, so only the open policy allows one.
+func remoteDenied(pol policy.Policy, host string) string {
+	return "Its model server, " + host + ", is not this computer, and the " + pol.Mode().String() +
+		" policy does not allow that. Restart serve with --policy open to allow it."
+}
+
+// remoteReady describes a model server on another host under the open policy: what it
+// does and what it is sent.
+func remoteReady(host string) web.ModeInfo {
+	return web.ModeInfo{
+		Ready: true,
+		Hint: "A model on " + host + ", which is not this computer, sets the order of the matches. " +
+			"It gets your question and the matches' profiles, names and emails included. " +
+			"The summary is still written locally.",
+	}
+}
+
+// openAIReadiness describes the openai provider: ChatGPT, or the compatible server
+// --openai-url names, which needs no key and, on this machine, no policy.
+func openAIReadiness(pol policy.Policy, cfg webConfig) web.ModeInfo {
+	if cfg.openaiURL == "" {
+		return cloudReadiness(pol, "ChatGPT", engine.OpenAIKeyEnv)
+	}
+	switch host := remoteHost(cfg.openaiURL); {
+	case host == "":
+		return web.ModeInfo{
+			Ready: true,
+			Hint: "The model server on this machine sets the order of the matches. " +
+				"The summary is still written locally, and nothing leaves your computer.",
+		}
+	case pol.Mode() != policy.Open:
+		return web.ModeInfo{Ready: false, Hint: remoteDenied(pol, host)}
+	default:
+		return remoteReady(host)
+	}
+}
+
+// ollamaReadiness live-probes the local Ollama server. One on another host is not
+// probed: it is off unless the policy is open, and then its host is named.
+func ollamaReadiness(ctx context.Context, pol policy.Policy, cfg webConfig) web.ModeInfo {
+	if host := remoteHost(cfg.ollamaURL); host != "" {
+		if pol.Mode() != policy.Open {
+			return web.ModeInfo{Ready: false, Hint: remoteDenied(pol, host)}
+		}
+		return remoteReady(host)
+	}
 	model := cfg.model
 	if model == "" {
 		model = "llama3.1"

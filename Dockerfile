@@ -1,8 +1,8 @@
 # Build whotoask and run it from a minimal image. The web UI and the Slack bot
-# both run from this image; the default command serves the web UI. The serve
-# bind is 0.0.0.0 so the published port works, which means the container
-# refuses to start until WHOTOASK_SERVE_TOKEN is set; every request must then
-# carry that token.
+# both run from this image; the default command serves the web UI over the index
+# in /data. The serve bind is 0.0.0.0 so the published port works, which means the
+# container refuses to start until WHOTOASK_SERVE_TOKEN is set; every request must
+# then carry that token.
 FROM golang:1.27.5 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -23,4 +23,4 @@ COPY --from=build --chown=65532:65532 /rootfs/ /
 VOLUME /data
 USER nonroot:nonroot
 ENTRYPOINT ["/whotoask"]
-CMD ["serve", "--addr", "0.0.0.0:8765"]
+CMD ["serve", "--addr", "0.0.0.0:8765", "--data-dir", "/data"]

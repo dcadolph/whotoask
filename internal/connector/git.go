@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/go-git/go-billy/v5"
 	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/storage/filesystem"
@@ -44,9 +46,12 @@ type GitOptions struct {
 	// SinceDays bounds how far back to read history; zero means one year.
 	SinceDays int
 	// StopAt is the newest commit a previous run already read, per repository
-	// path. Reading stops there, so a refresh costs what has happened since
-	// rather than the whole window again. A hash this repository no longer has,
-	// which is what a rewritten history looks like, falls back to a full read.
+	// path. That commit and every commit it was built on are left out, so a
+	// refresh costs what has happened since rather than the whole window again,
+	// and a branch merged since is read whatever dates its commits carry. A
+	// commit that is not in the history of what is checked out, which is what a
+	// rewritten history or another branch looks like, falls back to a full
+	// read, and ReadWhole says so.
 	StopAt map[string]string
 	// UntilDays stops the window short of today, excluding anything more recent
 	// than this many days ago. Zero reads up to the present. It exists so an
@@ -105,6 +110,8 @@ type GitHistory struct {
 	// marks is the newest commit read per repository path, for the next run to
 	// stop at. Written during Fetch and read afterwards through Marks.
 	marks map[string]string
+	// whole holds the paths read in full although StopAt gave them a position.
+	whole map[string]bool
 	// skipErrs holds, per path, the first error that cost the walk a commit.
 	skipErrs map[string]error
 	// dirWork counts, per directory prefix and per author email, the commits
@@ -134,6 +141,8 @@ type GitHistory struct {
 	ambiguousPulls map[PullRef]bool
 	// repos counts the repositories the last Fetch read without error.
 	repos int
+	// skipped holds the paths the last Fetch could not read.
+	skipped []string
 	// now returns the current time, read once per walk so a window boundary
 	// never drifts inside one run. Tests fix it.
 	now func() time.Time
@@ -167,6 +176,9 @@ func (g *GitHistory) RepoIDs() []string {
 	sort.Strings(out)
 	return out
 }
+
+// Skipped names the repository paths the last Fetch could not read.
+func (g *GitHistory) Skipped() []string { return slices.Clone(g.skipped) }
 
 // PlaceLabels returns, per repository path read, the prefix its directory keys
 // carry in the place tally: empty for a single-repository read, a short
@@ -203,10 +215,38 @@ func (g *GitHistory) Repos() int { return g.repos }
 // resume from there rather than reading the same history again.
 func (g *GitHistory) Marks() map[string]string { return g.marks }
 
+// ReadWhole returns the repository paths the last Fetch read in full although
+// StopAt gave them a position, sorted, because that position is not in the
+// history of what is checked out. The records then hold those repositories'
+// whole window, not an increment, so adding them to what an earlier run read
+// counts the shared commits twice. It is empty when every position held.
+func (g *GitHistory) ReadWhole() []string { return slices.Sorted(maps.Keys(g.whole)) }
+
+// Complete reports whether the last Fetch read every repository and every commit it
+// came to.
+func (g *GitHistory) Complete() bool { return len(g.skipped) == 0 && len(g.skipErrs) == 0 }
+
+// CutShort reports whether the repository at path is a shallow clone that lacks the
+// commit mark, which an earlier read ended at: it was cloned again without its
+// history, so a read of it says nothing about the work it left out.
+func CutShort(path, mark string) bool {
+	if !isShallow(path) {
+		return false
+	}
+	repo, closeRepo, err := openRepo(path)
+	if err != nil {
+		return true
+	}
+	defer func() { _ = closeRepo() }()
+	_, err = object.GetCommit(repo.Storer, plumbing.NewHash(mark))
+	return err != nil
+}
+
 // NewGitHistory returns a git history source over the given repositories.
 func NewGitHistory(opts GitOptions) *GitHistory {
 	return &GitHistory{
 		opts: opts.withDefaults(), marks: make(map[string]string),
+		whole:          make(map[string]bool),
 		skipErrs:       make(map[string]error),
 		dirWork:        make(map[string]map[string]float64),
 		workTotals:     make(map[string]float64),
@@ -246,8 +286,11 @@ func (g *GitHistory) Fetch(ctx context.Context) ([]Record, error) {
 	// Which subjects appeared, which appeared together, and who worked across
 	// each pairing.
 	ties := newTogether()
-	unreadable := 0
+	var unreadable []string
 	g.repos = 0
+	clear(g.whole)
+	clear(g.skipErrs)
+	g.skipped = nil
 	for _, path := range g.opts.Paths {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -259,7 +302,8 @@ func (g *GitHistory) Fetch(ctx context.Context) ([]Record, error) {
 				return nil, err
 			}
 			fmt.Fprintf(g.opts.Log, "git: skipping %s: %v\n", path, err)
-			unreadable++
+			unreadable = append(unreadable, unreadableReason(path, err))
+			g.skipped = append(g.skipped, path)
 			continue
 		}
 		g.repos++
@@ -302,9 +346,8 @@ func (g *GitHistory) Fetch(ctx context.Context) ([]Record, error) {
 	// A run where every path was skipped read nothing at all. Reporting that as
 	// an empty success would let a moved folder or a lost permission pass as a
 	// clean refresh, so it fails and leaves the existing index alone.
-	if unreadable == len(g.opts.Paths) {
-		return nil, fmt.Errorf("%w: see the skip lines above (a moved folder, a lost "+
-			"permission, or a folder with no repository in it looks like this)", ErrNoReadableRepo)
+	if len(unreadable) == len(g.opts.Paths) {
+		return nil, fmt.Errorf("%w: %s", ErrNoReadableRepo, commonReason(unreadable))
 	}
 	fmt.Fprintf(g.opts.Log, "git: read %d of %d repositories\n", g.repos, len(g.opts.Paths))
 
@@ -345,6 +388,35 @@ func (g *GitHistory) Fetch(ctx context.Context) ([]Record, error) {
 	}
 	records = append(records, ties.records("git")...)
 	return records, nil
+}
+
+// unreadableReason says in plain words why the repository at path, which
+// failed with err, could not be read. It leaves the path out: the log line
+// that skipped it names it, and an app shows the reason alone.
+func unreadableReason(path string, err error) string {
+	_, statErr := os.Stat(path)
+	switch {
+	case errors.Is(statErr, fs.ErrNotExist):
+		return "the folder is gone. It may have been moved, renamed, or deleted"
+	case errors.Is(statErr, fs.ErrPermission), errors.Is(err, fs.ErrPermission):
+		return "WhoToAsk is not allowed to open the folder"
+	case errors.Is(err, git.ErrRepositoryNotExists):
+		return "there is no git repository in the folder. Pick a repository, or a folder that holds several"
+	case errors.Is(err, plumbing.ErrReferenceNotFound):
+		return "the repository has no commits yet"
+	}
+	return "the repository could not be opened"
+}
+
+// commonReason returns the reason every skipped path shares, or one sentence
+// covering them when they differ.
+func commonReason(reasons []string) string {
+	for _, r := range reasons[1:] {
+		if r != reasons[0] {
+			return "each folder was moved, cannot be opened, or holds no git repository"
+		}
+	}
+	return reasons[0]
 }
 
 // resolveRepoIDs learns each repository's forge identity up front, so labels
@@ -464,8 +536,8 @@ func dotGit(path string) (billy.Filesystem, error) {
 		// holds that worktree's HEAD but none of the objects: those stay in the
 		// repository it was added from. Following the link alone finds a
 		// repository whose every commit is missing, so follow it the rest of
-		// the way to the shared directory. History is shared between them, and
-		// history is all whotoask reads.
+		// the way to the shared directory. headOf reads which commit this
+		// worktree is on.
 		return worktreeCommon(dot)
 	}
 	if _, err := os.Stat(filepath.Join(path, "HEAD")); err == nil {
@@ -477,16 +549,9 @@ func dotGit(path string) (billy.Filesystem, error) {
 // worktreeCommon resolves a linked worktree's .git file to the shared
 // repository directory holding the objects.
 func worktreeCommon(dotFile string) (billy.Filesystem, error) {
-	raw, err := os.ReadFile(dotFile)
+	gitDir, err := linkedGitDir(dotFile)
 	if err != nil {
-		return nil, fmt.Errorf("git: read %s: %w", dotFile, err)
-	}
-	gitDir := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(raw)), "gitdir:"))
-	if gitDir == "" {
-		return nil, fmt.Errorf("git: %s names no directory", dotFile)
-	}
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(filepath.Dir(dotFile), gitDir)
+		return nil, err
 	}
 	common, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
 	if err != nil {

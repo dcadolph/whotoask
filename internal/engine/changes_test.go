@@ -48,3 +48,14 @@ func TestReportChangesSaysIndexPresence(t *testing.T) {
 		})
 	}
 }
+
+// TestReportChangesEscapesNames checks that a name from a source cannot send a control
+// character to the terminal through the list of who was added.
+func TestReportChangesEscapesNames(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	reportChanges(&out, index.Changes{PeopleJoined: []string{"Ann Vale", "Bob\x1b[8mJones"}})
+	if strings.ContainsRune(out.String(), '\x1b') || !strings.Contains(out.String(), `Bob\x1b[8mJones`) {
+		t.Errorf("printed %q, want the control character shown", out.String())
+	}
+}

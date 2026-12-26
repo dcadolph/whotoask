@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,5 +103,17 @@ func TestMeShowsAndPicksYourOwnRecord(t *testing.T) {
 				t.Errorf("recall person mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// TestSecondPickNamesTheWayBack checks that a refused second pick names the command that
+// takes the first one back.
+func TestSecondPickNamesTheWayBack(t *testing.T) {
+	t.Parallel()
+	dir := savedDemo(t)
+	runSteps(t, dir, []cmdStep{{Args: []string{"me", "pick", demoPerson}}})
+	_, _, err := runCmd(t, "me", "pick", "bob@example.com", "--data-dir", dir)
+	if !errors.Is(err, engine.ErrSelfPicked) || !strings.Contains(err.Error(), "whotoask wipe") {
+		t.Errorf("err = %v, want it to name whotoask wipe", err)
 	}
 }

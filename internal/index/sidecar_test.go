@@ -1,11 +1,14 @@
 package index
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/dcadolph/whotoask/internal/connector"
+	"github.com/dcadolph/whotoask/internal/vault"
 )
 
 // TestSourcesSidecar verifies the source records live in a sidecar that a query
@@ -78,5 +81,47 @@ func TestSourcesSidecar(t *testing.T) {
 	}
 	if back.SourceSize("slack") != 1 {
 		t.Errorf("sidecar source count = %d after a query-load save, want 1", back.SourceSize("slack"))
+	}
+}
+
+// secondFails is a codec that seals nothing and fails its second write, standing in
+// for a disk that fills between the index and its sidecar.
+type secondFails struct {
+	vault.Plain
+	// writes counts the calls to Encode.
+	writes int
+}
+
+// Encode returns plaintext the first time and an error after that.
+func (c *secondFails) Encode(plaintext []byte) ([]byte, error) {
+	if c.writes++; c.writes > 1 {
+		return nil, syscall.ENOSPC
+	}
+	return plaintext, nil
+}
+
+// TestSaveFailureKeepsTheOldPair verifies a save that cannot write the sidecar
+// leaves the index beside it as it was too, so the pair still opens and merges.
+func TestSaveFailureKeepsTheOldPair(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "index.json")
+	ix := New()
+	ix.Build([]connector.Record{{Kind: connector.KindPerson, Name: "Jane Roe", Email: "jane@x.com", Source: "a"}})
+	if err := ix.Save(path); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	ix.Add([]connector.Record{{Kind: connector.KindPerson, Name: "Bo Lee", Email: "bo@x.com", Source: "b"}})
+	if err := ix.Save(path, WithCodec(&secondFails{})); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("Save error = %v, want %v", err, syscall.ENOSPC)
+	}
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := got.LoadSources(path); err != nil {
+		t.Errorf("the pair no longer matches: %v", err)
+	}
+	if n := len(got.Graph.People); n != 1 {
+		t.Errorf("the index holds %d people, want the 1 from before the failed save", n)
 	}
 }

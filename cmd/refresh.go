@@ -1,8 +1,11 @@
 package cmd
 
 import (
+	"errors"
+
 	"github.com/spf13/cobra"
 
+	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/policy"
 )
 
@@ -22,7 +25,14 @@ graph stays current without retyping each source's scope.
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			x := opts.indexer(cmd)
 			x.PolicyFor = opts.recordedPolicy(cmd)
-			_, err := x.Refresh(cmd.Context(), nil, opts.now())
+			results, err := x.Refresh(cmd.Context(), nil, opts.now())
+			for _, r := range results {
+				// No run can merge into a damaged index, so the way out of that is
+				// worth more than the count of runs that failed.
+				if errors.Is(r.Err, index.ErrDamaged) {
+					return damagedIndexError(r.Err)
+				}
+			}
 			return err
 		},
 	}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/dcadolph/whotoask/internal/engine"
 	"github.com/dcadolph/whotoask/internal/feedback"
+	"github.com/dcadolph/whotoask/internal/index"
+	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/resolve"
 	"github.com/dcadolph/whotoask/internal/simorg"
@@ -254,5 +257,111 @@ func TestWebAskFnFallsBack(t *testing.T) {
 	}
 	if _, err := ask(context.Background(), "billing retries", "nosuch", "", 5); err == nil {
 		t.Error("ask with an unknown mode: want error, got nil")
+	}
+}
+
+// TestPagesNameTheOperatorOnlyToThem checks that the pages carry the operator's own
+// record for the person at this machine, and nobody's once a token shares the server.
+func TestPagesNameTheOperatorOnlyToThem(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Graph.People["ann@x.com"] = &model.Person{ID: "ann@x.com", Name: "Ann Vale"}
+	eng := engine.New(ix, policy.Default())
+	tests := []struct {
+		Addr  string
+		Token string
+		Want  bool
+	}{{ // Test 0: Only this machine can ask.
+		Addr: "127.0.0.1:8765", Want: true,
+	}, { // Test 1: A shared server.
+		Addr: "0.0.0.0:8765", Token: "secret",
+	}, { // Test 2: A shared server behind a proxy on this machine.
+		Addr: "127.0.0.1:8765", Token: "secret",
+	}}
+	for testNum, test := range tests {
+		cfg := webConfig{addr: test.Addr, me: "ann@x.com", memoryKey: true}
+		h, err := webHandler(newRootCmd(), &options{}, eng, nil, cfg, test.Token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, page := range []string{"/", "/orgchart"} {
+			req := httptest.NewRequest(http.MethodGet, page, nil)
+			req.Host = "127.0.0.1:8765"
+			req.Header.Set("Authorization", "Bearer "+test.Token)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("test %d: GET %s: status %d", testNum, page, rec.Code)
+			}
+			body := rec.Body.String()
+			got := strings.Contains(body, "Ann Vale") || strings.Contains(body, "ann@x.com")
+			if got != test.Want {
+				t.Errorf("test %d: %s names the operator = %v, want %v", testNum, page, got, test.Want)
+			}
+		}
+	}
+}
+
+// TestDemoLinkOpens checks that the link either demo prints opens a page on the port the
+// system picked, also when a serve token is set: the simulated company needs none, and the
+// link over a real repository carries it.
+func TestDemoLinkOpens(t *testing.T) {
+	t.Setenv(serveTokenEnv, "a token&more")
+	repo := newOwnersRepo(t)
+	tests := []struct {
+		Args  []string
+		Label string
+		// Open says a request with no token gets in.
+		Open bool
+	}{{ // Test 0: The simulated company.
+		Args: []string{"demo"}, Label: "whotoask demo: try ", Open: true,
+	}, { // Test 1: A real repository.
+		Args: []string{"demo", "--repo", repo}, Label: "whotoask demo: open ",
+	}}
+	for testNum, test := range tests {
+		addr, stop := serveCmd(t, append(test.Args, "--open=false", "--data-dir", t.TempDir())...)
+		bare, err := http.Get("http://" + addr + "/api/modes")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = bare.Body.Close()
+		if got := bare.StatusCode == http.StatusOK; got != test.Open {
+			t.Errorf("test %d: a request with no token got status %d", testNum, bare.StatusCode)
+		}
+		stderr, err := stop()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rest, _ := strings.Cut(stderr, test.Label)
+		link, _, _ := strings.Cut(rest, "\n")
+		u, err := url.Parse(link)
+		if err != nil || u.Host != addr {
+			t.Fatalf("test %d: link %q, want one to %s", testNum, link, addr)
+		}
+		if got := u.Query().Get("token") == "a token&more"; got == test.Open {
+			t.Errorf("test %d: link %q, want a token in it only when one is needed", testNum, link)
+		}
+	}
+}
+
+// TestServersRefuseUnknownModes checks that a server started with a mode or provider that
+// does not exist says so at once.
+func TestServersRefuseUnknownModes(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Args string
+		Want string
+	}{
+		{"serve --mode bogus", `mode "bogus"`},                             // Test 0: The web UI.
+		{"demo --open=false --mode bogus", `mode "bogus"`},                 // Test 1: The demo.
+		{"bot --mode bogus", `mode "bogus"`},                               // Test 2: The Slack bot.
+		{"demo --open=false --provider bogus", `provider "bogus"`},         // Test 3: A provider.
+		{"serve --mode llm --provider bogus --addr x", `provider "bogus"`}, // Test 4: Ahead of the address.
+	}
+	for testNum, test := range tests {
+		_, _, err := runCmd(t, append(strings.Fields(test.Args), "--data-dir", t.TempDir())...)
+		if !errors.Is(err, ErrBadArgs) || !strings.Contains(err.Error(), test.Want) {
+			t.Errorf("test %d: whotoask %s: err = %v, want it to refuse %s", testNum, test.Args, err, test.Want)
+		}
 	}
 }

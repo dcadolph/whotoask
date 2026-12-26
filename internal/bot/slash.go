@@ -71,6 +71,11 @@ func routeSlash(ctx context.Context, e *Engine, respond Responder, cmd slashComm
 		fmt.Fprintf(log, "whotoask bot: slash: %v\n", err)
 	}
 	if text == "" {
+		// Nothing to say to a question means its asker is past the limit and was told
+		// so already, and a reply would reach the whole channel.
+		if query, _ := e.parse(cmd.Text); query != "" {
+			return
+		}
 		text = slashUsage
 	}
 	if err := respond.Respond(ctx, cmd.ResponseURL, text); err != nil {

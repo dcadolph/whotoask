@@ -33,8 +33,8 @@ type CheckCommand struct {
 // differs from the tally key when a multi-repository read prefixed it.
 func PlaceCheck(repoName, localDir string, sinceDays int) CheckCommand {
 	cmd := fmt.Sprintf(
-		"git -C %s log --since=%q --no-merges --format='%%an <%%ae>' -- %s | sort | uniq -c | sort -rn",
-		shellQuote(repoName), fmt.Sprintf("%d days ago", sinceDays), shellQuote(localDir))
+		"git -C %s log --since=%s --no-merges --format='%%an <%%ae>' -- %s | sort | uniq -c | sort -rn",
+		shellQuote(repoName), shellQuote(fmt.Sprintf("%d days ago", sinceDays)), shellQuote(localDir))
 	return CheckCommand{
 		Dir:     localDir,
 		Command: cmd,

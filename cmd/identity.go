@@ -10,6 +10,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/render"
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -20,7 +21,7 @@ func namesATeam(id string) bool { return util.NamesATeam(id) }
 // them. Weight a source of record assigned is not work: without that
 // distinction every owner looks busy the moment their ownership file is read.
 func buildUnlinkedView(ix *index.Index) render.UnlinkedView {
-	var view render.UnlinkedView
+	view := render.UnlinkedView{Owners: []render.UnlinkedOwner{}}
 	for id, p := range ix.Graph.People {
 		if len(p.Owns) == 0 || namesATeam(string(id)) {
 			continue
@@ -119,7 +120,7 @@ func buildIdentityView(ix *index.Index) render.IdentityView {
 			Alias: string(j.Alias), Confidence: j.Confidence, Reason: j.Reason,
 		})
 	}
-	view := render.IdentityView{}
+	view := render.IdentityView{People: []render.IdentityPerson{}}
 	for _, p := range byPerson {
 		sort.Slice(p.Joins, func(i, j int) bool { return p.Joins[i].Alias < p.Joins[j].Alias })
 		view.Merges += len(p.Joins)
@@ -137,15 +138,15 @@ func buildIdentityView(ix *index.Index) render.IdentityView {
 // filterIdentityView narrows the view to people whose id, email, or name
 // contains the query, so `whotoask identity kim` audits one person's merges.
 func filterIdentityView(v render.IdentityView, query string) render.IdentityView {
-	q := strings.ToLower(strings.TrimSpace(query))
+	q := text.FoldName(strings.TrimSpace(query))
 	if q == "" {
 		return v
 	}
-	out := render.IdentityView{}
+	out := render.IdentityView{People: []render.IdentityPerson{}}
 	for _, p := range v.People {
-		if strings.Contains(strings.ToLower(p.ID), q) ||
-			strings.Contains(strings.ToLower(p.Email), q) ||
-			strings.Contains(strings.ToLower(p.Name), q) {
+		if strings.Contains(text.FoldName(p.ID), q) ||
+			strings.Contains(text.FoldName(p.Email), q) ||
+			strings.Contains(text.FoldName(p.Name), q) {
 			out.People = append(out.People, p)
 			out.Merges += len(p.Joins)
 		}

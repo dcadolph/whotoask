@@ -244,9 +244,10 @@ func NewLLM(ix *index.Index, chat Chatter, embedder Embedder) *LLM {
 
 // NewRedactedLLM returns an LLM resolver that never sends names, emails,
 // channel names, channel topics, or message text to the model: people go out
-// as numbered roles, channels as numbered matched-term entries, and the
-// written summary is composed locally. The question itself still goes to the
-// model verbatim. Use it with cloud providers under the redacted policy.
+// as numbered roles with any name in their title or team taken out, channels as
+// numbered entries with the question's own words they matched, and the written
+// summary is composed locally. The question itself still goes to the model
+// verbatim. Use it with cloud providers under the redacted policy.
 func NewRedactedLLM(ix *index.Index, chat Chatter, embedder Embedder) *LLM {
 	l := NewLLM(ix, chat, embedder)
 	l.redact = true
@@ -319,61 +320,65 @@ const modelFailedNote = "The model did not answer, so these results are in keywo
 // model that is down or cut off costs the ranking and never the answer. Only a
 // caller that canceled the ask gets the error back. An explicit empty ranking
 // is honored as the model abstaining, not overridden with the full candidate
-// list.
+// list. Somebody the question names comes first whatever the model says, the
+// way every mode answers a name, and is not among what it ranks.
 func (l *LLM) Resolve(ctx context.Context, query string, limit int) (Answer, error) {
 	n := candidateN(limit)
 	people, departed, channels := l.retrieve(ctx, query, n)
+	named, namedGone := index.SplitDeparted(nameMatch(l.ix, query, n, people, departed))
+	people = slices.DeleteFunc(people, func(m model.Match) bool {
+		return slices.ContainsFunc(named, func(who model.Match) bool { return who.Person.ID == m.Person.ID })
+	})
 	// The departed ride along in keyword order and never reach the model, so it
 	// ranks only people who can still be reached.
-	departed = Cap(departed, limit)
+	departed = Cap(withNamed(namedGone, departed, limit), limit)
 	teams := teamsOfRecord(l.ix, query, limit)
+	answer := func(people []model.Match, channels []model.ChannelMatch) Answer {
+		return Answer{
+			People:   Cap(withNamed(named, people, limit), limit),
+			Departed: departed,
+			Channels: Cap(channels, limit),
+			Teams:    teams,
+			ix:       l.ix,
+		}
+	}
 	if len(people) == 0 && len(channels) == 0 {
-		return Answer{Departed: departed, Teams: teams, Summary: localSummary(nil, departed, nil)}, nil
+		return grounded(answer(nil, nil)), nil
 	}
 
 	system, prompt := llmSystem, buildPrompt(query, people, channels)
 	if l.redact {
-		system, prompt = redactedSystem, buildRedactedPrompt(query, people, channels)
+		system, prompt = redactedSystem, buildRedactedPrompt(query, people, channels, newNameMask(l.ix))
 	}
 	raw, err := l.chat.Chat(ctx, system, prompt)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return Answer{}, fmt.Errorf("llm resolve: %w", err)
 		}
-		answer := groundedAnswer(Cap(people, limit), departed, Cap(channels, limit), teams)
-		answer.Summary = strings.TrimSpace(answer.Summary + " " + modelFailedNote)
-		answer.ModelErr = fmt.Errorf("llm resolve: %w", err)
-		return answer, nil
+		failed := grounded(answer(people, channels))
+		failed.Summary = strings.TrimSpace(failed.Summary + " " + modelFailedNote)
+		failed.ModelErr = fmt.Errorf("llm resolve: %w", err)
+		return failed, nil
 	}
 
 	var out llmResult
 	if jsonErr := json.Unmarshal([]byte(extractJSON(raw)), &out); jsonErr != nil {
 		// The reply was not usable JSON: keep keyword order rather than trusting
 		// unparsed prose, and write the summary from those grounded results.
-		answer := groundedAnswer(Cap(people, limit), departed, Cap(channels, limit), teams)
-		return answer, nil //nolint:nilerr // Unusable model output falls back to grounded results.
+		return grounded(answer(people, channels)), nil //nolint:nilerr // Unusable model output falls back to grounded results.
 	}
-	return groundedAnswer(
-		rankedPeople(people, out.People, limit),
-		departed,
-		rankedChannels(channels, out.Channels, limit),
-		teams,
-	), nil
+	return grounded(answer(
+		rankedPeople(people, out.People, limit), rankedChannels(channels, out.Channels, limit))), nil
 }
 
-// groundedAnswer assembles an Answer and writes its recommendation locally from
-// the top-ranked results, so the summary can never name a non-candidate. Teams
-// ride along unranked by the model and never reach the summary, which only
-// ever tells the asker to talk to a person. The departed ride along the same
-// way and reach the summary only when no active person matched.
-func groundedAnswer(people, departed []model.Match, channels []model.ChannelMatch, teams []model.Match) Answer {
-	return Answer{
-		People:   people,
-		Departed: departed,
-		Channels: channels,
-		Teams:    teams,
-		Summary:  localSummary(people, departed, channels),
-	}
+// grounded writes the recommendation of an answer locally from its top-ranked
+// results, so the summary can never name a non-candidate. Teams ride along
+// unranked by the model and never reach the summary, which only ever tells the
+// asker to talk to a person. The departed ride along the same way and reach the
+// summary only when no active person matched.
+func grounded(a Answer) Answer {
+	a.Summary = localSummary(a.People, a.Departed, a.Channels)
+	return a
 }
 
 // rankedPeople applies the model's ordering to the candidates. A nil ranking,
@@ -395,26 +400,32 @@ func rankedChannels(cands []model.ChannelMatch, order []rankToken, limit int) []
 	return Cap(reorderChannels(cands, rankStrings(order)), limit)
 }
 
-// retrieve gets candidate people and channels, semantically when an embedder is
-// configured and the index has vectors, otherwise by keyword. A failed query
-// embedding falls back to keyword retrieval. Keyword candidates lose their
-// chatter the way the keyword answer does, so the model is never offered
-// somebody who only said the word when a stated match leads. Semantic matches
-// carry no stated evidence, so the filter would keep them all. Channel members
-// are ranked only for the channels that pass, since the prompt shows them.
+// retrieve gets candidate people and channels by keyword and, when an embedder
+// is configured and the index has vectors, by meaning too. The two are fused, so
+// somebody indexed since the vectors were made, or vectors another model made,
+// cost the question a signal and never a person. A failed query embedding leaves
+// the keyword candidates alone. Keyword candidates lose their chatter the way
+// the keyword answer does, so the model is never offered somebody who only said
+// the word when a stated match leads. Semantic matches carry no stated evidence,
+// so the filter would keep them all. Channel members are ranked only for the
+// channels that pass, since the prompt shows them.
 func (l *LLM) retrieve(
 	ctx context.Context, query string, n int,
 ) (people, departed []model.Match, channels []model.ChannelMatch) {
-	if l.embedder != nil && l.ix.HasEmbeddings() {
-		if vec, err := l.embedder.Embed(ctx, query); err == nil {
-			people, departed = l.ix.SemanticPeopleSplit(vec, n)
-			return people, departed, l.ix.SemanticChannels(vec, n)
-		}
-	}
 	people, departed = l.ix.SearchSplit(query, n)
+	people, departed = withoutChatter(people, personClass), withoutChatter(departed, personClass)
 	channels = withoutChatter(l.ix.RankChannels(query, n), channelClass)
 	l.ix.FillTopMembers(query, channels)
-	return withoutChatter(people, personClass), withoutChatter(departed, personClass), channels
+	if l.embedder == nil || !l.ix.HasEmbeddings() {
+		return people, departed, channels
+	}
+	vec, err := l.embedder.Embed(ctx, query)
+	if err != nil {
+		return people, departed, channels
+	}
+	meaning, meaningGone := l.ix.SemanticPeopleSplit(vec, n)
+	return fusePeople(people, meaning, nil, n), fusePeople(departed, meaningGone, nil, n),
+		fuseChannels(channels, l.ix.SemanticChannels(vec, n), n)
 }
 
 // candidateN returns how many candidates to retrieve for the model, a small
@@ -461,11 +472,20 @@ func buildPrompt(query string, people []model.Match, channels []model.ChannelMat
 }
 
 // buildRedactedPrompt renders the question and candidates without identifiers
-// from the index: each person is a numbered role with title, team, and matched
-// terms; each channel is a number with only the query terms it matched, never
-// its name, topic, or members. The matched terms come from the user's own
-// question, so nothing indexed leaves beyond titles and team names.
-func buildRedactedPrompt(query string, people []model.Match, channels []model.ChannelMatch) string {
+// from the index: each person is a numbered role with title and team, and the
+// words of the question they matched; each channel is a number with only those
+// words, never its name, topic, or members. The words are the ones the person
+// typed, never what the index read them as, so nothing indexed leaves beyond
+// titles and team names, and mask takes the people out of those.
+func buildRedactedPrompt(
+	query string, people []model.Match, channels []model.ChannelMatch, mask nameMask,
+) string {
+	matched := func(asked []string) string {
+		if len(asked) == 0 {
+			return "(no detail)"
+		}
+		return strings.Join(asked, ", ")
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Question: %s\n\nCandidate people:\n", query)
 	if len(people) == 0 {
@@ -477,18 +497,14 @@ func buildRedactedPrompt(query string, people []model.Match, channels []model.Ch
 			team = m.Team.Name
 		}
 		fmt.Fprintf(&b, "%d. %s; team %s; matched %s\n",
-			i+1, m.Person.Title, team, strings.Join(m.Reasons, ", "))
+			i+1, mask.hide(m.Person.Title), mask.hide(team), matched(m.Asked))
 	}
 	b.WriteString("\nCandidate channels:\n")
 	if len(channels) == 0 {
 		b.WriteString("(none)\n")
 	}
 	for i, c := range channels {
-		matched := strings.Join(c.Reasons, ", ")
-		if matched == "" {
-			matched = "(no detail)"
-		}
-		fmt.Fprintf(&b, "%d. matched %s\n", i+1, matched)
+		fmt.Fprintf(&b, "%d. matched %s\n", i+1, matched(c.Asked))
 	}
 	return b.String()
 }
@@ -635,7 +651,7 @@ func (s *Semantic) Resolve(ctx context.Context, query string, limit int) (Answer
 	words, wordsGone := s.ix.SearchSplit(query, pool)
 	named, namedGone := index.SplitDeparted(nameMatch(s.ix, query, limit, words, wordsGone))
 	meaning, meaningGone := s.ix.SemanticPeopleSplit(vec, pool)
-	subjects, subjectsGone := index.SplitDeparted(s.topicPeople(vec, pool))
+	subjects, subjectsGone := s.topicPeople(vec, pool)
 	people := withNamed(named, fusePeople(words, meaning, subjects, limit), limit)
 	departed := withNamed(namedGone, fusePeople(wordsGone, meaningGone, subjectsGone, limit), limit)
 	channels := fuseChannels(s.ix.SearchChannels(query, pool), s.ix.SemanticChannels(vec, pool), limit)
@@ -661,29 +677,38 @@ const (
 // everything they ever said, so a question in somebody else's words lands
 // nowhere near it; a subject's vector describes one thing, and who owns that
 // subject is a fact the index computed without any model at all.
-func (s *Semantic) topicPeople(vec []float32, limit int) []model.Match {
-	var out []model.Match
+//
+// The active and the deactivated are taken apart, each up to
+// topicSubjectExperts, so people who have left never take the places of the
+// ones who can still be asked.
+func (s *Semantic) topicPeople(vec []float32, limit int) (people, departed []model.Match) {
 	seen := make(map[model.ID]bool)
 	for _, tid := range s.ix.SemanticTopics(vec, topicSubjects) {
 		sim := s.ix.TopicSimilarity(vec, tid)
 		name := strings.ReplaceAll(string(tid), "-", " ")
-		for _, p := range s.ix.TopicExperts(tid, topicSubjectExperts) {
-			if seen[p.ID] {
+		taken, takenGone := 0, 0
+		for _, p := range s.ix.TopicExperts(tid, 0) {
+			list, n := &people, &taken
+			if p.Deactivated() {
+				list, n = &departed, &takenGone
+			}
+			if *n >= topicSubjectExperts {
+				continue
+			}
+			*n++
+			if seen[p.ID] || (limit > 0 && len(*list) >= limit) {
 				continue
 			}
 			seen[p.ID] = true
-			out = append(out, model.Match{
+			*list = append(*list, model.Match{
 				Person:   p,
 				Score:    sim,
 				Strength: sim,
 				Reasons:  []string{"works on " + name},
 			})
-			if limit > 0 && len(out) >= limit {
-				return out
-			}
 		}
 	}
-	return out
+	return people, departed
 }
 
 // rrfK dampens rank differences in reciprocal rank fusion. The standard value

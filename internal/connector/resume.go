@@ -88,6 +88,13 @@ func (b *boundary) counted(key string, updated time.Time) bool {
 	return b.prev.Seen[key] == stamp(updated)
 }
 
+// room returns how many items a read capped at max asks for. The query reaches
+// below the cursor, so the items an earlier read counted there come back first,
+// and they must not use up the cap: a bulk change larger than max inside that
+// reach would otherwise bring back the same items on every read and hide
+// everything after them.
+func (b *boundary) room(max int) int { return max + len(b.prev.Seen) }
+
 // position returns where the next read resumes. The cursor is the newest
 // update observed, held back to the read's own start so an item changed while
 // the read ran is asked for again, and never behind the previous cursor. A read

@@ -39,6 +39,15 @@ type Client struct {
 // Option configures a Client.
 type Option func(*Client)
 
+// WithHTTPClient sets the HTTP doer.
+func WithHTTPClient(d httputil.Doer) Option {
+	return func(c *Client) {
+		if d != nil {
+			c.http = d
+		}
+	}
+}
+
 // WithBaseURL overrides the API base URL.
 func WithBaseURL(u string) Option {
 	return func(c *Client) {
@@ -95,8 +104,7 @@ type Repo struct {
 type Contributor struct {
 	// Login is the contributor's handle.
 	Login string `json:"login"`
-	// Type is the account type, "User" or "Bot". GitHub App bots also carry a
-	// "[bot]" login suffix, but the type is the API's own word for it.
+	// Type is the account type, "User" or "Bot".
 	Type string `json:"type"`
 	// Contributions is the contributor's commit count.
 	Contributions int `json:"contributions"`
@@ -104,7 +112,13 @@ type Contributor struct {
 
 // IsBot reports whether the contributor is an automation account.
 func (c Contributor) IsBot() bool {
-	return c.Type == "Bot" || strings.HasSuffix(c.Login, "[bot]")
+	return isBot(c.Login, c.Type)
+}
+
+// isBot reports whether an account is an automation. GitHub App bots carry a
+// "[bot]" login suffix, and GitHub's own coding agent only the type.
+func isBot(login, kind string) bool {
+	return kind == "Bot" || strings.HasSuffix(login, "[bot]")
 }
 
 // label is a pull request label.
@@ -117,6 +131,16 @@ type label struct {
 type account struct {
 	// Login is the user's handle.
 	Login string `json:"login"`
+	// Type is the account type, "User" or "Bot".
+	Type string `json:"type"`
+}
+
+// person returns the account's login, or empty when it is an automation.
+func (a account) person() string {
+	if isBot(a.Login, a.Type) {
+		return ""
+	}
+	return a.Login
 }
 
 // PullRequest is the subset of a pull request whotoask reads.
@@ -150,22 +174,14 @@ type PullRequest struct {
 func (p PullRequest) Merged() bool { return !p.MergedAt.IsZero() }
 
 // People returns everyone who took part: the author first, then reviewers and
-// assignees, without repeats.
+// assignees, without repeats or automation accounts.
 func (p PullRequest) People() []string {
-	out := []string{p.User.Login}
-	seen := map[string]bool{p.User.Login: true}
-	for _, a := range append(append([]account{}, p.RequestedReviewers...), p.Assignees...) {
-		if a.Login == "" || seen[a.Login] {
-			continue
-		}
-		seen[a.Login] = true
-		out = append(out, a.Login)
-	}
-	return out
+	return accountLogins(append(append([]account{p.User}, p.RequestedReviewers...), p.Assignees...))
 }
 
-// Author returns the pull request author's login.
-func (p PullRequest) Author() string { return p.User.Login }
+// Author returns the pull request author's login, empty when an automation
+// opened it.
+func (p PullRequest) Author() string { return p.User.person() }
 
 // LabelNames returns the label names.
 func (p PullRequest) LabelNames() []string { return labelNames(p.Labels) }
@@ -176,13 +192,14 @@ func (p PullRequest) Reviewers() []string { return accountLogins(p.RequestedRevi
 // AssigneeLogins returns the assignees' logins.
 func (p PullRequest) AssigneeLogins() []string { return accountLogins(p.Assignees) }
 
-// accountLogins returns the logins of accounts.
+// accountLogins returns the distinct logins of accounts, leaving out automation
+// accounts.
 func accountLogins(accs []account) []string {
 	out := make([]string, 0, len(accs))
 	for _, a := range accs {
-		out = append(out, a.Login)
+		out = append(out, a.person())
 	}
-	return out
+	return util.Distinct(out, func(l string) string { return l })
 }
 
 // labelNames returns the names of labels.
@@ -237,7 +254,7 @@ type issueComment struct {
 	User account `json:"user"`
 }
 
-// PullReviewers returns the distinct logins of people who actually submitted a
+// PullReviewers returns the distinct logins of the people who actually submitted a
 // review on a pull request. This differs from the requested_reviewers on the
 // list object, which GitHub clears once a person reviews, so it is the reviewer
 // who acted, often the strongest signal of who knows a change.
@@ -247,11 +264,11 @@ func (c *Client) PullReviewers(ctx context.Context, owner, repo string, number i
 	if err != nil {
 		return nil, err
 	}
-	logins := make([]string, 0, len(revs))
+	accs := make([]account, 0, len(revs))
 	for _, r := range revs {
-		logins = append(logins, r.User.Login)
+		accs = append(accs, r.User)
 	}
-	return util.Distinct(logins, func(l string) string { return l }), nil
+	return accountLogins(accs), nil
 }
 
 // PullCommenters returns the distinct logins of people who commented on a pull
@@ -263,18 +280,19 @@ func (c *Client) PullCommenters(ctx context.Context, owner, repo string, number 
 	if err != nil {
 		return nil, err
 	}
-	logins := make([]string, 0, len(comments))
+	accs := make([]account, 0, len(comments))
 	for _, cm := range comments {
-		logins = append(logins, cm.User.Login)
+		accs = append(accs, cm.User)
 	}
-	return util.Distinct(logins, func(l string) string { return l }), nil
+	return accountLogins(accs), nil
 }
 
 // OrgRepos returns an org's repositories, most recently updated first,
-// following pagination up to the client page cap, in pages of 100.
-func (c *Client) OrgRepos(ctx context.Context, org string) ([]Repo, error) {
+// following pagination up to the client page cap, in pages of 100. A positive
+// max stops the paging once more than max repositories are in hand.
+func (c *Client) OrgRepos(ctx context.Context, org string, max int) ([]Repo, error) {
 	q := url.Values{"per_page": {"100"}, "sort": {"updated"}}
-	return getAll[Repo](ctx, c, "/orgs/"+url.PathEscape(org)+"/repos", q)
+	return getPages[Repo](ctx, c, "/orgs/"+url.PathEscape(org)+"/repos", q, max)
 }
 
 // Account returns a user's public profile.
@@ -366,6 +384,12 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 // returns the partial results with ErrTruncated rather than passing them off as
 // complete, so the caller can warn instead of indexing a busy repo as whole.
 func getAll[T any](ctx context.Context, c *Client, path string, query url.Values) ([]T, error) {
+	return getPages[T](ctx, c, path, query, 0)
+}
+
+// getPages is getAll for a caller that takes only the first max items: a
+// positive max ends the paging once more than max are in hand.
+func getPages[T any](ctx context.Context, c *Client, path string, query url.Values, max int) ([]T, error) {
 	base, err := url.Parse(c.baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("github: base url: %w", err)
@@ -385,7 +409,7 @@ func getAll[T any](ctx context.Context, c *Client, path string, query url.Values
 			return nil, err
 		}
 		all = append(all, batch...)
-		if next == "" {
+		if next == "" || (max > 0 && len(all) > max) {
 			break
 		}
 		u, err := url.Parse(next)
@@ -413,10 +437,14 @@ func (c *Client) getURL(ctx context.Context, endpoint, path string, out any) (st
 	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
 		// Gone is how GitHub answers for a feature a repository has turned
 		// off, such as its issue tracker.
-		return "", fmt.Errorf("github %s: %w", path, ErrNotFound)
+		return "", fmt.Errorf("github %s: %w: %w", path, ErrNotFound,
+			&httputil.StatusError{Code: resp.StatusCode, URL: httputil.Asked(endpoint)})
 	case (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests) &&
 		resp.Header.Get("X-RateLimit-Remaining") == "0":
 		return "", fmt.Errorf("github %s: %w (resets at %s)", path, ErrRateLimited, resetTime(resp))
+	case resp.StatusCode == http.StatusNoContent:
+		// GitHub's answer for the contributors of a repository with no commits.
+		return "", nil
 	case resp.StatusCode != http.StatusOK:
 		return "", fmt.Errorf("github %s: %w: %w", path, ErrStatus, &httputil.StatusError{Code: resp.StatusCode})
 	}

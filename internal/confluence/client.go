@@ -4,6 +4,7 @@
 package confluence
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -139,12 +140,17 @@ type User struct {
 	// UserKey is the internal user key on Server and Data Center, used when
 	// Username is absent.
 	UserKey string `json:"userKey"`
+	// AccountType is "app" for an app and not a person. Only Cloud sends it.
+	AccountType string `json:"accountType"`
 	// DisplayName is the user's display name.
 	DisplayName string `json:"displayName"`
 	// Email is the user's email, present when the site exposes it. Server and
 	// Data Center sites usually hide it.
 	Email string `json:"email"`
 }
+
+// IsApp reports whether the account is an app and not a person.
+func (u User) IsApp() bool { return u.AccountType == "app" }
 
 // Identity returns the stable per-site identifier for the user, preferring the
 // account id used by Cloud and falling back to the username or key used by
@@ -277,6 +283,9 @@ type Query struct {
 	CQL string
 	// Max caps the number of pages returned; non-positive returns all.
 	Max int
+	// Unknown, when set, is called with the keys in Spaces that name no space the
+	// account can see, when others do and the read goes on with those.
+	Unknown func(keys []string)
 	// Since, when set, limits the read to pages last modified at or after it,
 	// oldest first, for an incremental re-index. It forces the CQL search path on
 	// Cloud, since the v2 enumeration cannot filter by modification time.
@@ -286,11 +295,21 @@ type Query struct {
 // Pages returns the pages the query selects. Server and Data Center always read
 // through the v1 content search; Cloud reads through the v2 API unless the
 // caller supplied a raw CQL string, which only the search endpoint understands.
+// A read scoped to spaces that the site knows none of returns an
+// *UnknownSpaceError.
 func (c *Client) Pages(ctx context.Context, q Query) ([]Page, error) {
+	scoped := len(q.Spaces) > 0 && strings.TrimSpace(q.CQL) == ""
+	var spaces []v2Space
+	if c.cloud && scoped {
+		var err error
+		if spaces, err = c.knownSpaces(ctx, &q); err != nil {
+			return nil, err
+		}
+	}
 	// The v2 enumeration cannot filter by modification time, so an incremental
 	// read (Since set) always takes the CQL search path even on Cloud.
 	if c.cloud && strings.TrimSpace(q.CQL) == "" && q.Since.IsZero() {
-		return c.enumerateV2(ctx, q.Spaces, q.Max)
+		return c.enumerateV2(ctx, spaces, q.Max)
 	}
 	if !c.cloud {
 		if err := c.checkToken(ctx); err != nil {
@@ -306,7 +325,58 @@ func (c *Client) Pages(ctx context.Context, q Query) ([]Page, error) {
 			q.Since = q.Since.In(loc)
 		}
 	}
-	return c.searchCQL(ctx, buildCQL(q), q.Max)
+	pages, err := c.searchCQL(ctx, buildCQL(q), q.Max)
+	if err == nil && len(pages) == 0 && scoped && !c.cloud {
+		// A Server site answers a search in a space it does not know with
+		// nothing, which reads as an empty space or as nothing new.
+		return nil, c.checkSpaces(ctx, q.Spaces)
+	}
+	return pages, err
+}
+
+// knownSpaces resolves the spaces of a query on a Cloud site and leaves only
+// their keys in it. Some unknown keys are handed to the query's Unknown; when all
+// are, it returns an *UnknownSpaceError.
+func (c *Client) knownSpaces(ctx context.Context, q *Query) ([]v2Space, error) {
+	var found []v2Space
+	var known, unknown []string
+	for _, key := range q.Spaces {
+		sp, err := c.spaceByKey(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		if sp.ID == "" {
+			unknown = append(unknown, key)
+			continue
+		}
+		found = append(found, sp)
+		known = append(known, key)
+	}
+	if len(found) == 0 {
+		return nil, &UnknownSpaceError{Keys: unknown}
+	}
+	if len(unknown) > 0 && q.Unknown != nil {
+		q.Unknown(unknown)
+	}
+	q.Spaces = known
+	return found, nil
+}
+
+// checkSpaces returns an *UnknownSpaceError when a Server or Data Center site
+// lists none of the spaces keys name. A listing that fails settles nothing, so it
+// is no error.
+func (c *Client) checkSpaces(ctx context.Context, keys []string) error {
+	var list struct {
+		Results []json.RawMessage `json:"results"`
+	}
+	params := url.Values{"spaceKey": keys, "limit": {strconv.Itoa(len(keys))}}
+	if err := c.get(ctx, apiBaseServer+"/space", params, &list); err != nil {
+		return nil //nolint:nilerr // The search itself answered.
+	}
+	if len(list.Results) == 0 {
+		return &UnknownSpaceError{Keys: keys}
+	}
+	return nil
 }
 
 // checkToken returns the refusal when a Server or Data Center site rejects the
@@ -410,13 +480,17 @@ const searchWindow = 50
 const maxSearchRequests = 2000
 
 // searchCQL reads pages through the v1 content search, paginating in windows
-// of searchWindow. A non-positive max returns all matches. It expands the
+// of searchWindow. Cloud pages by the cursor in the link to the next window, and
+// Server and Data Center by the offset of the first result. A page that comes
+// back in two windows is kept once. A non-positive max returns all matches. It expands the
 // space, labels, creator, and last editor inline, which is what the v2 path
 // reassembles by hand from separate endpoints. A read cut short by max or by
 // the request bound returns what it has alongside ErrTruncated, so the caller
 // can warn rather than index a partial wiki as whole.
 func (c *Client) searchCQL(ctx context.Context, cql string, max int) ([]Page, error) {
 	var all []Page
+	seen := make(map[string]bool)
+	follow := ""
 	for start, requests := 0, 0; ; requests++ {
 		if requests >= maxSearchRequests {
 			return all, fmt.Errorf("%w after %d result windows", ErrTruncated, requests)
@@ -435,11 +509,23 @@ func (c *Client) searchCQL(ctx context.Context, cql string, max int) ([]Page, er
 			"expand": {"space,metadata.labels,history,version,body.storage"},
 		}
 		var resp searchResponse
-		if err := c.get(ctx, c.searchPath, params, &resp); err != nil {
+		if err := c.getRaw(ctx, cmp.Or(follow, c.searchPath+"?"+params.Encode()), &resp); err != nil {
 			return nil, err
 		}
-		all = append(all, resp.Results...)
+		before := len(all)
+		for _, p := range resp.Results {
+			if p.ID == "" || !seen[p.ID] {
+				seen[p.ID] = true
+				all = append(all, p)
+			}
+		}
 		c.progress.Report(len(all))
+		if len(resp.Results) > 0 && len(all) == before {
+			return all, fmt.Errorf("%w: the site sent the same pages twice", ErrTruncated)
+		}
+		if max > 0 && len(all) > max {
+			return all[:max], fmt.Errorf("%w after %d pages read", ErrTruncated, max)
+		}
 		// The window advances by the window the server used, not by what came
 		// back: permission filtering shrinks a page after the window is cut, so
 		// a short page does not mean the results are over, and advancing by the
@@ -448,20 +534,48 @@ func (c *Client) searchCQL(ctx context.Context, cql string, max int) ([]Page, er
 		// used, and advancing by the wider request would skip every row
 		// between the two. The server says whether more exist through the next
 		// link; a response without one falls back to the size heuristic for
-		// servers old enough to omit it.
+		// servers old enough to omit it, which Cloud never does.
 		step := limit
 		if resp.Limit > 0 && resp.Limit < limit {
 			step = resp.Limit
 		}
 		start += step
-		if resp.Links.Next == "" && (resp.Size == 0 || resp.Size < step) {
+		if resp.Links.Next == "" && (c.cloud || resp.Size == 0 || resp.Size < step) {
 			break
 		}
+		follow = c.cursorLink(resp.Links.Next, params)
 		if max > 0 && len(all) >= max {
 			return all, fmt.Errorf("%w after %d pages read", ErrTruncated, len(all))
 		}
 	}
 	return all, nil
+}
+
+// cursorLink returns the path and query of the next search window when next
+// pages by a cursor, as Cloud's links do, and empty when it does not, so the
+// caller pages by offset. The link is kept as the site wrote it, since its cursor
+// is opaque, with the /wiki context Cloud leaves off and whichever of the query,
+// the expansions, and the window it does not repeat. A link that leaves the
+// site's own host is not followed.
+func (c *Client) cursorLink(next string, params url.Values) string {
+	u, err := url.Parse(next)
+	if err != nil || !c.cloud || !u.Query().Has("cursor") {
+		return ""
+	}
+	if u.Host != "" && !strings.HasPrefix(next, c.baseURL+"/") {
+		return ""
+	}
+	link := "/" + strings.TrimPrefix(u.EscapedPath(), "/")
+	if !strings.HasPrefix(link, "/wiki/") {
+		link = "/wiki" + link
+	}
+	link += "?" + u.RawQuery
+	for _, name := range []string{"cql", "expand", "limit"} {
+		if !u.Query().Has(name) {
+			link += "&" + name + "=" + url.QueryEscape(params.Get(name))
+		}
+	}
+	return link
 }
 
 // v2Page decodes one page from the Cloud v2 pages endpoint, which names people
@@ -530,21 +644,14 @@ type v2LabelList struct {
 	Results []label `json:"results"`
 }
 
-// enumerateV2 reads pages through the Cloud v2 API. It resolves the requested
-// space keys to ids, pages through the content by cursor, then fills in the
-// space names, the creator and last-editor identities, and the labels that v2,
-// unlike the old search, does not return inline.
-func (c *Client) enumerateV2(ctx context.Context, spaceKeys []string, max int) ([]Page, error) {
+// enumerateV2 reads pages through the Cloud v2 API, those of the given spaces or
+// of every space when there are none. It pages through the content by cursor, then
+// fills in the space names, the creator and last-editor identities, and the labels
+// that v2, unlike the old search, does not return inline.
+func (c *Client) enumerateV2(ctx context.Context, scope []v2Space, max int) ([]Page, error) {
 	spaces := make(map[string]v2Space) // keyed by space id
 	var spaceIDs []string
-	for _, key := range spaceKeys {
-		sp, err := c.spaceByKey(ctx, key)
-		if err != nil {
-			return nil, err
-		}
-		if sp.ID == "" {
-			continue // unknown space key: nothing to read
-		}
+	for _, sp := range scope {
 		spaces[sp.ID] = sp
 		spaceIDs = append(spaceIDs, sp.ID)
 	}
@@ -598,6 +705,7 @@ func (c *Client) enumerateV2(ctx context.Context, spaceKeys []string, max int) (
 			return nil, err
 		}
 		var p Page
+		p.ID = r.ID
 		p.Title = r.Title
 		p.Space.Key = sp.Key
 		p.Space.Name = sp.Name
@@ -663,7 +771,7 @@ func (c *Client) sameHost(next string) bool {
 
 // labelsFor fetches each page's labels concurrently, since v2 serves them from a
 // per-page endpoint rather than inline. The result is aligned with pages by
-// index. Bounded workers keep a large space from opening a request per page all
+// index, and a page removed since it was listed has none. Bounded workers keep a large space from opening a request per page all
 // at once.
 func (c *Client) labelsFor(ctx context.Context, pages []v2Page) ([][]label, error) {
 	out := make([][]label, len(pages))
@@ -682,7 +790,8 @@ func (c *Client) labelsFor(ctx context.Context, pages []v2Page) ([][]label, erro
 			defer wg.Done()
 			defer func() { <-sem }()
 			var list v2LabelList
-			if err := c.getRaw(ctx, apiV2Cloud+"/pages/"+pages[i].ID+"/labels", &list); err != nil {
+			err := c.getRaw(ctx, apiV2Cloud+"/pages/"+pages[i].ID+"/labels", &list)
+			if err != nil && !notFound(err) {
 				errs[i] = err
 				return
 			}
@@ -699,34 +808,46 @@ func (c *Client) labelsFor(ctx context.Context, pages []v2Page) ([][]label, erro
 }
 
 // spaceByKey resolves a space key to its id and name. An unknown key yields a
-// zero v2Space, which the caller skips.
+// zero v2Space.
 func (c *Client) spaceByKey(ctx context.Context, key string) (v2Space, error) {
 	var list v2SpaceList
 	if err := c.getRaw(ctx, apiV2Cloud+"/spaces?keys="+url.QueryEscape(key), &list); err != nil {
 		return v2Space{}, err
 	}
-	if len(list.Results) == 0 {
-		return v2Space{}, nil
+	for _, sp := range list.Results {
+		if strings.EqualFold(sp.Key, key) {
+			return sp, nil
+		}
 	}
-	return list.Results[0], nil
+	return v2Space{}, nil
 }
 
 // spaceByID resolves a numeric space id to its key and name, for a page whose
-// space was not among the requested keys.
+// space was not among the requested keys. A space the site no longer finds keeps
+// its id as its key, so one missing space does not cost the read.
 func (c *Client) spaceByID(ctx context.Context, id string) (v2Space, error) {
 	var sp v2Space
-	if err := c.getRaw(ctx, apiV2Cloud+"/spaces/"+id, &sp); err != nil {
-		return v2Space{}, err
+	err := c.getRaw(ctx, apiV2Cloud+"/spaces/"+id, &sp)
+	if notFound(err) {
+		return v2Space{ID: id, Key: id}, nil
 	}
-	return sp, nil
+	return sp, err
+}
+
+// notFound reports that the site has nothing at the address asked for.
+func notFound(err error) bool {
+	var status *httputil.StatusError
+	return errors.As(err, &status) && status.Code == http.StatusNotFound
 }
 
 // userByAccountID resolves an account id to a display name and, when the site
 // exposes it, an email. Cloud v2 content names people by account id only, so
-// the identity comes from the user endpoint the old search expanded inline.
+// the identity comes from the user endpoint the old search expanded inline. An
+// account the site no longer finds is known by its id alone.
 func (c *Client) userByAccountID(ctx context.Context, id string) (*User, error) {
 	var u User
-	if err := c.getRaw(ctx, apiBaseCloud+"/user?accountId="+url.QueryEscape(id), &u); err != nil {
+	err := c.getRaw(ctx, apiBaseCloud+"/user?accountId="+url.QueryEscape(id), &u)
+	if err != nil && !notFound(err) {
 		return nil, err
 	}
 	if u.AccountID == "" {

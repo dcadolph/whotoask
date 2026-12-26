@@ -1,12 +1,14 @@
 package index
 
 import (
+	"iter"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/model"
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -25,7 +27,8 @@ type ForgetResult struct {
 // exclusion list keeps them out of every later index.
 func (ix *Index) Forget(p *model.Person) ForgetResult {
 	ids := ix.forgetIDs(p, ix.aliasGroups())
-	return ix.forgetSet(ids, func(s string) bool { return ids[s] })
+	names := ix.nameKeys(p, ids)
+	return ix.forgetSet(ids, func(s string) bool { return ids[s] || names[s] })
 }
 
 // ForgetMatching purges every person holding an identifier has claims, the way
@@ -39,7 +42,7 @@ func (ix *Index) ForgetMatching(has func(string) bool) (ForgetResult, []string) 
 	if has == nil {
 		return ForgetResult{}, nil
 	}
-	ids := make(map[string]bool)
+	ids, names := make(map[string]bool), make(map[string]bool)
 	groups := ix.aliasGroups()
 	for _, p := range ix.Graph.People {
 		if p.ID.IsTeam() {
@@ -49,6 +52,7 @@ func (ix *Index) ForgetMatching(has func(string) bool) (ForgetResult, []string) 
 		for id := range pids {
 			if has(id) {
 				maps.Copy(ids, pids)
+				maps.Copy(names, ix.nameKeys(p, pids))
 				break
 			}
 		}
@@ -56,16 +60,17 @@ func (ix *Index) ForgetMatching(has func(string) bool) (ForgetResult, []string) 
 	if len(ids) == 0 && !ix.holdsMatching(has) {
 		return ForgetResult{}, nil
 	}
-	res := ix.forgetSet(ids, func(s string) bool { return ids[s] || has(s) })
+	res := ix.forgetSet(ids, func(s string) bool { return ids[s] || names[s] || has(s) })
 	return res, slices.Sorted(maps.Keys(ids))
 }
 
 // holdsMatching reports whether any stored record belongs to someone has
 // claims or mentions them. It changes nothing.
 func (ix *Index) holdsMatching(has func(string) bool) bool {
+	named := managerNamer(maps.Values(ix.sources), has)
 	for _, recs := range ix.sources {
 		for _, rec := range recs {
-			if recordIsPerson(rec, has) || stripMentions(&rec, has) > 0 {
+			if recordIsPerson(rec, has) || stripMentions(&rec, has, named) > 0 {
 				return true
 			}
 		}
@@ -80,22 +85,90 @@ func (ix *Index) ForgetIDs(p *model.Person) []string {
 	return slices.Sorted(maps.Keys(ix.forgetIDs(p, ix.aliasGroups())))
 }
 
+// ForgetNames returns every full name the person's own stored records give them,
+// sorted, with the name the index shows. Two sources can spell one person two
+// ways, and the index shows only one of the spellings.
+func (ix *Index) ForgetNames(p *model.Person) []string {
+	return slices.Sorted(maps.Keys(ix.forgetNames(p, ix.forgetIDs(p, ix.aliasGroups()))))
+}
+
+// forgetNames is ForgetNames for the person known by ids.
+func (ix *Index) forgetNames(p *model.Person, ids map[string]bool) map[string]bool {
+	names := make(map[string]bool)
+	add := func(name string) {
+		if name = strings.TrimSpace(name); text.HoldsName(name, name) {
+			names[name] = true
+		}
+	}
+	add(p.Name)
+	for _, recs := range ix.sources {
+		for _, rec := range recs {
+			if recordIsPerson(rec, func(s string) bool { return ids[s] }) {
+				add(rec.Name)
+			}
+		}
+	}
+	return names
+}
+
+// nameKeys returns the NameKey of every full name of the person known by ids.
+func (ix *Index) nameKeys(p *model.Person, ids map[string]bool) map[string]bool {
+	keys := make(map[string]bool)
+	for name := range ix.forgetNames(p, ids) {
+		keys[NameKey(name)] = true
+	}
+	return keys
+}
+
+// NameKey returns the key a full name is matched under where a source gives a
+// person by name alone, such as a manager column. Its prefix keeps it apart from
+// every identifier, so a name never claims an account. A name of one word has no
+// key, since it can be anybody's.
+func NameKey(name string) string {
+	if !text.HoldsName(name, name) {
+		return ""
+	}
+	return "name:" + strings.Join(strings.Fields(text.FoldName(name)), " ")
+}
+
+// managerNamer returns a function reporting whether a manager column that holds
+// a name names a person has claims. A name somebody else in sources also goes by
+// is not claimed, since the column may mean them.
+func managerNamer(
+	sources iter.Seq[[]connector.Record], has func(string) bool,
+) func(manager string) bool {
+	held := make(map[string]bool)
+	for recs := range sources {
+		for _, rec := range recs {
+			if rec.Kind == connector.KindPerson && !recordIsPerson(rec, has) {
+				held[NameKey(rec.Name)] = true
+			}
+		}
+	}
+	return func(manager string) bool {
+		key := NameKey(manager)
+		return key != "" && !held[key] && has(key)
+	}
+}
+
 // ExcludeRecords drops every person record has claims and strips claimed
 // identifiers from the rest, as a purge strips them, before the records reach
-// an index. It returns the kept records and what it removed. The records passed
+// an index. has is asked about identifiers, and about full names as NameKey
+// gives them. It returns the kept records and what it removed. The records passed
 // in are not modified. A nil has keeps every record as it is.
 func ExcludeRecords(recs []connector.Record, has func(string) bool) ([]connector.Record, ForgetResult) {
 	if has == nil {
 		return recs, ForgetResult{}
 	}
 	var res ForgetResult
+	named := managerNamer(slices.Values([][]connector.Record{recs}), has)
 	kept := make([]connector.Record, 0, len(recs))
 	for _, rec := range recs {
 		if recordIsPerson(rec, has) {
 			res.Records++
 			continue
 		}
-		res.Mentions += stripMentions(&rec, has)
+		res.Mentions += stripMentions(&rec, has, named)
 		kept = append(kept, rec)
 	}
 	return kept, res
@@ -106,6 +179,7 @@ func ExcludeRecords(recs []connector.Record, has func(string) bool) ([]connector
 // alias table, the embedding vectors, and the join ledger, then rebuilds.
 func (ix *Index) forgetSet(ids map[string]bool, has func(string) bool) ForgetResult {
 	var res ForgetResult
+	named := managerNamer(maps.Values(ix.sources), has)
 	for name, recs := range ix.sources {
 		kept := make([]connector.Record, 0, len(recs))
 		for _, rec := range recs {
@@ -113,7 +187,7 @@ func (ix *Index) forgetSet(ids map[string]bool, has func(string) bool) ForgetRes
 				res.Records++
 				continue
 			}
-			if n := stripMentions(&rec, has); n > 0 {
+			if n := stripMentions(&rec, has, named); n > 0 {
 				res.Mentions += n
 			}
 			kept = append(kept, rec)
@@ -202,9 +276,10 @@ func recordIsPerson(rec connector.Record, has func(string) bool) bool {
 }
 
 // stripMentions removes references to a person has claims from a record that
-// is not theirs, and reports how many were removed. A tie list it edits is
-// copied first, so a caller's records are never changed underneath it.
-func stripMentions(rec *connector.Record, has func(string) bool) int {
+// is not theirs, a manager given by a name named claims included, and reports how
+// many were removed. A tie list it edits is copied first, so a caller's records
+// are never changed underneath it.
+func stripMentions(rec *connector.Record, has, named func(string) bool) int {
 	removed := 0
 	if len(rec.Members) > 0 {
 		kept := make([]string, 0, len(rec.Members))
@@ -220,7 +295,8 @@ func stripMentions(rec *connector.Record, has func(string) bool) int {
 		}
 		rec.Members = kept
 	}
-	if rec.Manager != "" && (has(strings.ToLower(strings.TrimSpace(rec.Manager))) || has(util.NormalizeEmail(rec.Manager))) {
+	if rec.Manager != "" && (has(strings.ToLower(strings.TrimSpace(rec.Manager))) ||
+		has(util.NormalizeEmail(rec.Manager)) || named(rec.Manager)) {
 		rec.Manager = ""
 		removed++
 	}

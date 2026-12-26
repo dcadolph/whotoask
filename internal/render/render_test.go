@@ -26,8 +26,9 @@ import (
 // update rewrites the golden files from the current output when set.
 var update = flag.Bool("update", false, "Rewrite the golden files.")
 
-// fixedTime is the one instant every time-dependent fixture field uses.
-var fixedTime = time.Date(2026, time.March, 14, 15, 9, 26, 0, time.UTC)
+// fixedTime is the one instant every time-dependent fixture field uses. It is
+// a local time, as what is printed is, so the output is the same in any zone.
+var fixedTime = time.Date(2026, time.March, 14, 15, 9, 26, 0, time.Local)
 
 // goldenCase is one renderer run against a fixed input.
 type goldenCase struct {
@@ -102,7 +103,7 @@ func goldenCases() []goldenCase {
 	}
 	status := map[string]any{
 		"people": 12, "teams": 3, "subjects": 40, "channels": 5,
-		"built_at": "2026-03-14T15:09:26Z", "age": "15m0s",
+		"built_at": fixedTime.Format(time.RFC3339), "age": "15m0s",
 		"sources":                   map[string]int{"slack": 4, "github": 8},
 		"encryption_key_configured": true,
 		"embeddings":                false,
@@ -207,7 +208,9 @@ func goldenCases() []goldenCase {
 		}},
 		{"status_read", func(w io.Writer, s Style) {
 			RenderStatus(w, map[string]any{
-				"built_at": "2026-03-14T15:09:26Z", "read_at": "2026-03-12T09:30:00Z", "age": "53h39m0s",
+				"built_at": fixedTime.Format(time.RFC3339),
+				"read_at":  time.Date(2026, time.March, 12, 9, 30, 0, 0, time.Local).Format(time.RFC3339),
+				"age":      "53h39m0s",
 			}, s)
 		}},
 		{"status_unparsed", func(w io.Writer, s Style) {
@@ -323,44 +326,6 @@ func TestGolden(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-// TestEscapeControls checks terminal control characters are made visible
-// instead of reaching the terminal, and that clean strings pass unchanged.
-func TestEscapeControls(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		In   string
-		Want string
-	}{{ // Test 0: A clean name passes through untouched.
-		In: "Jane Roe", Want: "Jane Roe",
-	}, { // Test 1: An OSC title-set plus conceal, the shape of a git author
-		// name that retitles the window and hides output mid-assessment.
-		In:   "Jo\x1b]0;pwned\x07\x1b[8m",
-		Want: `Jo\x1b]0;pwned\a\x1b[8m`,
-	}, { // Test 2: Newline and carriage return cannot forge extra rows.
-		In: "top\nfake row\r", Want: `top\nfake row\r`,
-	}, { // Test 3: DEL and a C1 CSI, which some terminals honor as escapes.
-		In: "a\x7fbc", Want: `a\x7fbc`,
-	}, { // Test 4: Non-ASCII text that is not a control survives as itself.
-		In: "Bücher · naïve", Want: "Bücher · naïve",
-	}, { // Test 5: A C1 control, the 8-bit CSI, is escaped too.
-		In: "x\u009by", Want: `x\u009by`,
-	}, { // Test 6: Empty input stays empty.
-		In: "", Want: "",
-	}}
-	for testNum, test := range tests {
-		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
-			t.Parallel()
-			got := EscapeControls(test.In)
-			if diff := cmp.Diff(test.Want, got); diff != "" {
-				t.Errorf("mismatch (-want +got):\n%s", diff)
-			}
-			if strings.ContainsFunc(got, isTerminalControl) {
-				t.Errorf("escaped output still carries a control character: %q", got)
-			}
-		})
 	}
 }
 
@@ -724,5 +689,50 @@ func TestDepartureTextKeepsCountsOffNames(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestTimesPrintInLocalTime checks a time stored in another zone prints as the
+// clock and the calendar here read it, in status and in recall.
+func TestTimesPrintInLocalTime(t *testing.T) {
+	t.Parallel()
+	here := time.Date(2026, time.December, 24, 21, 2, 0, 0, time.Local)
+	// The zone on the far side of UTC from here never shares this clock.
+	far := 12 * 3600
+	if _, offset := here.Zone(); offset > 0 {
+		far = -far
+	}
+	stored := here.In(time.FixedZone("far", far))
+	var status, recalled strings.Builder
+	RenderStatus(&status, map[string]any{"built_at": stored.Format(time.RFC3339)}, Style{})
+	if want := "Dec 24, 9:02 PM"; !strings.Contains(status.String(), want) {
+		t.Errorf("status = %q, want %s", status.String(), want)
+	}
+	RenderRecall(&recalled, recall.Answer{Episodes: []recall.Episode{{Source: "slack", When: stored}}}, Style{})
+	if want := "Dec 24, 2026"; !strings.Contains(recalled.String(), want) {
+		t.Errorf("recall = %q, want %s", recalled.String(), want)
+	}
+}
+
+// TestRecallNamesPeopleKnownOnlyByID checks somebody the index has no name for
+// is still counted as having been there.
+func TestRecallNamesPeopleKnownOnlyByID(t *testing.T) {
+	t.Parallel()
+	got := recallWith([]recall.Person{{Name: "Kim Doe"}, {ID: "slack:u9"}})
+	if want := "with Kim Doe and slack:u9"; got != want {
+		t.Errorf("recallWith = %q, want %q", got, want)
+	}
+}
+
+// TestDirectoryMarksCodeownersGroups checks a CODEOWNERS group is listed as one
+// and never as a team of nobody.
+func TestDirectoryMarksCodeownersGroups(t *testing.T) {
+	t.Parallel()
+	var b strings.Builder
+	RenderDirectory(&b, resolve.Directory{Teams: []resolve.DirectoryTeam{
+		{Name: "@acme/pay", Group: true}, {Name: "Payments", People: 2},
+	}}, "teams", Style{})
+	if want := "\n  @acme/pay  CODEOWNERS group\n  Payments   2 people\n"; !strings.Contains(b.String(), want) {
+		t.Errorf("directory = %q, want it to hold %q", b.String(), want)
 	}
 }

@@ -49,10 +49,28 @@ func (o *options) setCodec(c vault.Codec) {
 	o.codecResolved = true
 }
 
-// loadIndex reads the index, decrypting when a key is configured. When the file
-// is encrypted and no key is set, it prompts for a passphrase on a terminal, or
-// returns a clear error pointing at the key variables when input is not a tty.
+// loadIndex reads the index to answer from, without any credential an earlier
+// version stored in it. A command that writes the index back reads it with
+// openIndex.
 func (o *options) loadIndex(cmd *cobra.Command) (*index.Index, error) {
+	ix, err := o.openIndex(cmd)
+	if err != nil {
+		return nil, err
+	}
+	// The store is taken after the load, which may have asked for a passphrase.
+	st, err := o.store()
+	if err != nil {
+		return nil, err
+	}
+	st.CleanIndex(ix)
+	return ix, nil
+}
+
+// openIndex reads the index as it is stored, decrypting when a key is configured.
+// When the file is encrypted and no key is set, it prompts for a passphrase on a
+// terminal, or returns a clear error pointing at the key variables when input is
+// not a tty.
+func (o *options) openIndex(cmd *cobra.Command) (*index.Index, error) {
 	st, err := o.store()
 	if err != nil {
 		return nil, err
@@ -131,22 +149,26 @@ func (o *options) loadSources(ix *index.Index) error {
 	return st.LoadSources(ix)
 }
 
-// saveIndex writes the index, encrypting it when a key is configured. It reuses
-// any passphrase entered during a preceding loadIndex.
-func (o *options) saveIndex(ix *index.Index) error {
+// loadEpisodes reads the episode store to answer from, as loadIndex reads the index.
+func (o *options) loadEpisodes(cmd *cobra.Command) (*episode.Store, error) {
+	eps, err := o.openEpisodes(cmd)
+	if err != nil {
+		return nil, err
+	}
 	st, err := o.store()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return st.SaveIndex(ix)
+	st.CleanEpisodes(eps)
+	return eps, nil
 }
 
-// loadEpisodes reads the episode store, decrypting with the same key as the
-// index. A missing file is an empty store, since a run that has never indexed
+// openEpisodes reads the episode store as it is stored, decrypting with the same
+// key as the index. A missing file is an empty store, since a run that has never indexed
 // episodes has no history rather than a problem. When the file is encrypted
 // and no key is set, it prompts on a terminal, so `archive status` reaches an
 // encrypted store the same way `ask` reaches an encrypted index.
-func (o *options) loadEpisodes(cmd *cobra.Command) (*episode.Store, error) {
+func (o *options) openEpisodes(cmd *cobra.Command) (*episode.Store, error) {
 	st, err := o.store()
 	if err != nil {
 		return nil, err
@@ -190,6 +212,12 @@ func noIndexError(err error) error {
 				"  Then build the index:                  whotoask index",
 			ErrNoIndex)
 	}
+	return damagedIndexError(err)
+}
+
+// damagedIndexError adds how to rebuild to an error about an index file that does
+// not parse, and returns any other error as given.
+func damagedIndexError(err error) error {
 	if errors.Is(err, index.ErrDamaged) {
 		// A file that exists but will not parse is the one failure where the
 		// user cannot tell whether their data is gone. Say what to do: the
@@ -199,6 +227,7 @@ func noIndexError(err error) error {
 			"%w.\n"+
 				"  The index is rebuilt from the sources, so nothing is lost by making it again:\n"+
 				"    whotoask index --source SOURCE\n"+
+				"  Leave --merge off that one run. Then whotoask refresh reads your other sources again.\n"+
 				"  If the file was meant to be encrypted, the key is missing rather than the data:\n"+
 				"    set WHOTOASK_INDEX_KEY or WHOTOASK_INDEX_PASSPHRASE and try again",
 			err)

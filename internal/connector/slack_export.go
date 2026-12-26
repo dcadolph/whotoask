@@ -73,6 +73,8 @@ type SlackExport struct {
 	opts SlackExportOptions
 	// episodes holds the conversations seen by the last Fetch.
 	episodes []episode.Episode
+	// skipped names the channels the last Fetch could not read.
+	skipped []string
 }
 
 // NewSlackExport returns a connector reading the export at path, either the
@@ -84,6 +86,9 @@ func NewSlackExport(path string, opts SlackExportOptions) *SlackExport {
 // Episodes returns the conversations seen by the most recent Fetch. It is
 // empty unless SlackExportOptions.Episodes was set.
 func (s *SlackExport) Episodes() []episode.Episode { return s.episodes }
+
+// Skipped names the channels the most recent Fetch could not read.
+func (s *SlackExport) Skipped() []string { return slices.Clone(s.skipped) }
 
 // Fetch reads the export and returns person and channel records, mirroring
 // the live connector's output shape so the two paths index identically.
@@ -106,7 +111,7 @@ func (s *SlackExport) Fetch(ctx context.Context) ([]Record, error) {
 	var records []Record
 	noEmail := 0
 	for _, u := range users {
-		if u.Profile.RealName == "" && u.Profile.Email == "" {
+		if notPerson(u) || u.Profile.RealName == "" && u.Profile.Email == "" {
 			continue
 		}
 		if u.Profile.Email == "" {
@@ -131,6 +136,8 @@ func (s *SlackExport) Fetch(ctx context.Context) ([]Record, error) {
 	if s.opts.Episodes {
 		s.episodes = nil
 	}
+	s.skipped = nil
+	var lastFailure error
 	oldest := slackSeconds(slackOldestSince(s.opts.SinceDays, s.opts.Since))
 	for _, ch := range channels {
 		if err := ctx.Err(); err != nil {
@@ -138,6 +145,8 @@ func (s *SlackExport) Fetch(ctx context.Context) ([]Record, error) {
 		}
 		msgs, replies, err := s.channelMessages(fsys, ch.Name, oldest)
 		if err != nil {
+			s.skipped = append(s.skipped, ch.Name)
+			lastFailure = err
 			fmt.Fprintf(s.opts.Log, "slack export: skipping #%s: %v\n", ch.Name, err)
 			continue
 		}
@@ -160,12 +169,16 @@ func (s *SlackExport) Fetch(ctx context.Context) ([]Record, error) {
 		}
 		fmt.Fprintf(s.opts.Log, "slack export: indexed #%s (%d messages)\n", ch.Name, len(msgs))
 	}
+	if lastFailure != nil && len(s.skipped) == len(channels) {
+		return nil, fmt.Errorf("slack export: no channel could be read: %w", lastFailure)
+	}
 	return records, nil
 }
 
 // openExport opens the export as a file system: the zip itself, or a directory
 // it was unzipped into. Slack sometimes zips the content under one top-level
-// folder, so the root is wherever users.json is.
+// folder, so the root is wherever users.json is. A Mac adds a __MACOSX folder
+// beside it when it zips one again, and hidden files, which count for nothing.
 func openExport(p string) (fs.FS, func(), error) {
 	info, err := os.Stat(p)
 	if err != nil {
@@ -186,6 +199,9 @@ func openExport(p string) (fs.FS, func(), error) {
 		return fsys, closeFS, nil
 	}
 	entries, err := fs.ReadDir(fsys, ".")
+	entries = slices.DeleteFunc(entries, func(e fs.DirEntry) bool {
+		return e.Name() == "__MACOSX" || strings.HasPrefix(e.Name(), ".")
+	})
 	if err == nil && len(entries) == 1 && entries[0].IsDir() {
 		if sub, err := fs.Sub(fsys, entries[0].Name()); err == nil {
 			if _, err := fs.Stat(sub, "users.json"); err == nil {
@@ -289,10 +305,14 @@ func (s *SlackExport) channelMessages(
 
 	replies = make(map[string][]slack.Message)
 	replyUsers := make(map[string][]string)
+	unread := 0
 	for _, f := range files {
 		day, err := readExportJSON[[]slack.Message](fsys, path.Join(name, f))
 		if err != nil {
 			fmt.Fprintf(s.opts.Log, "slack export: unreadable day file %s/%s: %v\n", name, f, err)
+			if unread++; unread == len(files) {
+				return nil, nil, fmt.Errorf("none of its day files could be read: %w", err)
+			}
 			continue
 		}
 		for _, m := range day {

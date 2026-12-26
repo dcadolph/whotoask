@@ -31,6 +31,6 @@
   "alsoOnRecord": [],
   "name": "Mia Other",
   "person": "mia@example.com",
-  "sole": null,
-  "top": null
+  "sole": [],
+  "top": []
 }

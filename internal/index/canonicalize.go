@@ -105,6 +105,7 @@ func mergePerson(dst, src *model.Person) {
 		dst.ManagerID = src.ManagerID
 	}
 	dst.Account = dst.Account.Join(src.Account)
+	mergeQuiet(dst, src)
 	if dst.Topics == nil {
 		dst.Topics = make(map[model.ID]float64)
 	}
@@ -140,6 +141,24 @@ func mergePerson(dst, src *model.Person) {
 	for _, t := range src.Owns {
 		if !slices.Contains(dst.Owns, t) {
 			dst.Owns = append(dst.Owns, t)
+		}
+	}
+}
+
+// mergeQuiet folds the subjects src has stopped working on into dst's. A
+// subject both hold stays quiet only when both were quiet on it, since recent
+// work under either identity is the same person's recent work. It runs before
+// the topic weights merge, while each side still says what it held alone.
+func mergeQuiet(dst, src *model.Person) {
+	for t := range src.Topics {
+		switch {
+		case !src.Quiet[t]:
+			delete(dst.Quiet, t)
+		case dst.Topics[t] <= 0:
+			if dst.Quiet == nil {
+				dst.Quiet = make(map[model.ID]bool)
+			}
+			dst.Quiet[t] = true
 		}
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dcadolph/whotoask/internal/index"
+	"github.com/dcadolph/whotoask/internal/model"
 	"github.com/dcadolph/whotoask/internal/policy"
 	"github.com/dcadolph/whotoask/internal/simorg"
 )
@@ -102,6 +104,77 @@ func TestModeReadiness(t *testing.T) {
 	}
 	if pub.Modes["llm"].Hint != pub.Providers["openai"].Hint {
 		t.Errorf("public llm hint %q does not follow the openai provider", pub.Modes["llm"].Hint)
+	}
+}
+
+// TestModelHostHints checks that serve names a model server on another host and what it
+// is sent, says it is off unless the policy is open, and promises that nothing leaves only
+// for a server on this machine.
+func TestModelHostHints(t *testing.T) {
+	t.Parallel()
+	const leaves = "nothing leaves your computer"
+	remote := "http://gpu.example.com:11434"
+	up := newTagsServer(t, http.StatusOK)
+	tests := []struct {
+		Provider string
+		Mode     policy.Mode
+		Cfg      webConfig
+		Ready    bool
+		Want     string
+	}{{ // Test 0: Ollama here.
+		Provider: "ollama", Cfg: webConfig{ollamaURL: up}, Ready: true, Want: leaves,
+	}, { // Test 1: Ollama on another host under the default policy.
+		Provider: "ollama", Cfg: webConfig{ollamaURL: remote}, Want: "gpu.example.com",
+	}, { // Test 2: The redacted policy does not allow it either, since profiles go as they are.
+		Provider: "ollama", Mode: policy.Redacted, Cfg: webConfig{ollamaURL: remote}, Want: "--policy open",
+	}, { // Test 3: Under the open policy it says what goes there.
+		Provider: "ollama", Mode: policy.Open, Cfg: webConfig{ollamaURL: remote}, Ready: true,
+		Want: "names and emails included",
+	}, { // Test 4: A compatible server here needs no key and no policy.
+		Provider: "openai", Cfg: webConfig{ollamaURL: up, openaiURL: "http://localhost:1234/v1"}, Ready: true,
+		Want: leaves,
+	}, { // Test 5: One on another host is off.
+		Provider: "openai", Cfg: webConfig{ollamaURL: up, openaiURL: "https://gpu.example.com/v1"},
+		Want: "gpu.example.com",
+	}}
+	for testNum, test := range tests {
+		report := modeReadiness(context.Background(), index.New(), policy.New(test.Mode, false), test.Cfg)
+		got := report.Providers[test.Provider]
+		if got.Ready != test.Ready || !strings.Contains(got.Hint, test.Want) {
+			t.Errorf("test %d: %+v, want ready %t and a hint that says %q", testNum, got, test.Ready, test.Want)
+		}
+		if test.Want != leaves && strings.Contains(got.Hint, leaves) {
+			t.Errorf("test %d: hint promises nothing leaves: %q", testNum, got.Hint)
+		}
+	}
+}
+
+// flatEmbedder gives every text the same vector.
+type flatEmbedder struct{}
+
+// Embed returns a fixed vector.
+func (flatEmbedder) Embed(context.Context, string) ([]float32, error) { return []float32{1}, nil }
+
+// TestSemanticHostHint checks that semantic mode, which sends the question to the embed
+// model, names a host that is not this machine and is off there unless the policy is open.
+func TestSemanticHostHint(t *testing.T) {
+	t.Parallel()
+	ix := index.New()
+	ix.Graph.People["ann@x.com"] = &model.Person{ID: "ann@x.com", Name: "Ann Vale"}
+	if err := ix.Embed(context.Background(), flatEmbedder{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []policy.Mode{policy.Strict, policy.Open} {
+		report := modeReadiness(context.Background(), ix, policy.New(mode, false),
+			webConfig{ollamaURL: "http://gpu.example.com:11434"})
+		got := report.Modes["semantic"]
+		if got.Ready != (mode == policy.Open) || !strings.Contains(got.Hint, "gpu.example.com") {
+			t.Errorf("%s: semantic = %+v, want the host named and ready only under open", mode, got)
+		}
+	}
+	local := modeReadiness(context.Background(), ix, policy.Default(), webConfig{ollamaURL: deadBase})
+	if !local.Modes["semantic"].Ready {
+		t.Errorf("semantic with a local model = %+v, want ready", local.Modes["semantic"])
 	}
 }
 

@@ -64,6 +64,11 @@ type snapshot struct {
 	// BuiltAt is when the index was last written, so a reader can tell how stale
 	// it is without re-running an index.
 	BuiltAt time.Time `json:"built_at,omitempty"`
+	// HalfLife is the age at which a dated record's weight halves, zero or negative
+	// for none. Every weight here was worked out with it, so a rebuild that reads no
+	// source has to use it again. It is missing from an index saved before it was
+	// recorded.
+	HalfLife *time.Duration `json:"half_life,omitempty"`
 }
 
 // sourcesSnapshot is the sidecar that holds the raw records per source, read
@@ -131,12 +136,17 @@ func (ix *Index) Save(path string, opts ...Option) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("index: mkdir: %w", err)
 	}
-	// The index and its sidecar only mean anything as a pair, and each write is
-	// atomic on its own but the pair is not: the caller's cross-process lock on
+	// The index and its sidecar only mean anything as a pair, so both are written
+	// out in full before either takes its place, and a write that fails, such as on
+	// a full disk, leaves the old pair. The caller's cross-process lock on
 	// the index path serializes whole runs, and Save must not take that same
 	// lock itself, since flock on a second descriptor blocks even within one
 	// process. A crash between the two renames still leaves a torn pair with
 	// nobody holding any lock, which is why LoadSources checks the counts.
+	var halfLife *time.Duration
+	if ix.halfLifeKnown {
+		halfLife = &ix.halfLife
+	}
 	snap := snapshot{
 		Schema:          snapshotSchema,
 		Graph:           ix.Graph,
@@ -150,21 +160,37 @@ func (ix *Index) Save(path string, opts ...Option) error {
 		Aliases:         ix.identityResolver().Pairs(),
 		Joins:           ix.joins,
 		SourceCounts:    ix.sourceCounts,
-		BuiltAt:         ix.now(),
+		BuiltAt:         ix.stamp(),
+		HalfLife:        halfLife,
 	}
-	if err := writeEncoded(path, snap, cfg.codec); err != nil {
+	main, err := encodeFile(path, snap, cfg.codec)
+	if err != nil {
 		return err
 	}
+	files := []util.File{main}
 	// Write the sources sidecar only when the sources are in hand. An index
 	// loaded to answer a query carries none, and overwriting the sidecar then
 	// would erase the records a later merge needs; leaving it keeps them.
 	if ix.sources != nil {
 		side := sourcesSnapshot{Schema: snapshotSchema, Sources: redactedSources(ix.sources)}
-		if err := writeEncoded(SourcesPath(path), side, cfg.codec); err != nil {
+		f, err := encodeFile(SourcesPath(path), side, cfg.codec)
+		if err != nil {
 			return err
 		}
+		files = append(files, f)
+	}
+	if err := util.WriteFilesAtomic(0o600, files...); err != nil {
+		return fmt.Errorf("index: write %s: %w", filepath.Base(path), err)
 	}
 	return nil
+}
+
+// stamp returns the time a save records as when the index was built.
+func (ix *Index) stamp() time.Time {
+	if ix.keepBuiltAt && !ix.builtAt.IsZero() {
+		return ix.builtAt
+	}
+	return ix.now()
 }
 
 // checkSchema verifies raw carries the snapshot layout this build reads,
@@ -186,21 +212,18 @@ func checkSchema(raw []byte, name string) error {
 	return nil
 }
 
-// writeEncoded marshals v to JSON, encodes it with the codec, and writes it
-// atomically at mode 0600.
-func writeEncoded(path string, v any, codec vault.Codec) error {
+// encodeFile marshals v to JSON and encodes it with the codec, ready to be written
+// to path.
+func encodeFile(path string, v any, codec vault.Codec) (util.File, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
-		return fmt.Errorf("index: encode %s: %w", filepath.Base(path), err)
+		return util.File{}, fmt.Errorf("index: encode %s: %w", filepath.Base(path), err)
 	}
 	enc, err := codec.Encode(raw)
 	if err != nil {
-		return fmt.Errorf("index: encrypt %s: %w", filepath.Base(path), err)
+		return util.File{}, fmt.Errorf("index: encrypt %s: %w", filepath.Base(path), err)
 	}
-	if err := util.WriteFileAtomic(path, enc, 0o600); err != nil {
-		return fmt.Errorf("index: write %s: %w", filepath.Base(path), err)
-	}
-	return nil
+	return util.File{Path: path, Data: enc}, nil
 }
 
 // SourcesPath returns the sidecar path for an index at path: the same name with a
@@ -256,6 +279,9 @@ func Load(path string, opts ...Option) (*Index, error) {
 		joins:        snap.Joins,
 		halfLife:     DefaultHalfLife,
 		now:          cfg.now,
+	}
+	if snap.HalfLife != nil {
+		ix.SetHalfLife(*snap.HalfLife)
 	}
 	ix.resolver.Restore(snap.Aliases)
 	if ix.Graph == nil {

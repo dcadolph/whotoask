@@ -94,8 +94,13 @@ func (f *ConnFailure) Unwrap() error { return f.err }
 
 // Detail returns err as the command line prints it: its text, and for a source
 // whose host gave no usable answer the source's name ahead of the sentence and
-// the cause in brackets after it.
+// the cause in brackets after it. A read that was not saved is told in the command
+// line's own words, which name the flags.
 func Detail(err error) string {
+	var r *Refusal
+	if errors.As(err, &r) {
+		return r.detail
+	}
 	var f *ConnFailure
 	if !errors.As(err, &f) {
 		return err.Error()

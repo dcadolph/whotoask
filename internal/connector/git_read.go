@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -395,25 +396,86 @@ func (g *GitHistory) scanCommits(ctx context.Context, path string) ([]commitJob,
 
 	mm := loadMailmap(path)
 	repoID := g.scanRepoID(path, repo)
-	iter, err := repo.Log(g.logWindow())
-	if err != nil {
+	fail := func(err error) ([]commitJob, string, scanSkips, error) {
 		return nil, "", skips, fmt.Errorf("git: log %s: %w", path, err)
 	}
-	defer iter.Close()
-
-	s := commitScan{mm: mm, stop: g.opts.StopAt[path], maxCommits: g.opts.MaxCommits}
-	err = iter.ForEach(func(c *object.Commit) error { return s.visit(ctx, c) })
-	// A shallow clone ends at a commit whose parent was never fetched, which
-	// the walker reports as a missing object. That is where the history this
-	// copy has runs out, not a broken repository, so keep what was read.
-	if err != nil && isShallow(path) && errors.Is(err, plumbing.ErrObjectNotFound) {
-		err = nil
-	}
+	head, err := headOf(repo, path)
 	if err != nil {
-		return nil, "", s.skips, fmt.Errorf("git: log %s: %w", path, err)
+		return fail(err)
 	}
-	g.reportScan(path, repoID, &s)
-	return s.jobs, g.resumeMark(&s), s.skips, nil
+	window := g.logWindow()
+	hist, err := newHistory(repo, *window.Since)
+	if err != nil {
+		return fail(err)
+	}
+	s, err := g.scanSince(ctx, hist, window, head, mm, g.opts.StopAt[path])
+	if err != nil {
+		return fail(err)
+	}
+	if s.stop != "" && !s.reached {
+		g.whole[path] = true
+	}
+	g.reportScan(path, repoID, s)
+	return s.jobs, g.resumeMark(s), s.skips, nil
+}
+
+// scanSince scans every commit in the window that is reachable from head and
+// not from stop, or the whole window when stop is empty. A stop that head was
+// not built on scans the whole window too and comes back not reached.
+func (g *GitHistory) scanSince(
+	ctx context.Context, hist *history, window *git.LogOptions, head plumbing.Hash, mm mailmap, stop string,
+) (*commitScan, error) {
+	s := &commitScan{mm: mm, stop: stop, maxCommits: g.opts.MaxCommits}
+	if stop == head.String() {
+		s.reached = true
+		return s, nil
+	}
+	var known map[plumbing.Hash]bool
+	if stop != "" {
+		var err error
+		if known, err = hist.upTo(ctx, stop); err != nil {
+			return nil, err
+		}
+	}
+	mark := plumbing.NewHash(stop)
+	full := false
+	err := hist.walk(ctx, head, known, func(c *object.Commit) error {
+		// The walk never enters what is known, so the one way it can meet the
+		// mark is as a parent, and a head built on the mark always does.
+		if known != nil && slices.Contains(c.ParentHashes, mark) {
+			s.reached = true
+		}
+		if !full && inWindow(c, window) {
+			err := s.visit(ctx, c)
+			if !errors.Is(err, storer.ErrStop) {
+				return err
+			}
+			full = true
+		}
+		// A scan at its cap goes on only to learn whether the mark is there.
+		if full && (known == nil || s.reached) {
+			return storer.ErrStop
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if known != nil && !s.reached {
+		whole, err := g.scanSince(ctx, hist, window, head, mm, "")
+		if err != nil {
+			return nil, err
+		}
+		whole.stop = stop
+		return whole, nil
+	}
+	return s, nil
+}
+
+// inWindow reports whether a commit was committed inside the window.
+func inWindow(c *object.Commit, window *git.LogOptions) bool {
+	return !c.Committer.When.Before(*window.Since) &&
+		(window.Until == nil || !c.Committer.When.After(*window.Until))
 }
 
 // scanRepoID returns the repository identity for path. The identity keys pull
@@ -442,13 +504,12 @@ func (g *GitHistory) logWindow() *git.LogOptions {
 	return opts
 }
 
-// commitScan is the state one log walk builds up as it visits commits newest
-// first.
+// commitScan is the state one scan builds up as it visits commits newest first.
 type commitScan struct {
 	// mm resolves author and trailer identities, nil when the repository has no
 	// mailmap.
 	mm mailmap
-	// stop is the commit an earlier run read up to, empty for a full read.
+	// stop is the commit an earlier run read up to, empty when there is none.
 	stop string
 	// maxCommits caps how many authored commits the scan keeps.
 	maxCommits int
@@ -462,7 +523,8 @@ type commitScan struct {
 	pullMerges int
 	// newest is the first commit visited, before any filtering.
 	newest string
-	// reached reports whether the walk arrived at stop.
+	// reached reports whether the history holds stop, so the scan left out what
+	// was read before.
 	reached bool
 }
 
@@ -474,12 +536,6 @@ func (s *commitScan) visit(ctx context.Context, c *object.Commit) error {
 	// commits above it every time.
 	if s.newest == "" {
 		s.newest = c.Hash.String()
-	}
-	// Everything from here down was read by an earlier run. Commits are
-	// walked newest first, so this is the whole of the saving.
-	if s.stop != "" && c.Hash.String() == s.stop {
-		s.reached = true
-		return storer.ErrStop
 	}
 	// The cap counts authored commits, which is what it is about. Merge
 	// commits are walked only to learn which pull request changed which

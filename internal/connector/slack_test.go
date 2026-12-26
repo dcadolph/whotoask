@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -178,7 +179,8 @@ func TestSlackFetchSkipsUnreadableChannels(t *testing.T) {
 // TestSlackAllUnreadableNamesTheScope verifies that when no channel can be read
 // the summary points at the missing OAuth scope, not at inviting the bot to
 // every channel. A token without channels:history fails all of them, and
-// telling the user to send a hundred invites would be wrong advice.
+// telling the user to send a hundred invites would be wrong advice. The run
+// fails with Slack's own code, since it read none of what it was asked for.
 func TestSlackAllUnreadableNamesTheScope(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
@@ -200,8 +202,9 @@ func TestSlackAllUnreadableNamesTheScope(t *testing.T) {
 	var log strings.Builder
 	client := slack.New("xoxb-test", slack.WithBaseURL(srv.URL))
 	src := NewSlackWithClient(client, SlackOptions{Log: &log})
-	if _, err := src.Fetch(context.Background()); err != nil {
-		t.Fatalf("Fetch: %v", err)
+	if _, err := src.Fetch(context.Background()); !errors.Is(err, slack.ErrAPI) ||
+		!strings.Contains(err.Error(), "missing_scope") {
+		t.Fatalf("Fetch = %v, want Slack's missing_scope error", err)
 	}
 	if src.InNoChannel() {
 		t.Error("InNoChannel = true for a missing scope")

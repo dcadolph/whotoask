@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/dcadolph/whotoask/internal/episode"
+	"github.com/dcadolph/whotoask/internal/util"
 )
 
 // newArchiveCmd builds the archive command group, which reports and prunes the
@@ -86,7 +87,14 @@ exactly what you name.`,
 				return fmt.Errorf(
 					"%w: name what to prune: --older-than-days or --content-only", ErrBadArgs)
 			}
-			store, err := opts.loadEpisodes(cmd)
+			// The same lock every index write takes, so a scheduled refresh cannot
+			// add conversations between this read and write.
+			unlock, err := util.LockFile(opts.indexPath() + util.LockSuffix)
+			if err != nil {
+				return err
+			}
+			defer unlock()
+			store, err := opts.openEpisodes(cmd)
 			if err != nil {
 				return err
 			}

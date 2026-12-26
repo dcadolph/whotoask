@@ -106,7 +106,7 @@ A page on Pages is a name, a note, and the subjects, channels, and saved asks th
 Add to Page in the toolbar. It never holds a person or a team. New Page (⌘N), Edit Page, and
 Delete Page sit in the toolbar, and deleting a page asks first and removes only the page. History
 lists the questions asked on this Mac, newest first, with a Keep history switch and Clear
-History…. A question is kept only once its answer was used, and never when it names a person.
+History…. A question is kept only once its answer was used, and not when it holds a person's name.
 History shows in the window only, never in the owl. Pins, saved asks, pages, and history live in
 the data directory under the index's key. Clear Index and Reset delete them with the rest, and
 forgetting a person removes every pin, saved ask, page item, and question that names them.
@@ -209,14 +209,15 @@ card says under its rows once signed in. Before that the line under its rows say
 secret.
 
 Index Now reads every source set up, Refresh Now replays every scope indexed before, and Clear Index deletes the index
-with the pins, saved asks, pages, and history.
+with the pins, saved asks, pages, and history, through `CoreClearIndex`. The hashed list of people
+removed from the index stays, so a person removed once stays out of the next index.
 While either runs, Settings shows the source it is on and its newest progress line, and Cancel
 stops it. A canceled Index saves nothing for the source it was on, and a canceled Refresh keeps
 the scopes that finished and records no failed try for the one it stopped.
 Tokens and picked folders stay until forgotten one by one.
 Forgetting a picked place, or picking another in its slot, stops refreshing the old one, since it
 could only fail from then on, and Index Now stops refreshing a scope taken out of Settings. What
-they put in the index stays until a wipe. Forgetting a token keeps its scopes, so saving the token
+they put in the index stays until it is cleared. Forgetting a token keeps its scopes, so saving the token
 again picks the source back up.
 
 Settings also shows, per source, when it last indexed and why its last try failed, if it did.
@@ -461,7 +462,8 @@ things a sandboxed app needs before it can ship:
   the core can index `git` and `org-csv` through it.
 - A token the app saved in its Keychain is read back after a relaunch and reaches a core
   refresh through `CoreSecrets`.
-- `CoreWipe` empties the data directory in the app's container.
+- `CoreWipe` empties the data directory in the app's container, for Reset. `CoreClearIndex` does the
+  same and keeps the list of people removed, for Clear Index.
 
 It runs with four entitlements: `app-sandbox`, `files.user-selected.read-only`,
 `files.bookmarks.app-scope`, and `network.client`. The data directory is

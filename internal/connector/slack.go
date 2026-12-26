@@ -106,9 +106,10 @@ type Slack struct {
 // to the end, keyed by channel ID.
 func (s *Slack) Positions() map[string]Position { return clonePositions(s.positions) }
 
-// Skipped names the channels the most recent Fetch could not read because of
-// rate limiting or an outage. A channel the bot is not a member of is not one
-// of them: it has nothing to resume, and is read whole once the bot is invited.
+// Skipped names the channels the most recent Fetch could not read, because of
+// rate limiting, an outage, or a scope the token lacks. A channel the bot is not a
+// member of is not one of them: it has nothing to resume, and is read whole once
+// the bot is invited.
 func (s *Slack) Skipped() []string { return slices.Clone(s.skipped) }
 
 // InNoChannel reports whether the most recent Fetch read nothing because the
@@ -208,13 +209,15 @@ func (s *Slack) Fetch(ctx context.Context) ([]Record, error) {
 	s.positions = make(map[string]Position)
 	s.skipped = nil
 	s.inNoChannel = false
-	skipped, read, notInChannel := 0, 0, 0
+	read, notInChannel := 0, 0
 	joined := 0
 	// maxConsecFailed stops a run only when the whole workspace is hard rate
 	// limited or unreachable, not on a single slow channel.
 	const maxConsecFailed = 5
 	consecFailed := 0
-	var lastFailure error
+	// lastFailure is the last throttle or outage, and lastRefusal the last answer
+	// from Slack that was not about the bot's membership.
+	var lastFailure, lastRefusal error
 	if s.opts.MaxChannels > 0 && len(channels) > s.opts.MaxChannels {
 		fmt.Fprintf(s.opts.Log, "slack: stopping at %d channels (cap)\n", s.opts.MaxChannels)
 		channels = channels[:s.opts.MaxChannels]
@@ -233,7 +236,8 @@ func (s *Slack) Fetch(ctx context.Context) ([]Record, error) {
 		// Each channel resumes from its own mark. One time for the whole
 		// workspace stepped over a message posted to a channel already read
 		// while a later channel was still being read.
-		oldest := slackOldest(window, s.opts.Resume[ch.ID].Mark)
+		mark := s.opts.Resume[ch.ID].Mark
+		oldest := slackOldest(window, mark)
 		msgs, err := s.client.History(ctx, ch.ID, oldest, s.opts.MaxMessages)
 		if err != nil && ctx.Err() != nil {
 			return nil, fmt.Errorf("slack history for %s: %w", ch.Name, err)
@@ -243,9 +247,11 @@ func (s *Slack) Fetch(ctx context.Context) ([]Record, error) {
 			// channel the bot was never invited to, is skipped so one
 			// unreadable channel does not cost the whole run.
 			consecFailed = 0
-			skipped++
 			if strings.Contains(err.Error(), "not_in_channel") {
 				notInChannel++
+			} else {
+				s.skipped = append(s.skipped, ch.Name)
+				lastRefusal = err
 			}
 			fmt.Fprintf(s.opts.Log, "slack: skipping #%s: %v\n", ch.Name, err)
 			continue
@@ -301,6 +307,12 @@ func (s *Slack) Fetch(ctx context.Context) ([]Record, error) {
 			replies = s.enrichThreads(ctx, eps, byID)
 			s.episodes = append(s.episodes, eps...)
 		}
+		if mark != "" {
+			// This read is added to the one that already counted the purpose, and
+			// counting it on every refresh would lift a silent channel by its
+			// description alone.
+			ch.Purpose.Value = ""
+		}
 		chRec, authorText, authorLatest := channelRecord(ch, msgs, replies, byID, workspaceURL)
 		records = append(records, chRec)
 		records = append(records, authorTextRecords(authorText, authorLatest, auth.TeamID)...)
@@ -310,31 +322,29 @@ func (s *Slack) Fetch(ctx context.Context) ([]Record, error) {
 	if joined > 0 {
 		fmt.Fprintf(s.opts.Log, "slack: joined %d public channels to read them\n", joined)
 	}
-	if skipped > 0 {
-		switch {
-		case read == 0 && notInChannel == skipped:
-			// The token works and lists channels, but the bot is in none of
-			// them, so history is refused everywhere. This is the first-run
-			// case: the app is installed but not yet invited anywhere.
-			s.inNoChannel = true
-			fmt.Fprint(s.opts.Log,
-				"slack: Your Slack app isn't in any channel yet, so there was nothing to read. "+
-					"In a channel, type /invite and pick your app. "+
-					"Then run whotoask index --source slack --merge.\n")
-		case read == 0:
-			// Not a membership problem, so the token cannot read history at
-			// all: the scope is missing.
-			fmt.Fprintf(s.opts.Log,
-				"slack: no channel could be read. The bot token is likely missing the "+
-					"channels:history scope (and groups:history for private channels). "+
-					"Add it in your Slack app config and reinstall\n")
-		default:
-			fmt.Fprintf(s.opts.Log,
-				"slack: skipped %d channels the bot is not in; invite it to the ones that matter\n", skipped)
-		}
-	}
-	if read == 0 && len(s.skipped) > 0 {
+	switch {
+	case read == 0 && lastFailure != nil:
 		return nil, fmt.Errorf("slack: no channel could be read: %w", lastFailure)
+	case read == 0 && lastRefusal != nil:
+		// Not a membership problem, so the token cannot read history at all: the
+		// scope is missing, or the token was revoked while the read ran.
+		fmt.Fprintf(s.opts.Log,
+			"slack: no channel could be read. The bot token is likely missing the "+
+				"channels:history scope (and groups:history for private channels). "+
+				"Add it in your Slack app config and reinstall\n")
+		return nil, fmt.Errorf("slack: no channel could be read: %w", lastRefusal)
+	case read == 0 && notInChannel > 0:
+		// The token works and lists channels, but the bot is in none of
+		// them, so history is refused everywhere. This is the first-run
+		// case: the app is installed but not yet invited anywhere.
+		s.inNoChannel = true
+		fmt.Fprint(s.opts.Log,
+			"slack: Your Slack app isn't in any channel yet, so there was nothing to read. "+
+				"In a channel, type /invite and pick your app. "+
+				"Then run whotoask index --source slack --merge.\n")
+	case notInChannel > 0:
+		fmt.Fprintf(s.opts.Log,
+			"slack: skipped %d channels the bot is not in; invite it to the ones that matter\n", notInChannel)
 	}
 	if len(s.skipped) > 0 {
 		fmt.Fprintf(s.opts.Log,
@@ -452,15 +462,16 @@ func channelRecord(
 		link = strings.TrimSuffix(workspaceURL, "/") + "/archives/" + ch.ID
 	}
 	rec := Record{
-		Kind:    KindChannel,
-		Source:  "slack",
-		Weight:  1,
-		Name:    ch.Name,
-		Link:    link,
-		Title:   ch.Topic.Value,
-		Text:    strings.TrimSpace(ch.Purpose.Value + " " + sample.String()),
-		Members: members,
-		Time:    latest,
+		Kind:     KindChannel,
+		Source:   "slack",
+		Weight:   1,
+		Name:     ch.Name,
+		Link:     link,
+		Archived: ch.IsArchived,
+		Title:    ch.Topic.Value,
+		Text:     strings.TrimSpace(ch.Purpose.Value + " " + sample.String()),
+		Members:  members,
+		Time:     latest,
 	}
 	return rec, authorText, authorLatest
 }

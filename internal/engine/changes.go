@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dcadolph/whotoask/internal/index"
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 	"github.com/dcadolph/whotoask/internal/vault"
 )
@@ -42,7 +43,8 @@ func reportChanges(w io.Writer, c index.Changes) {
 }
 
 // printChangeList prints up to a fixed number of items under a label, noting
-// any remainder.
+// any remainder. The names come from the sources, so their control characters are
+// shown rather than sent to the terminal.
 func printChangeList(w io.Writer, label string, items []string) {
 	const limit = 15
 	if len(items) == 0 {
@@ -52,7 +54,7 @@ func printChangeList(w io.Writer, label string, items []string) {
 	if len(shown) > limit {
 		shown = shown[:limit]
 	}
-	fmt.Fprintf(w, "  %s: %s", label, strings.Join(shown, ", "))
+	fmt.Fprintf(w, "  %s: %s", label, text.EscapeControls(strings.Join(shown, ", ")))
 	if len(items) > limit {
 		fmt.Fprintf(w, ", and %d more", len(items)-limit)
 	}

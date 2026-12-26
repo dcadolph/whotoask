@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net/url"
@@ -62,6 +63,9 @@ type Handle struct {
 	loaded *loaded
 	// writeMu serializes Index and Refresh on the handle.
 	writeMu sync.Mutex
+	// markMu serializes marking and unmarking a subject. It is apart from writeMu, which a
+	// refresh holds for as long as its sources take to read.
+	markMu sync.Mutex
 	// sealed reports whether the index was opened with a key.
 	sealed bool
 	// store reads and writes the files in the data directory under the key.
@@ -212,6 +216,10 @@ func Open(dir, key string) (h *Handle, err error) {
 		return nil, err
 	}
 	st := engine.NewStore(engine.Dir(dir), codec)
+	old := engine.Indexer{
+		Dir: st.Dir(), Codec: func() (vault.Codec, error) { return codec, nil }, Log: io.Discard,
+	}
+	old.ScrubStored()
 	l, err := load(st)
 	if err != nil {
 		return nil, err
@@ -230,6 +238,7 @@ func load(st *engine.Store) (*loaded, error) {
 	if err != nil {
 		return nil, openError(st.Dir().Index(), st.Codec(), err)
 	}
+	st.CleanIndex(ix)
 	eng := engine.New(ix, policy.Default())
 	fb, err := st.LoadFeedback()
 	if err != nil {
@@ -240,6 +249,7 @@ func load(st *engine.Store) (*loaded, error) {
 	if err != nil {
 		return nil, openError(st.Dir().Episodes(), st.Codec(), err)
 	}
+	st.CleanEpisodes(eps)
 	return &loaded{eng: eng, episodes: eps}, nil
 }
 
@@ -750,7 +760,8 @@ func (h *Handle) UnmarkSubject(name string) (out string, err error) {
 }
 
 // changeMark resolves name to its subject, refuses one whose name names a person, and runs change
-// under the index lock.
+// under the index lock. That lock is all it takes: a run holds it only while it saves, so a mark
+// set during a refresh lands at once and does not wait for every source to be read.
 func (h *Handle) changeMark(name string, change func(resolve.TopicRisk) error) error {
 	l, err := h.built()
 	if err != nil {
@@ -764,8 +775,8 @@ func (h *Handle) changeMark(name string, change func(resolve.TopicRisk) error) e
 	if namesPerson(ix, t.Topic) {
 		return fmt.Errorf("core: %s names a person, and a mark is kept on subjects only", t.Topic)
 	}
-	h.writeMu.Lock()
-	defer h.writeMu.Unlock()
+	h.markMu.Lock()
+	defer h.markMu.Unlock()
 	unlock, err := util.LockFile(h.store.Dir().Index() + util.LockSuffix)
 	if err != nil {
 		return fmt.Errorf("core: mark: %w", err)
@@ -1633,8 +1644,8 @@ func (l *tailLog) String() string {
 // so Index and Refresh cannot differ in policy, key, or credentials. It runs
 // under the strict policy, reads credentials and stores the ones a source
 // renews only through the host's Secrets, never prompts, and reads now as its
-// clock.
-func (h *Handle) indexer(now time.Time, log *tailLog) *engine.Indexer {
+// clock. began is when the host's call arrived, which times what the run saves.
+func (h *Handle) indexer(now, began time.Time, log *tailLog) *engine.Indexer {
 	codec := h.store.Codec()
 	return &engine.Indexer{
 		Dir:      h.store.Dir(),
@@ -1645,11 +1656,26 @@ func (h *Handle) indexer(now time.Time, log *tailLog) *engine.Indexer {
 		Log:      log,
 		Stdin:    strings.NewReader(""),
 		Now:      func() time.Time { return now },
+		SavedAt:  func() time.Time { return savedAt(now, began) },
 		// The host keeps one scope per source: after each run it forgets every
 		// scope but the newest. A person who picks another file or folder means
 		// to replace the old one, so its records go with it.
 		SingleScope: true,
 	}
+}
+
+// savedAt returns the time to stamp what a run saves now, when the host said it
+// was now at the moment its call arrived, at began. A host moves its last look to
+// the second a person closes the window, and a look that closed while the run was
+// going has not seen this, so the stamp is the start of the next second, always
+// later than any look before it. A call can wait its turn before it arrives, so a
+// host clock a little behind this machine's is taken as having waited.
+func savedAt(now, began time.Time) time.Time {
+	at := now.Add(time.Since(began))
+	if wall := time.Now(); wall.After(at) && wall.Sub(at) < time.Hour {
+		at = wall
+	}
+	return at.Truncate(time.Second).Add(time.Second)
 }
 
 // reload loads the data directory again and swaps it in whole, so the next
@@ -1707,6 +1733,7 @@ type indexView struct {
 // too, such as a rejected token, is saved on each of them.
 func (h *Handle) Index(source, flags string, nowUnix int64, offline bool) (out string, err error) {
 	defer rescue("index", &err)
+	began := time.Now()
 	if err := h.ready(); err != nil {
 		return "", err
 	}
@@ -1731,7 +1758,7 @@ func (h *Handle) Index(source, flags string, nowUnix int64, offline bool) (out s
 	}
 	log := h.runLog()
 	now := time.Unix(nowUnix, 0)
-	x := h.indexer(now, log)
+	x := h.indexer(now, began, log)
 	ctx, done := h.begin()
 	defer done()
 	var scope string
@@ -1780,6 +1807,16 @@ type refreshResult struct {
 	Found *engine.Outcome `json:"found,omitempty"`
 }
 
+// heldScope is one scope a refresh did not read yet, in the JSON Refresh returns.
+type heldScope struct {
+	// Source is the source that was not read.
+	Source string `json:"source"`
+	// Scope is the refresh key the flags were recorded under.
+	Scope string `json:"scope"`
+	// Until is when a refresh reads it again, RFC 3339. Index reads it at any time.
+	Until string `json:"until"`
+}
+
 // refreshView is the JSON shape Refresh returns.
 type refreshView struct {
 	// OK is true when every replayed scope succeeded.
@@ -1788,6 +1825,9 @@ type refreshView struct {
 	Canceled bool `json:"canceled,omitempty"`
 	// Results lists each replayed scope in source then scope order.
 	Results []refreshResult `json:"results"`
+	// Held lists each recorded scope this refresh left unread because its source is read at most
+	// once a day, absent when there is none. A held scope has no result.
+	Held []heldScope `json:"held,omitempty"`
 	// Log is the end of the refresh's progress output.
 	Log string `json:"log"`
 }
@@ -1798,11 +1838,13 @@ type refreshView struct {
 // token, does not stop the others: the answer lists each scope with its error,
 // and ok is false. An error is returned only when nothing could run, or when
 // Cancel stopped the run before any scope finished, which is engine.ErrCanceled.
-// Canceled later, the answer lists what finished and canceled is true. onItsOwn
+// Canceled later, the answer lists what finished and canceled is true. A scope whose
+// source is read at most once a day and was read since is under held instead. onItsOwn
 // says the host started the run and no person asked for it, and offline that it had
 // no network when the run started. Both are recorded with each failure.
 func (h *Handle) Refresh(sources string, nowUnix int64, onItsOwn, offline bool) (out string, err error) {
 	defer rescue("refresh", &err)
+	began := time.Now()
 	if err := h.ready(); err != nil {
 		return "", err
 	}
@@ -1827,8 +1869,12 @@ func (h *Handle) Refresh(sources string, nowUnix int64, onItsOwn, offline bool) 
 	log := h.runLog()
 	ctx, done := h.begin()
 	defer done()
-	x := h.indexer(now, log)
+	x := h.indexer(now, began, log)
 	x.Try = engine.Try{OnItsOwn: onItsOwn, Offline: offline}
+	var held []heldScope
+	x.Held = func(source, scope string, until time.Time) {
+		held = append(held, heldScope{Source: source, Scope: scope, Until: until.UTC().Format(time.RFC3339)})
+	}
 	results, err := x.Refresh(ctx, names, now)
 	if errors.Is(err, engine.ErrNothingRecorded) {
 		return "", engine.ErrNothingRecorded
@@ -1840,7 +1886,7 @@ func (h *Handle) Refresh(sources string, nowUnix int64, onItsOwn, offline bool) 
 	if err != nil && len(results) == 0 {
 		return "", fmt.Errorf("core: refresh: %w", err)
 	}
-	v := refreshView{OK: err == nil, Canceled: canceled, Results: []refreshResult{}}
+	v := refreshView{OK: err == nil, Canceled: canceled, Results: []refreshResult{}, Held: held}
 	ranOK := false
 	for _, r := range results {
 		rr := refreshResult{
@@ -2012,11 +2058,8 @@ func Wipe(dir string) (out string, err error) {
 	if strings.TrimSpace(dir) == "" {
 		return "", errors.New("core: data directory is empty")
 	}
-	files, err := engine.PlanWipe(engine.Dir(dir))
+	files, err := engine.Wipe(engine.Dir(dir))
 	if err != nil {
-		return "", fmt.Errorf("core: wipe: %w", err)
-	}
-	if err := engine.Wipe(engine.Dir(dir), files); err != nil {
 		return "", fmt.Errorf("core: wipe: %w", err)
 	}
 	if files == nil {
@@ -2142,7 +2185,7 @@ func (h *Handle) TeamsSignInFinish(callbackURL string, nowUnix int64) (err error
 		return unfinished(engine.SignInCode(err))
 	}
 	now := time.Unix(nowUnix, 0)
-	ctx, saveHosts := h.indexer(now, &tailLog{max: maxLog}).TrackHosts(context.Background(), "teams")
+	ctx, saveHosts := h.indexer(now, now, &tailLog{max: maxLog}).TrackHosts(context.Background(), "teams")
 	tokens, err := p.signIn.Exchange(ctx, code, p.verifier, TeamsRedirect)
 	saveHosts()
 	if err != nil {

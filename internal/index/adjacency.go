@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/dcadolph/whotoask/internal/model"
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -100,9 +101,10 @@ func (ix *Index) FindPerson(query string) *model.Person {
 
 // FindPeople resolves a query to every person it could mean, lowest canonical
 // id first. A canonical id or normalized email names exactly one person; a
-// display name names everyone who shares it. More than one result means the
-// query is ambiguous, which a purge or any other destructive caller must
-// surface rather than resolve by picking.
+// display name names everyone who shares it, accents ignored, since José Roe and
+// Jose Roe are one name typed two ways. A blank query names nobody. More than one
+// result means the query is ambiguous, which a purge or any other destructive
+// caller must surface rather than resolve by picking.
 func (ix *Index) FindPeople(query string) []*model.Person {
 	g := ix.Graph
 	r := ix.identityResolver()
@@ -112,9 +114,13 @@ func (ix *Index) FindPeople(query string) []*model.Person {
 			return []*model.Person{p}
 		}
 	}
+	name := text.FoldName(q)
+	if name == "" {
+		return nil
+	}
 	var out []*model.Person
 	for _, p := range g.People {
-		if strings.EqualFold(p.Name, q) || strings.EqualFold(p.Email, q) {
+		if text.FoldName(p.Name) == name || strings.EqualFold(p.Email, q) {
 			out = append(out, p)
 		}
 	}

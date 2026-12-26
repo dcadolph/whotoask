@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -588,16 +589,20 @@ func (d *deliverable) text(name, role, mediaType, body string) {
 	d.file(name, role, mediaType, []byte(body))
 }
 
-// json adds one file as indented JSON.
+// json adds one file as indented JSON. It holds commands and names as they are, with
+// no HTML escapes, since a reader copies them straight out of the file.
 func (d *deliverable) json(name, role string, v any) {
-	data, err := json.MarshalIndent(v, "", " ")
-	if err != nil {
+	var data bytes.Buffer
+	enc := json.NewEncoder(&data)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", " ")
+	if err := enc.Encode(v); err != nil {
 		if d.err == nil {
 			d.err = fmt.Errorf("assess: %s: %w", name, err)
 		}
 		return
 	}
-	d.file(name, role, "application/json", append(data, '\n'))
+	d.file(name, role, "application/json", data.Bytes())
 }
 
 // names lists the files the deliverable holds, in the order they were added.

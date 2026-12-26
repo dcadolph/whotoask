@@ -129,6 +129,43 @@ func TestGitHistoryErrors(t *testing.T) {
 	}
 }
 
+// TestGitSaysWhyNothingWasRead checks the error of a read that skipped every
+// path stands on its own: an app shows it with no log lines above it.
+func TestGitSaysWhyNothingWasRead(t *testing.T) {
+	t.Parallel()
+	empty, gone := t.TempDir(), filepath.Join(t.TempDir(), "gone")
+	unborn := t.TempDir()
+	if _, err := git.PlainInit(unborn, false); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	const start = "git: none of the repository paths could be read: "
+	tests := []struct {
+		Want  string
+		Paths []string
+	}{{ // Test 0: A folder with no repository.
+		Paths: []string{empty},
+		Want: start + "there is no git repository in the folder. " +
+			"Pick a repository, or a folder that holds several",
+	}, { // Test 1: A folder that is no longer there.
+		Paths: []string{gone},
+		Want:  start + "the folder is gone. It may have been moved, renamed, or deleted",
+	}, { // Test 2: A repository nobody has committed to.
+		Paths: []string{unborn}, Want: start + "the repository has no commits yet",
+	}, { // Test 3: Different reasons share one sentence.
+		Paths: []string{empty, gone},
+		Want:  start + "each folder was moved, cannot be opened, or holds no git repository",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			_, err := NewGitHistory(GitOptions{Paths: test.Paths}).Fetch(context.Background())
+			if !errors.Is(err, ErrNoReadableRepo) || err.Error() != test.Want {
+				t.Errorf("Fetch = %v, want %s", err, test.Want)
+			}
+		})
+	}
+}
+
 // TestGitHistoryMailmap verifies a .mailmap merges one person's two commit
 // emails into a single record under the canonical identity.
 func TestGitHistoryMailmap(t *testing.T) {

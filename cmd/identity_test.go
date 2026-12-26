@@ -74,6 +74,9 @@ func TestFilterIdentityView(t *testing.T) {
 	if len(got.People) != 1 || got.People[0].Name != "Kevin Novak" || got.Merges != 1 {
 		t.Errorf("filter kevin = %+v (merges %d), want just Kevin with 1 merge", got.People, got.Merges)
 	}
+	if got := filterIdentityView(v, "Kévin"); len(got.People) != 1 {
+		t.Errorf("filter Kévin = %+v, want Kevin whatever the accents", got.People)
+	}
 	if none := filterIdentityView(v, "zzz"); len(none.People) != 0 || none.Merges != 0 {
 		t.Errorf("filter zzz = %+v, want empty", none)
 	}

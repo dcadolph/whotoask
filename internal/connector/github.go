@@ -17,6 +17,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/episode"
 	"github.com/dcadolph/whotoask/internal/github"
 
+	"github.com/dcadolph/whotoask/internal/text"
 	"github.com/dcadolph/whotoask/internal/util"
 )
 
@@ -102,7 +103,7 @@ type GitHub struct {
 	pullPeople map[PullRef][]string
 	// positions holds where the last Fetch stopped in each repository it read.
 	positions map[string]Position
-	// skipped names the repositories the last Fetch could not read.
+	// skipped names the repositories the last Fetch did not read.
 	skipped []string
 }
 
@@ -110,7 +111,8 @@ type GitHub struct {
 // read to the end, keyed by the lowercase "owner/name".
 func (g *GitHub) Positions() map[string]Position { return clonePositions(g.positions) }
 
-// Skipped names the repositories the most recent Fetch could not read.
+// Skipped names the repositories the most recent Fetch did not read, a value
+// that is not owner/name included.
 func (g *GitHub) Skipped() []string { return slices.Clone(g.skipped) }
 
 // repoUnit returns the key a repository's position is saved under.
@@ -266,11 +268,17 @@ func (g *GitHub) Fetch(ctx context.Context) ([]Record, error) {
 	ties := newTogether()
 	sem := make(chan struct{}, repoWorkers)
 	results := make([]repoResult, len(repos))
+	failures := make([]error, len(repos))
+	failed := 0
 	for i, full := range repos {
 		owner, name, ok := splitRepo(full)
 		if !ok {
 			fmt.Fprintf(g.opts.Log,
 				"github: %q is not owner/name, so it was not indexed; fix the --github-repo value\n", full)
+			mu.Lock()
+			g.skipped = append(g.skipped, full)
+			failures[i] = fmt.Errorf("%w: %q", ErrRepoName, full)
+			mu.Unlock()
 			continue
 		}
 		select {
@@ -288,7 +296,9 @@ func (g *GitHub) Fetch(ctx context.Context) ([]Record, error) {
 			local := newTogether()
 			tally := newRepoTally()
 			recs, eps, pos, err := g.indexRepo(ctx, full, owner, name, tally, local)
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			// Only this run's own end is quiet. A request that timed out also
+			// reports a deadline, and that repository was not read.
+			if err != nil && ctx.Err() != nil {
 				return
 			}
 			mu.Lock()
@@ -298,6 +308,8 @@ func (g *GitHub) Fetch(ctx context.Context) ([]Record, error) {
 				// not move, so the next run reads it from where it really
 				// stopped.
 				g.skipped = append(g.skipped, full)
+				failures[i] = err
+				failed++
 				fmt.Fprintf(g.opts.Log, "github: skipping %s: %v\n", full, err)
 				return
 			}
@@ -308,20 +320,25 @@ func (g *GitHub) Fetch(ctx context.Context) ([]Record, error) {
 		}(i, full, owner, name)
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	slices.Sort(g.skipped)
 	g.pullPeople = total.pulls
-	if len(g.skipped) > 0 {
+	if len(g.positions) == 0 {
+		// Every repository failed. Reporting no records and no error would say
+		// the read worked, and a merge would drop everything GitHub held.
+		return nil, fmt.Errorf("github: no repository could be read: %w", tellingFailure(failures))
+	}
+	if failed > 0 {
 		fmt.Fprintf(g.opts.Log,
 			"github: %d repositories could not be read this time; the next refresh picks each one up "+
-				"where it stopped\n", len(g.skipped))
+				"where it stopped\n", failed)
 	}
 	var codeOwnerRecords []Record
 	for _, r := range results {
 		codeOwnerRecords = append(codeOwnerRecords, r.recs...)
 		g.episodes = append(g.episodes, r.eps...)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
 	}
 
 	accounts := g.resolveAccounts(ctx, total.counts)
@@ -368,6 +385,13 @@ func (g *GitHub) indexRepo(
 		repoTokens := repoTopicSet(repo)
 		tally.markCurated(repo.Topics)
 		cons, err := g.client.Contributors(ctx, owner, name)
+		if noAccess(err) {
+			// The repository itself was just read, so this is GitHub declining to
+			// list the contributors of a very large one. Its pull requests and
+			// issues can still be read.
+			fmt.Fprintf(g.opts.Log, "github: %s contributors not listed, reading the rest: %v\n", full, err)
+			cons, err = nil, nil
+		}
 		if e := g.usable(full, "contributors", len(cons), err); e != nil {
 			return nil, nil, Position{}, fmt.Errorf("contributors: %w", e)
 		}
@@ -505,12 +529,13 @@ func (g *GitHub) usable(full, what string, n int, err error) error {
 	return err
 }
 
-// repoList resolves the explicit repos plus any from the org, capped.
+// repoList resolves the explicit repos plus any from the org, capped. A
+// repository named both ways is read once.
 func (g *GitHub) repoList(ctx context.Context) ([]string, error) {
 	repos := append([]string(nil), g.opts.Repos...)
 	if g.opts.Org != "" {
-		orgRepos, err := g.client.OrgRepos(ctx, g.opts.Org)
-		if err != nil {
+		orgRepos, err := g.client.OrgRepos(ctx, g.opts.Org, g.opts.MaxRepos)
+		if err := g.usable(g.opts.Org, "repository list", len(orgRepos), err); err != nil {
 			return nil, fmt.Errorf("github org %s: %w", g.opts.Org, err)
 		}
 		for i, r := range orgRepos {
@@ -524,7 +549,7 @@ func (g *GitHub) repoList(ctx context.Context) ([]string, error) {
 	if len(repos) == 0 {
 		return nil, ErrNoRepos
 	}
-	return repos, nil
+	return util.Distinct(repos, func(full string) string { return repoUnit(strings.TrimSpace(full)) }), nil
 }
 
 // resolveAccounts looks up each login's profile when email resolution is on.
@@ -589,12 +614,12 @@ func (g *GitHub) resolveAccounts(ctx context.Context, logins map[string]map[stri
 	return accounts
 }
 
-// codeOwners returns the first CODEOWNERS file found in the repo, or nil. A
+// codeOwners returns the CODEOWNERS file GitHub uses for the repo, or nil. A
 // repository without the file is normal and stays quiet; any other failure,
 // such as a rate limit or a server error, is reported, because it silently
 // costs the run every declared owner otherwise.
 func (g *GitHub) codeOwners(ctx context.Context, owner, name string) []byte {
-	for _, p := range []string{"CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"} {
+	for _, p := range codeOwnersPlaces {
 		content, err := g.client.FileContents(ctx, owner, name, p)
 		switch {
 		case err == nil:
@@ -680,10 +705,12 @@ func repoTopicSet(repo github.Repo) []string {
 }
 
 // titleTokens splits text into lowercase topic words, dropping short tokens,
-// generic code words, and common title filler.
+// generic code words, and common title filler. Every connector turns prose into
+// topics through it, so it is also where a credential pasted into a title or a
+// description goes: split into words, one can no longer be told from a topic.
 func titleTokens(s string) []string {
 	var out []string
-	for _, f := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+	for _, f := range strings.FieldsFunc(strings.ToLower(text.ScrubWords(s)), func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
 	}) {
 		if len(f) >= 3 && !codeStop[f] && !noiseWords[f] {

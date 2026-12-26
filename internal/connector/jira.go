@@ -117,7 +117,7 @@ func (j *Jira) Fetch(ctx context.Context) ([]Record, error) {
 	j.position = Position{}
 	seen := newBoundary(j.opts.Resume[wholeSource], time.Now(), queryOverlap)
 	query := j.jql(j.client.UserLocation(ctx))
-	issues, err := j.client.Search(ctx, query, j.opts.MaxIssues)
+	issues, err := j.client.Search(ctx, query, seen.room(j.opts.MaxIssues))
 	switch {
 	case errors.Is(err, jira.ErrTruncated):
 		// The read is partial, not broken: index what came back and say what
@@ -274,10 +274,12 @@ func (j *Jira) jql(loc *time.Location) string {
 		}
 		return scope + " ORDER BY updated ASC"
 	}
-	if scope != "" {
-		return scope + " ORDER BY updated DESC"
+	if scope == "" {
+		// Jira Cloud refuses a query that restricts nothing, an order on its own
+		// included, so every project is asked for by a date every issue is past.
+		scope = `created >= "1970-01-01"`
 	}
-	return "ORDER BY updated DESC"
+	return scope + " ORDER BY updated DESC"
 }
 
 // jiraJQLTime formats t as a JQL absolute timestamp, backed off by a small
@@ -350,8 +352,11 @@ func issueTopics(is jira.Issue) []string {
 
 // jiraUserKey returns a stable key for a user, preferring email and falling back
 // to the site identity, which is the account id on Cloud or the username on
-// Server and Data Center.
+// Server and Data Center. It is empty for an app, which is nobody to ask.
 func jiraUserKey(u jira.User) string {
+	if u.IsApp() {
+		return ""
+	}
 	return util.PersonKey("jira", u.EmailAddress, u.Identity())
 }
 

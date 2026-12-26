@@ -85,16 +85,20 @@ type DirectoryTopic struct {
 	Name string `json:"name"`
 	// People is how many people carry the topic.
 	People int `json:"people"`
-	// Active is how many of those people have worked on it lately. A subject
-	// several people know and nobody still touches is the interesting case, and
-	// a bare head count hides it.
+	// Active is how many of those people a source dates as having worked on it
+	// lately. A subject several people know and nobody still touches is the
+	// interesting case, and a bare head count hides it. Work a source does not
+	// date is not counted, so zero can also mean nobody's work is dated.
 	Active int `json:"active"`
 }
 
 // BuildDirectory assembles the directory from the index graph.
 func BuildDirectory(ix *index.Index) Directory {
 	g := ix.Graph
-	var d Directory
+	d := Directory{
+		People: []DirectoryPerson{}, Channels: []DirectoryChannel{},
+		Teams: []DirectoryTeam{}, Topics: []DirectoryTopic{},
+	}
 
 	teamSize := make(map[model.ID]int)
 	topicSize := make(map[model.ID]int)

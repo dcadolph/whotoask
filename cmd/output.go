@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/dcadolph/whotoask/internal/prompt"
 	"github.com/dcadolph/whotoask/internal/render"
 )
 
@@ -26,14 +27,15 @@ func isTerminal(w io.Writer) bool {
 // render writes v as human-readable text when the destination is a terminal,
 // and as JSON when the output is piped or when --json or --pretty asks for it.
 // --human forces the human form even through a pipe, for reading in a pager.
-// The human function is handed a style that colors only at a real terminal.
+// The human function is handed a style that colors only at a real terminal, and
+// not when NO_COLOR is set or the terminal is a dumb one.
 func (o *options) render(w io.Writer, v any, human func(io.Writer, style)) error {
 	if o.jsonOut || o.pretty {
 		return writeJSON(w, v, o.pretty)
 	}
 	tty := isTerminal(w)
 	if o.humanOut || tty {
-		human(w, style{On: tty})
+		human(w, style{On: prompt.ColorEnabled(w)})
 		return nil
 	}
 	return writeJSON(w, v, false)

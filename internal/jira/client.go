@@ -134,10 +134,17 @@ type User struct {
 	Key string `json:"key"`
 	// DisplayName is the user's display name.
 	DisplayName string `json:"displayName"`
+	// AccountType is "atlassian" for a person, "customer" for someone who files
+	// tickets through a service desk, and "app" for an app such as an automation.
+	// Only Cloud sends it.
+	AccountType string `json:"accountType"`
 	// EmailAddress is the user's email, present when the site exposes it. Many
 	// Server and Data Center sites hide it for privacy.
 	EmailAddress string `json:"emailAddress"`
 }
+
+// IsApp reports whether the account is an app and not a person.
+func (u User) IsApp() bool { return u.AccountType == "app" }
 
 // Identity returns the stable per-site identifier for the user, preferring the
 // account id used by Cloud and falling back to the username or key used by

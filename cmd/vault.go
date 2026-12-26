@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/keyring"
 	"github.com/dcadolph/whotoask/internal/util"
 	"github.com/dcadolph/whotoask/internal/vault"
@@ -21,9 +22,14 @@ func newVaultCmd(opts *options) *cobra.Command {
 		Use:   "vault",
 		Short: "Encrypt whotoask's on-disk stores at rest",
 		Long: `Encrypt what is on disk so a stolen laptop or a stray backup cannot read your
-people graph or what whotoask kept beside it. Four stores are covered: the index,
-the conversation store holding retained message text, the recorded facts, and
-the feedback votes. Encryption turns on whenever a key is configured:
+people graph or what whotoask kept beside it. Every store is covered: the index
+and the source records it was built from, the conversation store holding retained
+message text, the recorded facts, the feedback votes, the change log, the refresh
+config and where each source was read up to, the list of people forgotten, the
+record tied to you, the log of sites contacted, and the app's marks, saved items,
+and history. "whotoask vault status" lists each one. The attestation signing key
+and the marker of a loaded sample stay plain. Encryption turns on whenever a key
+is configured:
 
   WHOTOASK_INDEX_KEY         a base64 32-byte key, best for automation
   WHOTOASK_INDEX_PASSPHRASE  a passphrase, prompted if unset on a terminal
@@ -101,6 +107,7 @@ type vaultStore struct {
 func vaultStores(opts *options) []vaultStore {
 	return []vaultStore{
 		{label: "index", path: opts.indexPath(), absent: "no index yet"},
+		{label: "sources", path: opts.dir().Sources(), absent: "no index yet"},
 		{label: "conversations", path: opts.episodePath(), absent: "none kept yet"},
 		{label: "facts", path: opts.factsPath(), absent: "none recorded yet"},
 		{label: "feedback", path: opts.feedbackPath(), absent: "none recorded yet"},
@@ -108,6 +115,7 @@ func vaultStores(opts *options) []vaultStore {
 		{label: "refresh", path: opts.dir().Refresh(), absent: "none recorded yet"},
 		{label: "watermarks", path: opts.dir().State(), absent: "none recorded yet"},
 		{label: "exclusions", path: opts.dir().Excluded(), absent: "nobody excluded yet"},
+		{label: "self", path: opts.dir().Self(), absent: "no record tied to you yet"},
 		{label: "marks", path: opts.dir().Stale(), absent: "no subject marked yet"},
 		{label: "saved", path: opts.dir().Saved(), absent: "nothing saved yet"},
 		{label: "history", path: opts.dir().History(), absent: "no question kept yet"},
@@ -133,30 +141,14 @@ func newVaultEncryptCmd(opts *options) *cobra.Command {
 				return fmt.Errorf(
 					"%w: no key configured; run `whotoask vault keygen` and set %s", ErrBadArgs, keyring.EnvKey)
 			}
-			enc, err := isEncryptedOnDisk(opts.indexPath())
-			if errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("%w: run `whotoask index` first", ErrNoIndex)
-			}
+			w := cmd.ErrOrStderr()
+			unlock, err := lockVault(opts)
 			if err != nil {
 				return err
 			}
-			w := cmd.ErrOrStderr()
-			if enc {
-				fmt.Fprintln(w, "index is already encrypted")
-			} else {
-				ix, err := opts.loadIndex(cmd)
-				if err != nil {
-					return err
-				}
-				// Bring the sources sidecar in too so the save rewrites it under
-				// the key; leaving it would encrypt the index but not its records.
-				if err := opts.loadSources(ix); err != nil && !errors.Is(err, fs.ErrNotExist) {
-					return err
-				}
-				if err := opts.saveIndex(ix); err != nil {
-					return err
-				}
-				fmt.Fprintf(w, "encrypted %s\n", opts.indexPath())
+			defer unlock()
+			if err := rewriteIndex(cmd, opts, w, c, "index is already encrypted"); err != nil {
+				return err
 			}
 			if err := sealEpisodes(cmd, opts, w); err != nil {
 				return err
@@ -183,30 +175,14 @@ func newVaultDecryptCmd(opts *options) *cobra.Command {
 		Short: "Decrypt the stores back to plain JSON",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			enc, err := isEncryptedOnDisk(opts.indexPath())
-			if errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("%w: run `whotoask index` first", ErrNoIndex)
-			}
+			w := cmd.ErrOrStderr()
+			unlock, err := lockVault(opts)
 			if err != nil {
 				return err
 			}
-			w := cmd.ErrOrStderr()
-			if !enc {
-				fmt.Fprintln(w, "index is already plain JSON")
-			} else {
-				ix, err := opts.loadIndex(cmd)
-				if err != nil {
-					return err
-				}
-				// Bring the sources sidecar in too so the plain save rewrites it;
-				// leaving it would decrypt the index but not its records.
-				if err := opts.loadSources(ix); err != nil && !errors.Is(err, fs.ErrNotExist) {
-					return err
-				}
-				if err := ix.Save(opts.indexPath()); err != nil {
-					return err
-				}
-				fmt.Fprintf(w, "decrypted %s\n", opts.indexPath())
+			defer unlock()
+			if err := rewriteIndex(cmd, opts, w, nil, "index is already plain JSON"); err != nil {
+				return err
 			}
 			if err := openEpisodes(cmd, opts, w); err != nil {
 				return err
@@ -223,6 +199,80 @@ func newVaultDecryptCmd(opts *options) *cobra.Command {
 			return rewriteRecords(opts, w, nil, "already plain JSON")
 		},
 	}
+}
+
+// lockVault takes the index lock for a whole vault run, so no index, refresh, or
+// forget writes a store between the run's read of it and its write, and clears the
+// temporary files a killed write left, which would stay as they were sealed or not.
+// It refuses with ErrNoIndex, and creates nothing, when there is no index yet. The
+// caller must not take the index lock again.
+func lockVault(opts *options) (func(), error) {
+	if _, err := os.Stat(opts.indexPath()); errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: run `whotoask index` first", ErrNoIndex)
+	}
+	unlock, err := util.LockFile(opts.indexPath() + util.LockSuffix)
+	if err != nil {
+		return nil, err
+	}
+	if err := opts.dir().RemoveTemps(); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+// rewriteIndex re-persists the index and its sources sidecar under codec: sealed
+// when a codec is given, plain JSON when nil. The sidecar holds every record the
+// index was built from, so both files are checked, and a run that stopped after
+// one of them is finished rather than called done.
+func rewriteIndex(cmd *cobra.Command, opts *options, w io.Writer, codec vault.Codec, already string) error {
+	done := true
+	for _, path := range []string{opts.indexPath(), opts.dir().Sources()} {
+		enc, err := isEncryptedOnDisk(path)
+		if errors.Is(err, fs.ErrNotExist) && path != opts.indexPath() {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		done = done && enc == (codec != nil)
+	}
+	if done {
+		fmt.Fprintln(w, already)
+		return nil
+	}
+	ix, err := opts.openIndex(cmd)
+	if err != nil {
+		return err
+	}
+	if err := unlockSources(cmd, opts, ix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := ix.Save(opts.indexPath(), index.WithCodec(codec)); err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "%s %s\n", rewriteVerb(codec), opts.indexPath())
+	return nil
+}
+
+// unlockSources reads the sources sidecar into ix, asking for the passphrase when
+// the sidecar alone is still sealed, as a decrypt that stopped halfway leaves it.
+func unlockSources(cmd *cobra.Command, opts *options, ix *index.Index) error {
+	err := opts.loadSources(ix)
+	if !errors.Is(err, vault.ErrEncrypted) {
+		return err
+	}
+	if err := refuseKeyModePrompt(opts.dir().Sources()); err != nil {
+		return err
+	}
+	st, err := opts.store()
+	if err != nil {
+		return err
+	}
+	_, err = unlockAndLoad(cmd, opts, "Index passphrase", func(pc vault.Codec) (*index.Index, error) {
+		return ix, st.WithCodec(pc).LoadSources(ix)
+	})
+	return err
 }
 
 // rewriteFacts re-persists an existing facts file under codec: sealed when a
@@ -297,13 +347,6 @@ func rewriteChanges(opts *options, w io.Writer, codec vault.Codec, already strin
 		fmt.Fprintln(w, already)
 		return nil
 	}
-	// The same lock every index write takes, so a scheduled refresh cannot
-	// append to the log between this read and write.
-	unlock, err := util.LockFile(opts.indexPath() + util.LockSuffix)
-	if err != nil {
-		return err
-	}
-	defer unlock()
 	st, err := opts.store()
 	if err != nil {
 		return err
@@ -329,8 +372,9 @@ func rewriteRecords(opts *options, w io.Writer, codec vault.Codec, already strin
 	if err != nil {
 		return err
 	}
-	// The exclusion list, the own record, and the marks are written under the index
-	// lock, since forget and every fold read and write them while holding that lock.
+	// The exclusion list, the own record, and the marks have no lock of their own,
+	// since forget and every fold read and write them under the index lock, which the
+	// whole run holds.
 	for _, rec := range []struct {
 		path    string
 		lock    string
@@ -338,9 +382,9 @@ func rewriteRecords(opts *options, w io.Writer, codec vault.Codec, already strin
 	}{
 		{opts.dir().Refresh(), opts.dir().Refresh(), st.RewriteInvocations},
 		{opts.dir().State(), opts.dir().State(), st.RewriteState},
-		{opts.dir().Excluded(), opts.indexPath(), st.RewriteExclusions},
-		{opts.dir().Self(), opts.indexPath(), st.RewriteSelf},
-		{opts.dir().Stale(), opts.indexPath(), st.RewriteStale},
+		{opts.dir().Excluded(), "", st.RewriteExclusions},
+		{opts.dir().Self(), "", st.RewriteSelf},
+		{opts.dir().Stale(), "", st.RewriteStale},
 		{opts.dir().Saved(), opts.dir().Saved(), st.RewriteSaved},
 		{opts.dir().History(), opts.dir().History(), st.RewriteHistory},
 		{opts.dir().Hosts(), opts.dir().Hosts(), st.RewriteHosts},
@@ -366,8 +410,11 @@ func rewriteRecords(opts *options, w io.Writer, codec vault.Codec, already strin
 
 // rewriteLocked runs rewrite under the lock every write of the file takes, the one
 // beside path, so a scheduled refresh cannot change the file between the read and
-// the write.
+// the write. A blank path is a file the index lock guards.
 func rewriteLocked(path string, codec vault.Codec, rewrite func(vault.Codec) error) error {
+	if path == "" {
+		return rewrite(codec)
+	}
 	unlock, err := util.LockFile(path + util.LockSuffix)
 	if err != nil {
 		return err
@@ -399,7 +446,7 @@ func sealEpisodes(cmd *cobra.Command, opts *options, w io.Writer) error {
 		fmt.Fprintln(w, "conversations are already encrypted")
 		return nil
 	}
-	store, err := opts.loadEpisodes(cmd)
+	store, err := opts.openEpisodes(cmd)
 	if err != nil {
 		return err
 	}
@@ -424,7 +471,7 @@ func openEpisodes(cmd *cobra.Command, opts *options, w io.Writer) error {
 		fmt.Fprintln(w, "conversations are already plain JSON")
 		return nil
 	}
-	store, err := opts.loadEpisodes(cmd)
+	store, err := opts.openEpisodes(cmd)
 	if err != nil {
 		return err
 	}

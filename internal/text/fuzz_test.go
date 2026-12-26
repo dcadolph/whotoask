@@ -16,7 +16,7 @@ func FuzzNormalizers(f *testing.F) {
 		"", " ", "billing retries", "José Zoë Søren Müller",
 		"кириллица 漢字 عربى", "a\x00b\xff\xfe", "🎉🎉 emoji only",
 		strings.Repeat("kafka ", 500), "under_score-hyphen.dot@sign",
-		"́́ bare combining marks", "ＦＵＬＬＷＩＤＴＨ",
+		"́́ bare combining marks", "ＦＵＬＬＷＩＤＴＨ", "C++ and C#/F#, c++17 abc#12",
 	} {
 		f.Add(seed)
 	}
@@ -53,7 +53,8 @@ func FuzzNormalizers(f *testing.F) {
 // FuzzScrub feeds the credential scrubber arbitrary bytes, since it runs over
 // every message and title whotoask ingests and a panic there loses the record.
 // Properties: nothing panics, text with no findings passes through unchanged,
-// every finding leaves the mark behind, and valid UTF-8 stays valid.
+// every finding leaves the mark behind, valid UTF-8 stays valid, and scrubbing
+// a second time changes nothing.
 func FuzzScrub(f *testing.F) {
 	for _, seed := range []string{
 		"", "plain prose about billing retries",
@@ -69,6 +70,9 @@ func FuzzScrub(f *testing.F) {
 		"-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----",
 		"Authorization: Bearer abcdef0123456789abcdef",
 		"a\x00b\xff\xfe :=@ ://:@",
+		`{"password":"a\"b","token":'x y',"auth"=` + "`c`",
+		"curl -u a:b --password c1d2e3f4 redis://:p@h",
+		"DB_PASSWORD=[redacted]x client_secret => “y z”",
 	} {
 		f.Add(seed)
 	}
@@ -82,6 +86,9 @@ func FuzzScrub(f *testing.F) {
 		}
 		if utf8.ValidString(s) && !utf8.ValidString(out) {
 			t.Fatalf("Scrub(%q) broke UTF-8: %q", s, out)
+		}
+		if again, n := Scrub(out); again != out {
+			t.Fatalf("Scrub is not idempotent: %q -> %q -> %q, %d found", s, out, again, n)
 		}
 	})
 }

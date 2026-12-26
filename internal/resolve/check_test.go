@@ -25,7 +25,7 @@ func TestPlaceChecksResolveLabels(t *testing.T) {
 		Places:   []Place{{Dir: "internal/billing"}},
 		Labels:   map[string]string{"./repo": ""},
 		WantDirs: []string{"internal/billing"},
-		WantCmd:  "git -C 'repo' log --since=\"730 days ago\" --no-merges --format='%an <%ae>' -- 'internal/billing'",
+		WantCmd:  "git -C 'repo' log --since='730 days ago' --no-merges --format='%an <%ae>' -- 'internal/billing'",
 	}, { // Test 1: A labelled key resolves through its repository's label.
 		Name:     "two repositories",
 		Places:   []Place{{Dir: "svc-a/internal"}, {Dir: "svc-b/internal"}},

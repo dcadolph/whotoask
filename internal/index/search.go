@@ -71,11 +71,17 @@ func (ix *Index) expandedQuery(query string) (terms []string, covers map[string]
 }
 
 // applyExpansionPenalty discounts the resolved expansions, so a synonym never
-// outranks the words the person actually used.
+// outranks the words the person actually used. An expansion the index does not
+// hold is dropped rather than corrected: nobody mistyped it, and a near word is
+// another subject, such as sql for the psql a question about postgres brings in.
 func applyExpansionPenalty(resolved map[string]termHit, asked map[string]string) {
 	for term, from := range asked {
 		hit, ok := resolved[term]
 		if !ok {
+			continue
+		}
+		if hit.fuzzy() {
+			delete(resolved, term)
 			continue
 		}
 		if strings.HasPrefix(from, tieAskedPrefix) {
@@ -293,6 +299,8 @@ func (ix *Index) SearchSplit(query string, limit int) (people, departed []model.
 	type explained struct {
 		// reasons are the reason lines for the candidate's matched terms.
 		reasons []string
+		// typed are the matched terms as the question typed them.
+		typed []string
 		// evidence is the strongest field any matched term hit.
 		evidence float64
 		// shown is that evidence with each corrected word marked down.
@@ -303,8 +311,8 @@ func (ix *Index) SearchSplit(query string, limit int) (people, departed []model.
 	seen := make(map[model.ID]explained, window)
 	for i := range window {
 		pid := matches[i].Person.ID
-		reasons, evidence, shown := ix.reasons(pid, matched[pid], resolved, asked)
-		seen[pid] = explained{reasons: reasons, evidence: evidence, shown: shown}
+		reasons, typed, evidence, shown := ix.reasons(pid, matched[pid], resolved, asked)
+		seen[pid] = explained{reasons: reasons, typed: typed, evidence: evidence, shown: shown}
 		matches[i].Score *= evidenceBoost(evidence)
 	}
 	// The boost never lifts tie reach above anyone the question or its synonyms
@@ -341,13 +349,14 @@ func (ix *Index) SearchSplit(query string, limit int) (people, departed []model.
 			pid := list[i].Person.ID
 			e, ok := seen[pid]
 			if !ok {
-				e.reasons, e.evidence, e.shown = ix.reasons(pid, matched[pid], resolved, asked)
+				e.reasons, e.typed, e.evidence, e.shown = ix.reasons(pid, matched[pid], resolved, asked)
 			}
 			reasons := e.reasons
 			if net := nets[pid]; net != 0 {
 				reasons = append(reasons, personVoteReason)
 			}
 			list[i].Reasons = reasons
+			list[i].Asked = e.typed
 			list[i].Strength = e.shown * coveredShare(matched[pid], covers, asked, originals)
 			list[i].Declared = e.evidence > evidenceTeam
 			list[i].Reach = !matchedBeyondTies(matched[pid], asked)
@@ -441,7 +450,7 @@ func (ix *Index) rankChannels(query string, limit int) ([]model.ChannelMatch, []
 		if ch == nil || ch.Archived {
 			continue
 		}
-		reasons, evidence, shown := ix.channelReasons(cid, matched[cid], resolved, asked)
+		reasons, typed, evidence, shown := ix.channelReasons(cid, matched[cid], resolved, asked)
 		if net := nets[cid]; net != 0 {
 			sc *= ix.feedbackFactor(net)
 			reasons = append(reasons, feedbackReason(net))
@@ -454,6 +463,7 @@ func (ix *Index) rankChannels(query string, limit int) ([]model.ChannelMatch, []
 			Declared: evidence > evidenceTeam,
 			Reach:    !matchedBeyondTies(matched[cid], asked),
 			Reasons:  reasons,
+			Asked:    typed,
 		})
 	}
 	sort.Slice(matches, func(i, j int) bool {
@@ -829,10 +839,11 @@ func distinct(terms []string) []string {
 // and returns the strongest evidence among those hits twice over: evidence as
 // it ranks and classes the match, and shown as strength reports it, with each
 // corrected word marked down, so a guess at a typo never reads as proof. A
-// fuzzily corrected term classifies by its resolved stem and says so.
+// fuzzily corrected term classifies by its resolved stem and says so. typed says
+// the same hits in the question's own words, through typedWords.
 func (ix *Index) reasons(
 	pid model.ID, terms map[string]bool, resolved map[string]termHit, asked map[string]string,
-) (out []string, evidence, shown float64) {
+) (out, typed []string, evidence, shown float64) {
 	pt := ix.texts[pid]
 	p := ix.Graph.People[pid]
 	out = make([]string, 0, len(terms))
@@ -860,6 +871,17 @@ func (ix *Index) reasons(
 		evidence = max(evidence, strength)
 		// mapsum: the product is this iteration's own, and max is exact in any order.
 		shown = max(shown, strength*hit.correction)
+		if words := typedWords(term, asked); words != "" {
+			typed = append(typed, words+" ("+field+")")
+		}
+		// Being on record for a subject is not the same as still being in it.
+		// On a real repository the lead on record of two subjects in five had
+		// stopped touching them, and was less than half as likely to still
+		// hold the subject six months on, so sending somebody to ask them
+		// without saying so is how an answer goes stale.
+		if field == "topic" && quietOn(p, hit.key, found) {
+			field += ", no recent activity on record"
+		}
 		// A synonym arrives with a deliberate discount, which must not read as a
 		// typo correction: the "for" clause already says why the word differs
 		// from the question.
@@ -872,14 +894,6 @@ func (ix *Index) reasons(
 			}
 			out = append(out, fmt.Sprintf("%s (%s) for %q", term, field, from))
 			continue
-		}
-		// Being on record for a subject is not the same as still being in it.
-		// On a real repository the lead on record of two subjects in five had
-		// stopped touching them, and was less than half as likely to still
-		// hold the subject six months on, so sending somebody to ask them
-		// without saying so is how an answer goes stale.
-		if field == "topic" && quietOn(p, found) {
-			field += ", no recent activity on record"
 		}
 		// A correction has to name what it corrected to. Told only that
 		// "zigby" was fuzzy, a reader cannot tell whether whotoask read it as
@@ -895,7 +909,24 @@ func (ix *Index) reasons(
 		out = append(out, fmt.Sprintf("%s (%s)", term, field))
 	}
 	sort.Strings(out)
-	return out, evidence, shown
+	slices.Sort(typed)
+	return out, slices.Compact(typed), evidence, shown
+}
+
+// typedWords returns the words of the question a matched term answers: the term
+// itself when it was typed, the expression it stood in for when it is a synonym,
+// and nothing when it only travels with what was asked, since that subject came
+// from the index and not from the question.
+func typedWords(term string, asked map[string]string) string {
+	from := asked[term]
+	switch {
+	case strings.HasPrefix(from, tieAskedPrefix):
+		return ""
+	case from != "":
+		return from
+	default:
+		return term
+	}
 }
 
 // readAs returns the word a corrected term was read as, or the empty string
@@ -917,25 +948,42 @@ func readAs(term, found string, hit termHit) string {
 	return found
 }
 
-// quietOn reports whether somebody knows a subject but has stopped working on
-// it. An empty recent record means the source never said what was recent, so
-// nothing is claimed either way.
-func quietOn(p *model.Person, topic string) bool {
-	if p == nil || len(p.Recent) == 0 || topic == "" {
+// quietOn reports whether p has stopped working on what a topic hit matched:
+// the subject word names and every other subject of theirs that holds a word
+// with the stem key. A question about billing answered by somebody who worked on
+// billing-retries yesterday must not say their work on billing has stopped.
+func quietOn(p *model.Person, key, word string) bool {
+	if p == nil || len(p.Quiet) == 0 {
 		return false
 	}
-	tid := topicID(topic)
-	return p.Topics[tid] > 0 && p.Recent[tid] == 0
+	if own := topicID(word); p.Topics[own] > 0 && !p.QuietOn(own) {
+		return false
+	}
+	// Stemming every subject of somebody with thousands costs more than the
+	// search did, so only the ones with a word that starts like the key are
+	// read. A stem keeps the first letters of its word.
+	start := key[:min(len(key), 2)]
+	for tid := range p.Topics {
+		name := string(tid)
+		if p.Quiet[tid] || (!strings.HasPrefix(name, start) && !strings.Contains(name, "-"+start)) {
+			continue
+		}
+		if _, ok := stemMatch(key, name); ok {
+			return false
+		}
+	}
+	return true
 }
 
 // channelReasons describes, for each matched term, which field of the channel
 // it hit, and returns the strongest evidence among those hits the way reasons
 // does: evidence as it classes the match, and shown as strength reports it,
 // with each corrected word marked down. A fuzzily corrected term classifies by
-// its resolved stem and says so.
+// its resolved stem and says so. typed says the same hits in the question's own
+// words, through typedWords.
 func (ix *Index) channelReasons(
 	cid model.ID, terms map[string]bool, resolved map[string]termHit, asked map[string]string,
-) (out []string, evidence, shown float64) {
+) (out, typed []string, evidence, shown float64) {
 	ct := ix.channelTexts[cid]
 	out = make([]string, 0, len(terms))
 	for term := range terms {
@@ -962,10 +1010,14 @@ func (ix *Index) channelReasons(
 		evidence = max(evidence, strength)
 		// mapsum: the product is this iteration's own, and max is exact in any order.
 		shown = max(shown, strength*hit.correction)
+		if words := typedWords(term, asked); words != "" {
+			typed = append(typed, words+" ("+field+")")
+		}
 		out = append(out, hitReason(term, field, found, hit, asked))
 	}
 	sort.Strings(out)
-	return out, evidence, shown
+	slices.Sort(typed)
+	return out, slices.Compact(typed), evidence, shown
 }
 
 // hitReason writes the reason line for one matched term of a channel or team:

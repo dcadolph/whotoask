@@ -3,8 +3,11 @@ package engine
 import (
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
+	"syscall"
+	"time"
 
 	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/llm"
@@ -139,6 +142,9 @@ func CloudChatter(pol policy.Policy, provider, model, openaiURL string) (resolve
 			return nil, err
 		}
 		clientOpts = append(clientOpts, llm.WithOpenAIBaseURL(openaiURL))
+		if u, err := url.Parse(openaiURL); err == nil && IsLoopbackHost(u.Hostname()) {
+			clientOpts = append(clientOpts, llm.WithOpenAITransport(newLocalTransport(pol)))
+		}
 	} else {
 		if err := pol.AllowEgress("api.openai.com"); err != nil {
 			return nil, cloudDenied(provider, err)
@@ -148,6 +154,49 @@ func CloudChatter(pol policy.Policy, provider, model, openaiURL string) (resolve
 		}
 	}
 	return llm.NewOpenAI(key, clientOpts...), nil
+}
+
+// localTransport carries requests to a model server on this machine, which no policy
+// forbids since nothing leaves. Every other host, such as one a redirect names, is
+// left to the policy.
+type localTransport struct {
+	// local reaches the loopback interface and nothing else.
+	local http.RoundTripper
+	// other is what the policy allows any other host.
+	other http.RoundTripper
+}
+
+// newLocalTransport returns the transport for a model server on this machine under
+// pol. The local half checks the address it connects to, not the name, so a
+// "localhost" that resolves elsewhere goes nowhere, and it uses no proxy.
+func newLocalTransport(pol policy.Policy) *localTransport {
+	dialer := &net.Dialer{Timeout: 30 * time.Second, Control: loopbackOnly}
+	return &localTransport{
+		local: &http.Transport{DialContext: dialer.DialContext, IdleConnTimeout: 90 * time.Second},
+		other: policy.Transport(nil, pol),
+	}
+}
+
+// RoundTrip sends a request for a loopback host to this machine and hands any other
+// to the policy.
+func (t *localTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if IsLoopbackHost(req.URL.Hostname()) {
+		return t.local.RoundTrip(req)
+	}
+	return t.other.RoundTrip(req)
+}
+
+// loopbackOnly refuses a connection to any address but a loopback one. It runs after
+// the name is resolved and before the connection is made.
+func loopbackOnly(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("%w: %w", policy.ErrEgressDenied, err)
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("%w: %s is not this machine", policy.ErrEgressDenied, host)
+	}
+	return nil
 }
 
 // cloudDenied explains a policy denial with the way to opt in.

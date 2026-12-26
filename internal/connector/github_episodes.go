@@ -7,7 +7,7 @@ import (
 	"github.com/dcadolph/whotoask/internal/episode"
 	"github.com/dcadolph/whotoask/internal/github"
 	"github.com/dcadolph/whotoask/internal/model"
-	"github.com/dcadolph/whotoask/internal/util"
+	"github.com/dcadolph/whotoask/internal/text"
 )
 
 // maxChangeBody caps the pull request description taken into the searchable
@@ -64,6 +64,6 @@ func changeEpisode(owner, repo string, pr github.PullRequest, extra []string) (e
 		Occurred:     pr.MergedAt,
 		Permalink:    pr.HTMLURL,
 		Body: strings.TrimSpace(pr.Title + " " + strings.Join(pr.LabelNames(), " ") +
-			" " + util.Truncate(pr.Body, maxChangeBody)),
+			" " + text.Cut(pr.Body, maxChangeBody)),
 	}, true
 }

@@ -45,9 +45,9 @@ const nameTypoLen = 4
 // which is what lets a typo through without opening the door to single words.
 // That last form needs one word to be a part of the name exactly, and it stands
 // aside when the question is a subject that somebody in ranked, the answer the
-// word search gave, already states.
+// word search gave, already states. Accents never matter, on either side.
 func nameMatch(ix *index.Index, query string, limit int, ranked ...[]model.Match) []model.Match {
-	q := strings.ToLower(strings.TrimSpace(query))
+	q := text.FoldName(strings.TrimSpace(query))
 	q = strings.TrimRight(q, "?!. ")
 	for _, p := range namePrefixes {
 		if after, ok := strings.CutPrefix(q, p); ok {
@@ -80,8 +80,8 @@ func nameMatch(ix *index.Index, query string, limit int, ranked ...[]model.Match
 		if p.ID.IsTeam() {
 			continue
 		}
-		name := strings.ToLower(p.Name)
-		email := strings.ToLower(p.Email)
+		name := text.FoldName(p.Name)
+		email := text.FoldName(p.Email)
 		local, _, _ := strings.Cut(email, "@")
 		switch {
 		case name != "" && name == q:
@@ -219,11 +219,12 @@ const personWordLen = 3
 // question on a page, and a question kept in history.
 //
 // It refuses more than a search reads as a name. A question names a person when
-// nameMatch finds one with no ranked answer to stand aside for, when any word of
-// three bytes or more that is not a subject is a part of a person's name or a
-// person's mailbox name, or when the question holds a person's email. Teams are
-// not people and stopwords never match, so "who will own kafka" names nobody
-// even beside a colleague called Will.
+// nameMatch finds one with no ranked answer to stand aside for, when it holds the
+// whole of a person's name, however short its parts, when any word of three bytes
+// or more that is not a subject is a part of a person's name or a person's mailbox
+// name, or when the question holds a person's email. Teams are not people and
+// stopwords never match, so "who will own kafka" names nobody even beside a
+// colleague called Will.
 func NamesPerson(ix *index.Index, q string) bool {
 	if ix == nil || ix.Graph == nil || strings.TrimSpace(q) == "" {
 		return false
@@ -232,7 +233,7 @@ func NamesPerson(ix *index.Index, q string) bool {
 		return true
 	}
 	var words []string
-	for _, tok := range text.Tokenize(q) {
+	for _, tok := range text.Tokenize(text.FoldName(q)) {
 		if len(tok) >= personWordLen && !namesASubject(ix, text.Slug(tok)) {
 			words = append(words, tok)
 		}
@@ -246,8 +247,11 @@ func NamesPerson(ix *index.Index, q string) bool {
 		if email != "" && strings.Contains(lower, email) {
 			return true
 		}
+		if text.HoldsName(q, p.Name) {
+			return true
+		}
 		local, _, _ := strings.Cut(email, "@")
-		parts := text.Tokenize(p.Name)
+		parts := text.Tokenize(text.FoldName(p.Name))
 		for _, w := range words {
 			if w == local || slices.Contains(parts, w) {
 				return true

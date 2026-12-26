@@ -225,7 +225,7 @@ func Verify(dir, pin string) (Report, error) {
 	}
 	pub := ed25519.PublicKey(pubBytes)
 	if KeyID(pub) != sig.KeyID {
-		return Report{}, fmt.Errorf("%w: key id %s does not match the public key", ErrKey, sig.KeyID)
+		return Report{}, fmt.Errorf("%w: key id %q does not match the public key", ErrKey, sig.KeyID)
 	}
 	if pin != "" {
 		pinned, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pin))

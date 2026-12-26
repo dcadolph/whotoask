@@ -1549,7 +1549,7 @@ func TestWipe(t *testing.T) {
 		WantRemoved int
 		WantHosts   bool
 	}{{ // Test 0: Everything an index wrote goes, then the directory.
-		WantRemoved: 5,
+		WantRemoved: 7,
 	}, { // Test 1: A symlink at a kept path stops the wipe.
 		Symlink: true, WantMsg: "not a regular file",
 	}, { // Test 2: A source that contacted a host leaves a host log, and the wipe takes it too.
@@ -1769,7 +1769,7 @@ func TestEveryExportedCallRescues(t *testing.T) {
 			t.Errorf("%s does not open with defer rescue", fn.Name.Name)
 		}
 	}
-	want := []string{"Open", "Ask", "Search", "People", "Person", "Departure", "Subjects", "Subject", "MarkSubject", "UnmarkSubject",
+	want := []string{"ClearIndex", "Open", "Ask", "Search", "People", "Person", "Departure", "Subjects", "Subject", "MarkSubject", "UnmarkSubject",
 		"Channels", "Channel", "Teams", "Team", "Coverage", "AreaChoices", "MyRecord", "ClaimSelf",
 		"ForgetPerson", "Recall", "Status", "ChangesSince", "Index",
 		"Refresh", "ForgetScopes", "ImportSample", "TokenHelp", "SiteAddress", "Wipe", "TeamsSignInStart", "TeamsSignInFinish",

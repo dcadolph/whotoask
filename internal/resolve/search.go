@@ -7,6 +7,7 @@ import (
 
 	"github.com/dcadolph/whotoask/internal/index"
 	"github.com/dcadolph/whotoask/internal/model"
+	"github.com/dcadolph/whotoask/internal/text"
 )
 
 // defaultSearchLimit caps a search that does not ask for a size.
@@ -40,20 +41,32 @@ type SearchResult struct {
 	Archived bool `json:"archived,omitempty"`
 }
 
+// holdsSubject returns a test for whether a subject's id contains the lowercased
+// query, as typed or as the index would file it: billing retries is the subject
+// billing-retries, and c++ is the subject cpp.
+func holdsSubject(q string) func(model.ID) bool {
+	filed := text.Slug(q)
+	return func(tid model.ID) bool {
+		id := strings.ToLower(string(tid))
+		return strings.Contains(id, q) || (filed != "" && strings.Contains(id, filed))
+	}
+}
+
 // Search finds people and channels whose name, email, title, team, or topics
 // contain the query, ranked by how directly they match: an exact name beats a
 // prefix beats a substring, and a name beats an email beats a title, team, or
 // topic. It is a direct lookup, distinct from Resolve, which ranks by who knows
-// a subject. A limit of zero or less returns a default cap.
+// a subject. Accents never matter, on either side. A limit of zero or less returns
+// a default cap. The list is empty, never nil, when nothing matches.
 func Search(ix *index.Index, query string, limit int) []SearchResult {
-	q := strings.ToLower(strings.TrimSpace(query))
+	q := text.FoldName(strings.TrimSpace(query))
+	out := []SearchResult{}
 	if q == "" {
-		return nil
+		return out
 	}
 	if limit <= 0 {
 		limit = defaultSearchLimit
 	}
-	var out []SearchResult
 	for id, p := range ix.Graph.People {
 		team := teamName(ix, p)
 		score, matched := scorePerson(p, team, q)
@@ -133,7 +146,7 @@ const (
 	topicTierScale  = 0.25
 )
 
-// scorePerson scores how directly a person matches the lowercased query and
+// scorePerson scores how directly a person matches the folded query and
 // lists the fields that hit. The score is the strongest single field; a name
 // carries the most weight, then email, title, team, and topic.
 func scorePerson(p *model.Person, team, q string) (float64, []string) {
@@ -145,7 +158,7 @@ func scorePerson(p *model.Person, team, q string) (float64, []string) {
 		}
 		matched = append(matched, field)
 	}
-	nm := strings.ToLower(p.Name)
+	nm := text.FoldName(p.Name)
 	switch {
 	case nm == q:
 		hit(100, "name")
@@ -154,13 +167,13 @@ func scorePerson(p *model.Person, team, q string) (float64, []string) {
 	case strings.Contains(nm, q):
 		hit(40, "name")
 	}
-	if p.Email != "" && strings.Contains(strings.ToLower(p.Email), q) {
+	if p.Email != "" && strings.Contains(text.FoldName(p.Email), q) {
 		hit(30, "email")
 	}
-	if p.Title != "" && strings.Contains(strings.ToLower(p.Title), q) {
+	if p.Title != "" && strings.Contains(text.FoldName(p.Title), q) {
 		hit(15, "title")
 	}
-	if team != "" && strings.Contains(strings.ToLower(team), q) {
+	if team != "" && strings.Contains(text.FoldName(team), q) {
 		hit(12, "team")
 	}
 	// Everybody who holds a matching subject matches it equally as far as the
@@ -169,8 +182,9 @@ func scorePerson(p *model.Person, team, q string) (float64, []string) {
 	// name happens to fall. The bonus is bounded well below the next tier, so
 	// no amount of work in a subject outranks a title or team match.
 	var strongest float64
+	holds := holdsSubject(q)
 	for tid, w := range p.Topics {
-		if w > strongest && strings.Contains(strings.ToLower(string(tid)), q) {
+		if w > strongest && holds(tid) {
 			strongest = w
 		}
 	}
@@ -184,8 +198,8 @@ func scorePerson(p *model.Person, team, q string) (float64, []string) {
 	return best, matched
 }
 
-// scoreChannel scores how directly a channel matches the query, on its name
-// then its stated topic.
+// scoreChannel scores how directly a channel matches the folded query, on its
+// name then its stated topic.
 func scoreChannel(ch *model.Channel, q string) (float64, []string) {
 	var best float64
 	var matched []string
@@ -195,7 +209,7 @@ func scoreChannel(ch *model.Channel, q string) (float64, []string) {
 		}
 		matched = append(matched, field)
 	}
-	nm := strings.ToLower(ch.Name)
+	nm := text.FoldName(ch.Name)
 	switch {
 	case nm == q:
 		hit(90, "channel")
@@ -204,10 +218,11 @@ func scoreChannel(ch *model.Channel, q string) (float64, []string) {
 	case strings.Contains(nm, q):
 		hit(38, "channel")
 	}
-	topicHit := ch.Topic != "" && strings.Contains(strings.ToLower(ch.Topic), q)
+	topicHit := ch.Topic != "" && strings.Contains(text.FoldName(ch.Topic), q)
 	if !topicHit {
+		holds := holdsSubject(q)
 		for tid := range ch.Topics {
-			if strings.Contains(strings.ToLower(string(tid)), q) {
+			if holds(tid) {
 				topicHit = true
 				break
 			}

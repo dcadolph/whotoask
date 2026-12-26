@@ -95,3 +95,19 @@ func TestOrgCSVLazyQuotes(t *testing.T) {
 		t.Errorf("rows = %d (%+v), want both rows despite the stray quote", len(got), got)
 	}
 }
+
+// TestQuotedHeaderAfterBOM verifies a table that starts with a byte order mark
+// and quotes every header, as a Windows export does, keeps its first column.
+func TestQuotedHeaderAfterBOM(t *testing.T) {
+	t.Parallel()
+	recs, err := (&OrgCSV{}).parse(context.Background(),
+		strings.NewReader("\ufeff\"Name\",\"Email\"\r\n\"Ada Park\",\"ada@x.com\"\r\n"))
+	if err != nil || len(recs) != 1 || recs[0].Name != "Ada Park" || recs[0].Email != "ada@x.com" {
+		t.Errorf("org csv = %+v, %v, want Ada Park with an email", recs, err)
+	}
+	recs, err = (&Matters{}).parse(context.Background(),
+		strings.NewReader("\ufeff\"Timekeeper\",\"Matter\"\r\n\"Ada Park\",\"Ledger\"\r\n"))
+	if err != nil || len(recs) != 1 || recs[0].Name != "Ada Park" {
+		t.Errorf("matters = %+v, %v, want Ada Park", recs, err)
+	}
+}

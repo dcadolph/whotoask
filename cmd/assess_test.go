@@ -8,16 +8,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/dcadolph/whotoask/internal/connector"
 	"github.com/dcadolph/whotoask/internal/policy"
+	"github.com/dcadolph/whotoask/internal/resolve"
 )
 
 // assessPolicyLine is the line an assessment prints when the policy keeps an
@@ -395,4 +398,40 @@ func fileDigest(t *testing.T, path string) string {
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// TestAssessChecksPasteFromTheFile checks that each command in checks.json reads in the
+// file exactly as a shell needs it, with no JSON escape in it, and that it runs.
+func TestAssessChecksPasteFromTheFile(t *testing.T) {
+	t.Parallel()
+	repo := newTestGitRepo(t)
+	for i := range assessMinPlaceWork + 5 {
+		repo.commit("Ann Vale", "ann@x.com", time.Now().AddDate(0, 0, -30).Add(time.Duration(i)*time.Hour),
+			fmt.Sprintf("billing/f%d.go", i), "package billing\n")
+	}
+	out := filepath.Join(t.TempDir(), "assessment")
+	if _, stderr, err := runCmd(t, "assess", "--data-dir", t.TempDir(), "--repo-path", repo.Dir, "--out", out); err != nil {
+		t.Fatalf("assess: %v\n%s", err, stderr)
+	}
+	raw, err := os.ReadFile(filepath.Join(out, "checks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checks []resolve.CheckCommand
+	if err := json.Unmarshal(raw, &checks); err != nil {
+		t.Fatal(err)
+	}
+	if len(checks) == 0 {
+		t.Fatal("no checks written")
+	}
+	for _, c := range checks {
+		if !strings.Contains(string(raw), `"`+c.Command+`"`) {
+			t.Errorf("checks.json holds an escaped form of %s", c.Command)
+		}
+		cmd := exec.Command("sh", "-c", c.Command)
+		cmd.Dir = filepath.Dir(repo.Dir)
+		if got, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(got), "Ann Vale <ann@x.com>") {
+			t.Errorf("%s: %v, printed %q, want authors", c.Command, err, got)
+		}
+	}
 }

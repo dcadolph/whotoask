@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"bufio"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -62,7 +63,7 @@ func (o *OrgCSV) parse(ctx context.Context, r io.Reader) ([]Record, error) {
 		logw = io.Discard
 	}
 
-	cr := csv.NewReader(r)
+	cr := csv.NewReader(skipBOM(r))
 	cr.FieldsPerRecord = -1
 	cr.TrimLeadingSpace = true
 	cr.LazyQuotes = true
@@ -86,6 +87,7 @@ func (o *OrgCSV) parse(ctx context.Context, r io.Reader) ([]Record, error) {
 	}
 
 	var records []Record
+	passed := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -98,6 +100,7 @@ func (o *OrgCSV) parse(ctx context.Context, r io.Reader) ([]Record, error) {
 			var pe *csv.ParseError
 			if errors.As(err, &pe) {
 				fmt.Fprintf(logw, "org csv: skipping malformed row: %v\n", err)
+				passed++
 				continue
 			}
 			return nil, fmt.Errorf("org csv: read row: %w", err)
@@ -117,9 +120,15 @@ func (o *OrgCSV) parse(ctx context.Context, r io.Reader) ([]Record, error) {
 			rec.Topics = splitTopics(t, sep)
 		}
 		if rec.Name == "" && rec.Email == "" {
+			if strings.TrimSpace(strings.Join(row, "")) != "" {
+				passed++
+			}
 			continue
 		}
 		records = append(records, rec)
+	}
+	if len(records) == 0 && passed > 0 {
+		return nil, fmt.Errorf("org csv: %w: %d rows were skipped", ErrNoRows, passed)
 	}
 	return records, nil
 }
@@ -148,11 +157,20 @@ func mapColumns(header []string) columns {
 	return c
 }
 
-// normalizeHeader lowercases a header and strips a leading UTF-8 BOM, spaces,
-// and separators. TrimSpace does not remove the BOM, so a CSV exported by Excel
-// or Windows would otherwise lose its first column.
+// skipBOM returns r without the byte order mark that Excel and Windows write at
+// the start of a CSV. It has to go before the CSV is parsed: ahead of a quoted
+// header the mark makes the quote part of the name, and the column is lost.
+func skipBOM(r io.Reader) io.Reader {
+	const mark = "\ufeff"
+	br := bufio.NewReader(r)
+	if start, err := br.Peek(len(mark)); err == nil && string(start) == mark {
+		_, _ = br.Discard(len(mark))
+	}
+	return br
+}
+
+// normalizeHeader lowercases a header and strips spaces and separators.
 func normalizeHeader(h string) string {
-	h = strings.TrimPrefix(h, "\ufeff")
 	h = strings.ToLower(strings.TrimSpace(h))
 	h = strings.ReplaceAll(h, " ", "")
 	h = strings.ReplaceAll(h, "_", "")

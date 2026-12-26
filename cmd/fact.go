@@ -79,6 +79,9 @@ func newFactListCmd(opts *options) *cobra.Command {
 				f.Subject = args[0]
 			}
 			facts := store.List(f)
+			if facts == nil {
+				facts = []fact.Fact{}
+			}
 			return opts.render(cmd.OutOrStdout(), facts, func(w io.Writer, _ style) {
 				writeFactLines(w, facts)
 			})

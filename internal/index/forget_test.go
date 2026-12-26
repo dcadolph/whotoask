@@ -98,6 +98,61 @@ func TestForgetLeavesNoTraceInTheSavedFile(t *testing.T) {
 	}
 }
 
+// TestExcludeRecordsClearsAManagerGivenByName verifies a manager column that holds
+// a claimed full name is cleared, that a name another person on record also goes by
+// is left alone, and that a name of one word is never enough.
+func TestExcludeRecordsClearsAManagerGivenByName(t *testing.T) {
+	t.Parallel()
+	claimed := map[string]bool{"jane@x.com": true, NameKey("Jane Roe"): true, "name:kim": true}
+	tests := []struct {
+		Manager  string
+		Namesake bool
+		Want     string
+	}{{ // Test 0: The claimed name, spelled with other spacing and case.
+		Manager: " jane  ROE ", Want: "",
+	}, { // Test 1: Somebody else's name.
+		Manager: "Ann Lee", Want: "Ann Lee",
+	}, { // Test 2: The claimed name, while another Jane Roe is on record.
+		Manager: "Jane Roe", Namesake: true, Want: "Jane Roe",
+	}, { // Test 3: One word can be anybody.
+		Manager: "Kim", Want: "Kim",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			recs := []connector.Record{
+				{Kind: connector.KindPerson, Name: "Jane Roe", Email: "jane@x.com", Source: "s"},
+				{Kind: connector.KindPerson, Name: "Bob Marsh", Email: "bob@x.com", Manager: test.Manager, Source: "s"},
+			}
+			if test.Namesake {
+				recs = append(recs, connector.Record{
+					Kind: connector.KindPerson, Name: "Jane Roe", Email: "jane.two@x.com", Source: "s"})
+			}
+			got, _ := ExcludeRecords(recs, func(s string) bool { return claimed[s] })
+			if got[0].Email != "bob@x.com" || got[0].Manager != test.Want {
+				t.Errorf("bob's manager = %q, want %q", got[0].Manager, test.Want)
+			}
+		})
+	}
+}
+
+// TestForgetNames verifies a person's names are every full name their own records
+// give them, whichever of them the index shows, and never a single word.
+func TestForgetNames(t *testing.T) {
+	t.Parallel()
+	ix := New()
+	ix.Build([]connector.Record{
+		{Kind: connector.KindPerson, Name: "Jane Roe", Email: "jane@x.com", Source: "org-csv"},
+		{Kind: connector.KindPerson, Name: "Janey R. Roe", Email: "jane@x.com", Source: "slack"},
+		{Kind: connector.KindPerson, Name: "jane", Email: "jane@x.com", Source: "git"},
+		{Kind: connector.KindPerson, Name: "Ann Lee", Email: "ann@x.com", Source: "slack"},
+	})
+	got := ix.ForgetNames(ix.FindPerson("jane@x.com"))
+	if diff := cmp.Diff([]string{"Jane Roe", "Janey R. Roe"}, got); diff != "" {
+		t.Errorf("names mismatch (-want +got):\n%s", diff)
+	}
+}
+
 // TestExcludeRecords verifies claimed person records are dropped, claimed
 // mentions are stripped from the rest as a purge strips them, and the records
 // passed in are left as they were.

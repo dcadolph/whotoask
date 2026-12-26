@@ -36,7 +36,8 @@ func (r Region) Size() int { return len(r.Topics) }
 const minRegion = 3
 
 // Regions finds the connected bodies of work that rest on a single person,
-// largest first. A limit of zero or less returns all of them.
+// largest first. A limit of zero or less returns all of them. The list is empty,
+// never nil, when there are none.
 func Regions(ix *index.Index, limit int) []Region {
 	lead := leads(ix)
 
@@ -53,7 +54,7 @@ func Regions(ix *index.Index, limit int) []Region {
 
 	ids := slices.Sorted(maps.Keys(lead))
 
-	var out []Region
+	out := []Region{}
 	seen := make(map[model.ID]bool, len(ids))
 	for _, start := range ids {
 		if seen[start] {
@@ -115,10 +116,26 @@ func Regions(ix *index.Index, limit int) []Region {
 // departure view. Weight is discounted by the square root of everything that
 // person does, and only work counts, never a subject a source of record merely
 // assigned them.
+//
+// Names folded into one subject are scored as that subject and all have its
+// lead. Scored apart, the few commits left under a folder's old name chose the
+// lead of everything done since under its new one.
 func leads(ix *index.Index) map[model.ID]model.ID {
-	out := make(map[model.ID]model.ID)
-	for tid, ranked := range Leaders(ix, 1) {
-		out[tid] = ranked[0].id
+	groups := topicGroups(ix)
+	ranked := rankLeaders(ix, 1, func(tid model.ID) model.ID {
+		if name := groups[string(tid)]; name != "" {
+			return model.ID(name)
+		}
+		return tid
+	})
+	out := make(map[model.ID]model.ID, len(groups))
+	for tid, top := range ranked {
+		out[tid] = top[0].id
+	}
+	for tid, name := range groups {
+		if top := ranked[model.ID(name)]; len(top) > 0 {
+			out[model.ID(tid)] = top[0].id
+		}
 	}
 	return out
 }
@@ -139,8 +156,15 @@ func (l leader) ID() string { return string(l.id) }
 // Leaders returns, for every salient subject, the k people it most rests on
 // under the same breadth-discounted score leads uses. It exists as its own
 // entry point so a benchmark judging the ownership claim scores exactly the
-// formula the product ships, rather than a copy that drifts.
+// formula the product ships, rather than a copy that drifts. Each name a
+// subject goes by is scored apart here; leads folds them.
 func Leaders(ix *index.Index, k int) map[model.ID][]leader {
+	return rankLeaders(ix, k, func(tid model.ID) model.ID { return tid })
+}
+
+// rankLeaders ranks the k people each subject most rests on, taking the work
+// under every name that subjectOf files together as work on one subject.
+func rankLeaders(ix *index.Index, k int, subjectOf func(model.ID) model.ID) map[model.ID][]leader {
 	out := make(map[model.ID][]leader)
 	for id, p := range ix.Graph.People {
 		// Summed in identifier order. Float addition is not associative and Go
@@ -148,9 +172,16 @@ func Leaders(ix *index.Index, k int) map[model.ID][]leader {
 		// yields it gives a different last bit each run, and this total is a
 		// divisor for every score below it.
 		var total float64
+		here := make(map[model.ID]float64)
 		for _, tid := range slices.Sorted(maps.Keys(p.Topics)) {
-			if work := p.Topics[tid] - p.Stated[tid]; work > 0 {
-				total += work
+			work := p.Topics[tid] - p.Stated[tid]
+			if work <= 0 {
+				continue
+			}
+			total += work
+			if ix.Graph.Topics[tid].Salient() {
+				// mapsum: here belongs to this person alone, and their subjects walk sorted.
+				here[subjectOf(tid)] += work
 			}
 		}
 		if total <= 0 {
@@ -158,12 +189,8 @@ func Leaders(ix *index.Index, k int) map[model.ID][]leader {
 		}
 		root := math.Sqrt(total)
 		canon := ix.CanonicalID(id)
-		for tid, w := range p.Topics {
-			here := w - p.Stated[tid]
-			if here <= 0 || !ix.Graph.Topics[tid].Salient() {
-				continue
-			}
-			out[tid] = append(out[tid], leader{id: canon, score: here / root})
+		for tid, work := range here {
+			out[tid] = append(out[tid], leader{id: canon, score: work / root})
 		}
 	}
 	for tid, ranked := range out {

@@ -127,7 +127,7 @@ Produce a JSON array of records and pipe it in:
 
     curl -s "$CATALOG/people" \
       | jq '[.items[] | {name, email, title, team}]' \
-      | whotoask index --source json --file -
+      | whotoask index --source json --file - --merge
 
 Each object may set name, email, title, team, org, manager, topics, and a source
 label. It needs no credentials.
@@ -310,7 +310,7 @@ timekeeper or attorney name, matter, practice area, narrative, date.
 
 Try it on the sample first:
 
-    whotoask index --source matters --file examples/matters.csv
+    whotoask index --source matters --file examples/matters.csv --data-dir ~/whotoask-sample
 
 Practice areas and matter names count as stated subjects. Narrative words are
 mined and only corroborate. Entries from the last 180 days feed recency, so

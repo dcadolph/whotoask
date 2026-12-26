@@ -6,6 +6,7 @@ package text
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/kljensen/snowball"
 	"golang.org/x/text/unicode/norm"
@@ -52,7 +53,7 @@ var stopwords = map[string]bool{
 // because NFKD expands compatibility characters like ㏜ into letters ("Sv")
 // that must still be lowercased.
 func Tokenize(s string) []string {
-	fields := strings.FieldsFunc(strings.ToLower(Fold(s)), func(r rune) bool {
+	fields := strings.FieldsFunc(spellLanguages(strings.ToLower(Fold(s))), func(r rune) bool {
 		return !isWordRune(r)
 	})
 	out := fields[:0]
@@ -63,6 +64,45 @@ func Tokenize(s string) []string {
 		out = append(out, f)
 	}
 	return out
+}
+
+// languages are the names that are one letter once their marks are dropped, and
+// the letters each is known by instead. Without this C++ and C# are one subject
+// called c, and asking for either finds nobody.
+var languages = []struct{ name, letters string }{
+	{"c++", "cpp"}, {"c#", "csharp"}, {"f#", "fsharp"},
+}
+
+// spellLanguages writes the languages named in lowercased s in letters. A name
+// counts only when it stands alone, so the #12 of abc#12 stays a number, while
+// the version in c++17 stays a word of its own.
+func spellLanguages(s string) string {
+	if !strings.ContainsAny(s, "+#") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + len("csharp"))
+	before := rune(-1)
+	for i := 0; i < len(s); {
+		found := false
+		for _, l := range languages {
+			if isWordRune(before) || !strings.HasPrefix(s[i:], l.name) {
+				continue
+			}
+			b.WriteString(l.letters + " ")
+			i += len(l.name)
+			before, found = ' ', true
+			break
+		}
+		if found {
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		b.WriteString(s[i : i+size])
+		before = r
+		i += size
+	}
+	return b.String()
 }
 
 // Terms tokenizes s and stems each token, giving the exact keys the scorers
@@ -108,7 +148,7 @@ func Fold(s string) string {
 func Slug(s string) string {
 	var b strings.Builder
 	hyphen := false
-	for _, r := range strings.ToLower(Fold(strings.TrimSpace(s))) {
+	for _, r := range spellLanguages(strings.ToLower(Fold(strings.TrimSpace(s)))) {
 		if isWordRune(r) {
 			b.WriteRune(r)
 			hyphen = false

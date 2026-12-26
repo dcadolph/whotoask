@@ -740,10 +740,10 @@ func (c testCancelOnMessages) RoundTrip(r *http.Request) (*http.Response, error)
 // without failing the run or being kept for a retry.
 func TestTeamsUnreadableChannelSkipped(t *testing.T) {
 	t.Parallel()
-	if !teamsUnreadable(fmt.Errorf("x: %w", &httputil.StatusError{Code: 403})) {
+	if !noAccess(fmt.Errorf("x: %w", &httputil.StatusError{Code: 403})) {
 		t.Error("a 403 was not treated as unreadable")
 	}
-	if teamsUnreadable(graph.ErrRateLimited) {
+	if noAccess(graph.ErrRateLimited) {
 		t.Error("throttling was treated as unreadable")
 	}
 }

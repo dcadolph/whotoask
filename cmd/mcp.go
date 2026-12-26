@@ -45,6 +45,7 @@ gets candidates, best match first, with reasons, and does its own reading.
 
 Answers flow to whichever agent you wire this into, and to that agent's
 model. Wiring it in is the opt-in.`,
+		Args: noArgs(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ix, err := opts.loadIndex(cmd)
 			if err != nil {
