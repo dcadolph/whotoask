@@ -34,7 +34,7 @@ extension ViewTests {
                                     openTeam: { _ in })),
                 AnyView(ChannelPage(channel: channel, headings: record.headings, chatFailed: [],
                                     openSources: {}, openSubject: { _ in }, openLink: { _ in })),
-                AnyView(TeamPage(team: shown, roles: [:], openPerson: { _ in }, openSubject: { _ in })),
+                AnyView(TeamPage(team: shown, subjects: [], roles: [:], openPerson: { _ in }, openSubject: { _ in })),
                 AnyView(AreasPage(model: area, failed: [], openSources: {}, openSubject: { _ in })),
             ]
             for (n, page) in pages.enumerated() {

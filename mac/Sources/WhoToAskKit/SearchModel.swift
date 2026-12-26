@@ -668,15 +668,20 @@ public final class SearchModel: ObservableObject {
         message = nil
     }
 
-    // openLink opens one of the shown links, or says it could not.
-    public func openLink(_ link: String) {
+    // openLink opens one of the shown links, or says it could not, and reports whether it opened.
+    @discardableResult
+    public func openLink(_ link: String) -> Bool {
         commit()
         guard let url = Self.openable(link), opener(url) else {
-            message = "Could not open \(link)."
-            return
+            message = Self.notOpened(link)
+            return false
         }
         message = nil
+        return true
     }
+
+    // notOpened says link did not open.
+    nonisolated public static func notOpened(_ link: String) -> String { "Could not open \(link)." }
 
     // openableSchemes are the only link schemes the app opens, since links come from servers and
     // Enter opens without asking.

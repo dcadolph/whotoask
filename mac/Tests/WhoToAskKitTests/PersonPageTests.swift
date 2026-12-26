@@ -79,7 +79,7 @@ extension ViewTests {
 
         // render hosts the page for person at the default width and returns the lines it draws.
         func render(_ person: SamplePerson) async throws -> [String] {
-            let page = PersonPage(person: person.detail, risk: person.risk, openLink: person.model.openLink)
+            let page = PersonPage(person: person.detail, risk: person.risk, openLink: { person.model.openLink($0) })
             let hosted = host(page, size: NSSize(width: PageGrid.Kind.listPane.standard, height: 1600))
             defer { hosted.window.close() }
             await hosted.steady()

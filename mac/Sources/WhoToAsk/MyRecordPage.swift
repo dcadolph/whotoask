@@ -22,6 +22,10 @@ struct MyRecordPage: View {
     var opener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     // running says a run is reading the sources, which Remove Me waits for.
     var running = false
+    // rereads counts the times the window read everything again, each of which reads the record again.
+    var rereads = 0
+    // onRemoved hears the id of the person Remove Me took out of the index.
+    var onRemoved: (String) async -> Void = { _ in }
     // conversations are the user's most recent conversations, newest first.
     @State private var conversations: [Episode] = []
     // picking shows the sheet that picks the user's record by hand.
@@ -59,7 +63,7 @@ struct MyRecordPage: View {
         }
         .background(Palette.page.swiftUI)
         .grid(grid, width: $width)
-        .task(id: people.count) { await load() }
+        .task(id: rereads) { await load() }
         .sheet(isPresented: $picking) { PickSheet(people: people, model: model) { Task { await load() } } }
     }
 
@@ -224,7 +228,8 @@ struct MyRecordPage: View {
             Button("Remove Me", role: .destructive) {
                 Task {
                     forgetting = true
-                    await model.forgetMe()
+                    let id = model.me?.person
+                    if await model.forgetMe(), let id { await onRemoved(id) }
                     forgetting = false
                     await load()
                 }

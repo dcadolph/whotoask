@@ -230,6 +230,11 @@ struct MainWindowView: View {
     @State private var wantedPage: String?
     // deleting is the page Delete Page asks about, nil when it asks about none.
     @State private var deleting: PageRef?
+    // rereads counts the times the window read everything again, each of which My record follows.
+    @State private var rereads = 0
+    // deadLink is the link last pressed when it did not open, nil once another is pressed or another
+    // page shows.
+    @State private var deadLink: String?
     // openSettings opens the settings window.
     @Environment(\.openSettings) private var openSettings
     // defaults keeps the section last shown and the last look.
@@ -309,7 +314,8 @@ struct MainWindowView: View {
                 } detail: {
                     MyRecordPage(model: mine, people: people, core: settings.core,
                                  failed: settings.failedSources, openSources: openSources,
-                                 openSubject: openSubject, opener: opener, running: settings.busy != nil)
+                                 openSubject: openSubject, opener: opener, running: settings.busy != nil,
+                                 rereads: rereads, onRemoved: removed)
                         .toolbar { pageToolbar }
                 }
             } else if open == .areas {
@@ -384,6 +390,7 @@ struct MainWindowView: View {
         } message: { _ in
             Text(PagesList.deleteMessage)
         }
+        .onChange(of: here) { deadLink = nil }
         .onChange(of: request.pending) { _, ask in if ask != nil { take() } }
         .onChange(of: open) { _, item in defaults.set(item.rawValue, forKey: SidebarItem.storeKey) }
         .onAppear { presence(true) }
@@ -466,7 +473,7 @@ struct MainWindowView: View {
             if record.channels.indices.contains(channelRow) {
                 ChannelPage(channel: record.channels[channelRow], headings: record.headings,
                             chatFailed: settings.failedSources.filter(ChatApp.sources.contains), openSources: openSources,
-                            openSubject: openSubject, openLink: { person.openLink($0) })
+                            openSubject: openSubject, openLink: openLink, deadLink: deadLink)
             } else {
                 LoadingPage()
             }
@@ -485,8 +492,8 @@ struct MainWindowView: View {
         } else if open == .teams, record.team != nil || record.teamError != nil {
             HeldPage(late: record.teamLate, shown: record.team?.id ?? "") {
                 if let team = record.team {
-                    TeamPage(team: team, roles: roles, openPerson: live(openPerson),
-                             openSubject: live(openSubject))
+                    TeamPage(team: team, subjects: Set(record.subjects.map(\.name)), roles: roles,
+                             openPerson: live(openPerson), openSubject: live(openSubject))
                 } else if let error = record.teamError {
                     FailedRead(error: error) { Task { await showTeam(teamRow) } }
                 }
@@ -621,15 +628,34 @@ struct MainWindowView: View {
         area.use(settings.core)
         search.sample = owl.sample
         search.empty = owl.empty
+        // My record was just emptied, so it reads again even when its page read first.
+        rereads += 1
     }
 
     // reread reads every list and answer the window holds again, after a run or on a new core. The
     // question in Search goes first, so one asked while the lists are read is not asked again.
     private func reread() async {
+        rereads += 1
         await search.reask()
         await readPeople()
         await readRecord()
         await area.reread()
+        await saved.load()
+        await showPage()
+        await kept.load()
+    }
+
+    // removed drops the person with id, whom Remove Me just took out of the index, from everything
+    // the window and the owl hold: Back and Forward, every list, answer, and page, and the person the
+    // owl shows, whose page may name them.
+    private func removed(_ id: String) async {
+        let gone = Place(section: .people, item: id)
+        history.removeAll { $0 == gone }
+        ahead.removeAll { $0 == gone }
+        if owl.detail != nil { owl.back() }
+        await settings.loadStatus()
+        await reread()
+        await settings.onIndexChanged?()
     }
 
     // readRecord reads the Subjects, Channels, and Teams lists, keeps each section on the item it
@@ -674,7 +700,7 @@ struct MainWindowView: View {
         case .person:
             if let detail = person.detail {
                 HeldPage(late: personLate, shown: detail.id) {
-                    PersonPage(person: detail, risk: person.risk, openLink: live { person.openLink($0) },
+                    PersonPage(person: detail, risk: person.risk, openLink: live(openLink), deadLink: deadLink,
                                roles: roles, openPerson: live(openPerson), openSubject: live(openSubject),
                                openTeam: live(openTeam), failed: settings.failedSources,
                                openSources: live(openSources),
@@ -733,7 +759,7 @@ struct MainWindowView: View {
     // sidebar is the sidebar column at its fixed width.
     private var sidebar: some View {
         SidebarView(open: open, footer: IndexFooter(settings.status), failed: settings.failedSources) {
-            go(Place(section: $0, item: nil))
+            if $0 != open { go(Self.place($0)) }
         }
             .navigationSplitViewColumnWidth(200)
     }
@@ -928,8 +954,7 @@ struct MainWindowView: View {
             go(Self.place(item))
         case .subject(let name):
             Task {
-                await record.showSubject(name)
-                if let subject = record.subject, !record.subjectLate {
+                if let subject = try? await settings.core?.subject(name) {
                     openSubject(subject.subject)
                 } else {
                     ask(name)
@@ -984,6 +1009,12 @@ struct MainWindowView: View {
     // openSources opens Sources and data, where each source's failure says why.
     private func openSources() {
         go(Self.place(.sources))
+    }
+
+    // openLink opens a person's or a channel's link in its own app, and keeps one that did not open so
+    // the page says so under it.
+    private func openLink(_ link: String) {
+        deadLink = person.openLink(link) ? nil : link
     }
 
     // openPerson opens People on the person with id, so Back returns to the answer.

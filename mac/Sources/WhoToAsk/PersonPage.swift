@@ -13,6 +13,8 @@ struct PersonPage: View {
     let risk: PersonRisk?
     // openLink opens a contact link in its own app.
     let openLink: (String) -> Void
+    // deadLink is the link that was pressed and did not open, nil when none is.
+    var deadLink: String?
     // roles maps a person's id to their title and team, for the direct reports' rows.
     var roles: [String: String] = [:]
     // openPerson opens another person's page, such as the manager's.
@@ -69,6 +71,8 @@ struct PersonPage: View {
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // Another person's page opens at its top.
+        .id(person.id)
         .background(Palette.page.swiftUI)
         .overlay(alignment: .leading) { Palette.rowRule.swiftUI.frame(width: 1).ignoresSafeArea() }
         .grid(grid, width: $width)
@@ -153,6 +157,7 @@ struct PersonPage: View {
                         .foregroundStyle(Palette.link.swiftUI)
                         .pointerStyle(.link)
                         .frame(minHeight: 16)
+                    if deadLink == link { DeadLinkLine(link: link) }
                 }
                 if !email.isEmpty {
                     EmailLine(email: email).frame(minHeight: 16)

@@ -28,7 +28,7 @@ struct PageDetail: View {
 
     // body stacks the head of the page over its three tables.
     var body: some View {
-        RecordPage { grid in
+        RecordPage(of: page.id) { grid in
             PageHeader(page: page, actions: actions)
             Section {
                 if page.subjects.isEmpty { EmptyRow(text: Self.noSubjects) }
@@ -190,7 +190,7 @@ struct MissingPage: View {
 
     // body sets the title over the line.
     var body: some View {
-        RecordPage { _ in
+        RecordPage(of: "") { _ in
             PageTitle(text: Self.title)
             Text(Self.line)
                 .font(.system(size: 13))

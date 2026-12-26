@@ -5,6 +5,8 @@ import WhoToAskKit
 // content block 24 from each side at every width, and the rule at its leading edge. It reads its
 // own width and hands the page's grid to its parts and every view inside.
 struct RecordPage<Content: View>: View {
+    // of is the id of what the page shows, so another one opens at its top.
+    let of: String
     // content is the page's parts, top to bottom, laid on the page's grid.
     @ViewBuilder let content: (PageGrid) -> Content
     // width is the width the page is given.
@@ -22,6 +24,7 @@ struct RecordPage<Content: View>: View {
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .id(of)
         .background(Palette.page.swiftUI)
         .overlay(alignment: .leading) { Palette.rowRule.swiftUI.frame(width: 1).ignoresSafeArea() }
         .grid(grid, width: $width)
@@ -204,6 +207,21 @@ struct TextLink: View {
     }
 }
 
+// DeadLinkLine says, under a link, that it did not open.
+struct DeadLinkLine: View {
+    // link is the link pressed.
+    let link: String
+
+    // body is the line.
+    var body: some View {
+        Text(SearchModel.notOpened(link))
+            .font(.system(size: 13))
+            .foregroundStyle(Palette.text.swiftUI)
+            .fixedSize(horizontal: false, vertical: true)
+            .measured()
+    }
+}
+
 // PersonTableRow is one person in a table: name over role on A, and on B the reasons when there
 // are any, with the chevron. A click opens the person's page.
 struct PersonTableRow: View {
@@ -315,7 +333,7 @@ struct SubjectPage: View {
 
     // body stacks the title, the heading, the facts, and the people.
     var body: some View {
-        RecordPage { grid in
+        RecordPage(of: subject.subject) { grid in
             PageTitle(text: subject.subject)
             Text(subject.heading.words)
                 .font(.system(size: 13))
@@ -487,10 +505,12 @@ struct ChannelPage: View {
     let openSubject: (String) -> Void
     // openLink opens the channel in its own app.
     let openLink: (String) -> Void
+    // deadLink is the link that was pressed and did not open, nil when none is.
+    var deadLink: String?
 
     // body stacks the title, the topic, the link, and the subjects.
     var body: some View {
-        RecordPage { grid in
+        RecordPage(of: channel.id) { grid in
             PageTitle(text: ChatApp.label(channel.name))
             Text(channel.topic.isEmpty ? "No topic set." : channel.topic)
                 .font(.system(size: 13))
@@ -506,6 +526,7 @@ struct ChannelPage: View {
                 TextLink(text: "Open in \(app)", help: "Open \(ChatApp.label(channel.name)) in \(app)") { openLink(channel.url) }
                     .accessibilityLabel(SpokenText.link("Open in \(app)", to: channel.name))
                     .padding(.top, 8)
+                if deadLink == channel.url { DeadLinkLine(link: channel.url) }
             }
             Section {
                 if channel.subjects.isEmpty {
@@ -536,6 +557,8 @@ struct ChannelPage: View {
 struct TeamPage: View {
     // team is what the record declares about the team.
     let team: TeamAnswer
+    // subjects are the names Subjects holds. Only those link to a page.
+    let subjects: Set<String>
     // roles maps a person's id to their title and team.
     let roles: [String: String]
     // openPerson opens a person's page.
@@ -548,7 +571,7 @@ struct TeamPage: View {
 
     // body stacks the title, the kind, the members, and what is declared.
     var body: some View {
-        RecordPage { grid in
+        RecordPage(of: team.id) { grid in
             PageTitle(text: team.name)
             Text(kind)
                 .font(.system(size: 13))
@@ -569,8 +592,15 @@ struct TeamPage: View {
                 ForEach(team.declared.indices, id: \.self) { i in
                     let item = team.declared[i]
                     HStack(alignment: .firstTextBaseline, spacing: PageGrid.gap) {
-                        TextLink(text: item.subject, help: "Open \(item.subject)") { openSubject(item.subject) }
-                            .frame(width: grid.a, alignment: .leading)
+                        Group {
+                            if subjects.contains(item.subject) {
+                                TextLink(text: item.subject, help: "Open \(item.subject)") { openSubject(item.subject) }
+                            } else {
+                                Text(item.subject).foregroundStyle(Palette.text.swiftUI)
+                            }
+                        }
+                        .font(.system(size: 13))
+                        .frame(width: grid.a, alignment: .leading)
                         Text(item.by)
                             .font(.system(size: 13))
                             .foregroundStyle(Palette.text.swiftUI)
